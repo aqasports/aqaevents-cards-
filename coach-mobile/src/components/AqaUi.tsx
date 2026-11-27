@@ -810,10 +810,12 @@ export function AqaExecutiveHeader() {
     dismissNotification,
     dismissAllNotifications,
     sendTestLocalNotification,
+    hasUnreadChat,
   } = useCoachStore();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const insets = useSafeAreaInsets();
+  const router = useRouter();
 
   const isHead = user?.isHeadCoach === true;
   const isAssistant = user?.isAssistant === true;
@@ -935,6 +937,30 @@ export function AqaExecutiveHeader() {
             ) : (
               <Ionicons name="refresh" size={T.icon.md} color={aqaColors.textMuted} />
             )}
+          </Pressable>
+
+          {/* Messages (dot when a conversation has an unread message) */}
+          <Pressable
+            onPress={() => router.push("/messages")}
+            accessibilityRole="button"
+            accessibilityLabel={
+              hasUnreadChat ? `${t("messages.title")}, ${t("messages.unread")}` : t("messages.title")
+            }
+            android_ripple={{ color: aqaColors.rippleLight, borderless: true }}
+            style={(state) => [
+              styles.execIconBtn,
+              hasUnreadChat && { borderColor: aqaColors.borderAccent },
+              pressedOpacity(state),
+            ]}
+          >
+            <Ionicons
+              name={hasUnreadChat ? "chatbubbles" : "chatbubbles-outline"}
+              size={T.icon.md}
+              color={hasUnreadChat ? aqaColors.accent : aqaColors.textMuted}
+            />
+            {hasUnreadChat ? (
+              <View style={styles.unreadDot} importantForAccessibility="no-hide-descendants" />
+            ) : null}
           </Pressable>
 
           {/* Notification Bell with count badge */}
@@ -1623,6 +1649,17 @@ const styles = StyleSheet.create({
     fontSize: T.fontSize.caption,
     fontWeight: "900",
     fontVariant: ["tabular-nums"],
+  },
+  unreadDot: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: aqaColors.accent,
+    borderWidth: 2,
+    borderColor: aqaColors.surface,
   },
   notifActionsRow: {
     flexDirection: "row",

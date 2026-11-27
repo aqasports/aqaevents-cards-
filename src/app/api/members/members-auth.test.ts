@@ -322,4 +322,17 @@ describe("members contract", () => {
     );
     expect(mobile).toBe(server);
   });
+
+  it("keeps the chat contract byte-for-byte identical in the ERP, the members app and the coach app", () => {
+    const read = (file: string) => fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
+    const server = read("src/lib/chat-contract.ts");
+    expect(read("members-mobile/src/contract/chat-contract.ts")).toBe(server);
+    expect(read("coach-mobile/src/contract/chat-contract.ts")).toBe(server);
+  });
+
+  it("keeps the chat contract free of imports other than zod, so the apps can copy it", () => {
+    const server = fs.readFileSync(path.resolve(process.cwd(), "src/lib/chat-contract.ts"), "utf8");
+    const imports = server.match(/^import .* from "([^"]+)";$/gm) ?? [];
+    expect(imports).toEqual(['import { z } from "zod";']);
+  });
 });

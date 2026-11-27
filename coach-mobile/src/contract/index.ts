@@ -1,4 +1,5 @@
 export * from "./coach-contract";
+export * from "./chat-contract";
 
 import type { CoachRole, StrokeBars } from "./coach-contract";
 
@@ -183,6 +184,8 @@ export interface CoachBootstrapPayload {
   myAbsences: CoachAbsenceItem[];
   coachNotifications: CoachNotificationItem[];
   appConfig: Record<string, unknown>;
+  /** A team or family thread has a message the coach has not read (Messages badge). */
+  chatUnread: boolean;
   todayDate: string;
   serverTime: string;
 }
@@ -681,6 +684,7 @@ export function normalizeBootstrapPayload(
     myAbsences,
     coachNotifications,
     appConfig,
+    chatUnread: raw.chatUnread === true,
     todayDate: asString(raw.todayDate, new Date().toISOString().slice(0, 10)),
     serverTime: asString(raw.serverTime, new Date().toISOString()),
   };

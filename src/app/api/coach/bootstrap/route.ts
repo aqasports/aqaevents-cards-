@@ -26,6 +26,7 @@ import {
 } from "@/lib/swim-coach-notifications";
 import { getFlag } from "@/lib/feature-flags";
 import { logger } from "@/lib/logger";
+import { loadCoachChatUnread } from "@/lib/member-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -91,6 +92,7 @@ export async function GET(req: NextRequest) {
       isAppEnabled,
       honorLockStatus,
       attendanceGroups,
+      chatUnread,
     ] =
       await Promise.all([
         prisma.swimGroup.findMany({
@@ -234,6 +236,8 @@ export async function GET(req: NextRequest) {
               _count: { _all: true },
             })
           : Promise.resolve([] as Array<{ memberId: string; status: string; _count: { _all: number } }>),
+        // Messages badge in the header (one query, never fails the bootstrap).
+        loadCoachChatUnread(coach.id),
       ]);
 
     // present + late count as present; absent + excused count as absent (same rule as before).
@@ -595,6 +599,7 @@ export async function GET(req: NextRequest) {
         honorLockStatus,
         suiviStages: AQA_SUIVI_STAGES,
         appConfig,
+        chatUnread,
         todayDate: todayStr,
         serverTime: now.toISOString(),
       },

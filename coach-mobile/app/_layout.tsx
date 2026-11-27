@@ -1,11 +1,37 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { Slot, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import * as Notifications from "expo-notifications";
 import { AqaIslandButton } from "../src/components/AqaUi";
+import { readChatPushThreadId } from "../src/notifications/push";
 import { CoachStoreProvider, useCoachStore } from "../src/state/CoachStore";
 import { AqaTokens } from "../src/theme/tokens";
+
+/**
+ * A tapped message notification (including the tap that opened the app) opens that conversation.
+ * Rendered only once the coach is signed in and unlocked, so a tap made while locked waits for unlock.
+ */
+function ChatPushBridge() {
+  const router = useRouter();
+  const { onChatPush } = useCoachStore();
+  const lastResponse = Notifications.useLastNotificationResponse();
+  const handledRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!lastResponse) return;
+    const id = lastResponse.notification.request.identifier;
+    if (handledRef.current.has(id)) return;
+    handledRef.current.add(id);
+    const threadId = readChatPushThreadId(lastResponse.notification);
+    if (!threadId) return;
+    onChatPush(threadId);
+    router.push(`/messages/${threadId}`);
+  }, [lastResponse, onChatPush, router]);
+
+  return null;
+}
 
 function RootNavigationGate() {
   const {
@@ -78,6 +104,7 @@ function RootNavigationGate() {
   return (
     <View style={[styles.root, { direction: isRtl ? "rtl" : "ltr" }]}>
       <StatusBar style="light" />
+      {user ? <ChatPushBridge /> : null}
       <Slot />
     </View>
   );

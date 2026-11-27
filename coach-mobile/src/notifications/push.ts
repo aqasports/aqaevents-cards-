@@ -109,3 +109,10 @@ export async function scheduleLocalSessionReminders(
     // Non-fatal if OS notification permission was denied
   }
 }
+
+/** Thread id of a chat push (data { type: "chat", threadId }), or null for any other notification. */
+export function readChatPushThreadId(notification: Notifications.Notification): string | null {
+  const data = notification.request.content.data as Record<string, unknown> | null | undefined;
+  if (data?.type !== "chat") return null;
+  return typeof data.threadId === "string" && data.threadId.length > 0 ? data.threadId : null;
+}

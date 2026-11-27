@@ -1,24 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
 import { coachThreadsEnabled, loadCoachGroupIds } from "@/lib/member-chat";
+import { coachChatOpenRequestSchema } from "@/lib/chat-contract";
 
 export const dynamic = "force-dynamic";
-
-const openSchema = z.union([
-  z.object({ groupId: z.string().min(1).max(64) }),
-  z.object({ swimmerId: z.string().min(1).max(64) }),
-]);
 
 /** Thread id for a group the coach coaches, or for a swimmer of one of those groups (created once). */
 export async function POST(req: NextRequest) {
   const { error, coach } = await requireCoachSession(req);
   if (error || !coach) return error;
 
-  const parsed = openSchema.safeParse(await req.json().catch(() => null));
+  const parsed = coachChatOpenRequestSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   const body = parsed.data;
 

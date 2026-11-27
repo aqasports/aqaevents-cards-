@@ -95,6 +95,9 @@ vi.mock("@/lib/prisma", () => ({
     swimTechReview: {
       upsert: vi.fn().mockResolvedValue({ id: "rev_1" }),
     },
+    chatThread: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 
@@ -209,6 +212,53 @@ describe("AQA Coach API Endpoints", () => {
       expect(data.coach.name).toBe("Karim Benali");
       expect(Array.isArray(data.groups)).toBe(true);
       expect(Array.isArray(data.sessions)).toBe(true);
+      expect(data.chatUnread).toBe(false);
+    });
+
+    function authedBootstrapRequest() {
+      (prisma.coachAccount.findUnique as any).mockResolvedValue({
+        id: "acc_1",
+        coachId: "coach_1",
+        email: "karim@aqasports.pro",
+        role: "coach",
+        categories: JSON.stringify(["homme"]),
+        loginEnabled: true,
+        coach: { id: "coach_1", name: "Karim Benali", phone: "+213555000111", active: true },
+      });
+      const token = signCoachJwt({
+        sub: "acc_1",
+        coachId: "coach_1",
+        role: "coach",
+        email: "karim@aqasports.pro",
+        name: "Karim Benali",
+        sessionId: "session_mock_123",
+      });
+      return new NextRequest("http://localhost:3000/api/coach/bootstrap", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+
+    it("flags unread messages from the coach's read markers in one query", async () => {
+      (prisma.chatThread.findMany as any).mockResolvedValueOnce([
+        { lastMessageAt: new Date("2026-11-27T10:00:00Z"), reads: [{ lastReadAt: new Date("2026-11-27T09:00:00Z") }] },
+      ]);
+      const res = await bootstrapHandler(authedBootstrapRequest());
+      expect(res.status).toBe(200);
+      expect((await res.json()).chatUnread).toBe(true);
+      expect(prisma.chatThread.findMany).toHaveBeenCalledTimes(1);
+      const where = (prisma.chatThread.findMany as any).mock.calls[0][0].where;
+      expect(where.OR[0]).toEqual({
+        kind: "group",
+        group: { staff: { some: { coachId: "coach_1", endsOn: null } } },
+      });
+    });
+
+    it("still answers when the chat query fails", async () => {
+      (prisma.chatThread.findMany as any).mockRejectedValueOnce(new Error("relation does not exist"));
+      const res = await bootstrapHandler(authedBootstrapRequest());
+      expect(res.status).toBe(200);
+      expect((await res.json()).chatUnread).toBe(false);
     });
   });
 

@@ -8,6 +8,20 @@ import {
   coachPushTokenRequestSchema,
   normalizeBootstrapPayload,
   normalizeCoachUser,
+  chatLockRequestSchema,
+  chatLockResponseSchema,
+  chatMessagesResponseSchema,
+  chatOpenResponseSchema,
+  chatReportRequestSchema,
+  chatSendRequestSchema,
+  chatSendResponseSchema,
+  chatThreadsResponseSchema,
+  coachChatOpenRequestSchema,
+  type ChatMessage,
+  type ChatMessagesResponse,
+  type ChatSendRequest,
+  type ChatThreadSummary,
+  type CoachChatOpenRequest,
   type CoachBootstrapPayload,
   type CoachLoginRequest,
   type CoachUserProfile,
@@ -269,6 +283,67 @@ export class CoachApiClient {
 
   async getMemberProfile(memberId: string): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>(`/api/coach/members/${memberId}`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messages: fetched when a chat push arrives, on pull-to-refresh, or on return
+  // to the app (2-minute gate). No polling.
+  // ---------------------------------------------------------------------------
+
+  async getChatThreads(): Promise<ChatThreadSummary[]> {
+    const parsed = chatThreadsResponseSchema.safeParse(await this.request("/api/coach/chat/threads"));
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data.threads;
+  }
+
+  /** Thread id of a group's team thread, created the first time someone opens it. */
+  async openChatThread(input: CoachChatOpenRequest): Promise<string> {
+    const body = coachChatOpenRequestSchema.parse(input);
+    const raw = await this.request("/api/coach/chat/threads/open", { method: "POST", body });
+    const parsed = chatOpenResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data.threadId;
+  }
+
+  /** Latest messages, or only the ones after `after` (date of the newest message shown). */
+  async getChatMessages(threadId: string, after?: string): Promise<ChatMessagesResponse> {
+    const query = after ? `?after=${encodeURIComponent(after)}` : "";
+    const raw = await this.request(`/api/coach/chat/threads/${encodeURIComponent(threadId)}/messages${query}`);
+    const parsed = chatMessagesResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data;
+  }
+
+  /** Same clientMutationId on a retry: the server stores the message once. */
+  async sendChatMessage(threadId: string, input: ChatSendRequest): Promise<ChatMessage> {
+    const body = chatSendRequestSchema.parse(input);
+    const raw = await this.request(`/api/coach/chat/threads/${encodeURIComponent(threadId)}/messages`, {
+      method: "POST",
+      body,
+    });
+    const parsed = chatSendResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data.message;
+  }
+
+  /** Team threads only: families can read but not write while it is locked. */
+  async setChatThreadLocked(threadId: string, locked: boolean): Promise<boolean> {
+    const body = chatLockRequestSchema.parse({ locked });
+    const raw = await this.request(`/api/coach/chat/threads/${encodeURIComponent(threadId)}/lock`, {
+      method: "POST",
+      body,
+    });
+    const parsed = chatLockResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data.isLocked;
+  }
+
+  async reportChatMessage(messageId: string, reason?: string): Promise<void> {
+    const body = chatReportRequestSchema.parse(reason ? { reason } : {});
+    await this.request(`/api/coach/chat/messages/${encodeURIComponent(messageId)}/report`, {
+      method: "POST",
+      body,
+    });
   }
 
   /**

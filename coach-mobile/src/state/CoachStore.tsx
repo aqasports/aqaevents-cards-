@@ -6,6 +6,7 @@ import * as Notifications from "expo-notifications";
 import { coachApiClient } from "../api/client";
 import {
   normalizeBootstrapPayload,
+  type ChatThreadSummary,
   type CoachBootstrapPayload,
   type CoachUserProfile,
 } from "../contract";
@@ -15,6 +16,7 @@ import {
   type SupportedLocale,
 } from "../i18n/translations";
 import {
+  readChatPushThreadId,
   registerCoachPushNotifications,
   scheduleLocalSessionReminders,
 } from "../notifications/push";
@@ -73,6 +75,21 @@ interface CoachStoreValue {
   refreshWorkspace: () => Promise<void>;
   flushOfflineOutbox: () => Promise<void>;
   clearRejectedQueue: () => Promise<void>;
+  /** Team and family conversations (memory only: messages are not kept on the phone). */
+  chatThreads: ChatThreadSummary[] | null;
+  isLoadingChat: boolean;
+  chatLoadFailed: boolean;
+  /** Messages dot in the header: from the bootstrap, the thread list and chat pushes. */
+  hasUnreadChat: boolean;
+  /** Fetches the list, at most once every 2 minutes unless forced (no polling). */
+  loadChatThreads: (force?: boolean) => Promise<void>;
+  /** Per thread id, changes when a chat push for it arrives, so an open conversation fetches. */
+  chatPushVersion: Record<string, number>;
+  onChatPush: (threadId: string) => void;
+  /** The coach saw the thread up to its newest message (server date): clears its dot. */
+  markChatThreadRead: (threadId: string, newestMessageAt: string | null) => void;
+  /** A team thread was locked or opened again from its screen. */
+  setChatThreadLockedLocal: (threadId: string, isLocked: boolean) => void;
 }
 
 const CoachStoreContext = createContext<CoachStoreValue | null>(null);
@@ -95,6 +112,87 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
   const localeRef = useRef<SupportedLocale>("fr");
   const lastRefreshAtRef = useRef(0);
   const backgroundedAtRef = useRef<number | null>(null);
+  const [chatThreads, setChatThreads] = useState<ChatThreadSummary[] | null>(null);
+  const [isLoadingChat, setIsLoadingChat] = useState(false);
+  const [chatLoadFailed, setChatLoadFailed] = useState(false);
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const [chatPushVersion, setChatPushVersion] = useState<Record<string, number>>({});
+  const chatFetchedAtRef = useRef(0);
+  const chatInFlightRef = useRef(false);
+  // Newest message (server date) the coach saw per thread: a list fetched before the read marker was
+  // stored must not bring the dot back.
+  const chatSeenUpToRef = useRef(new Map<string, string>());
+
+  const applySeen = useCallback((threads: ChatThreadSummary[]) => {
+    const seen = chatSeenUpToRef.current;
+    return threads.map((thread) => {
+      const upTo = thread.threadId ? seen.get(thread.threadId) : undefined;
+      if (!thread.unread || !upTo || !thread.lastMessageAt) return thread;
+      return thread.lastMessageAt <= upTo ? { ...thread, unread: false } : thread;
+    });
+  }, []);
+
+  const resetChat = useCallback(() => {
+    setChatThreads(null);
+    setChatLoadFailed(false);
+    setHasUnreadChat(false);
+    setChatPushVersion({});
+    chatFetchedAtRef.current = 0;
+    chatSeenUpToRef.current = new Map();
+  }, []);
+
+  const loadChatThreads = useCallback(
+    async (force = false) => {
+      if (chatInFlightRef.current) return;
+      if (!force && Date.now() - chatFetchedAtRef.current < FOREGROUND_REFRESH_MIN_MS) return;
+      chatInFlightRef.current = true;
+      setIsLoadingChat(true);
+      try {
+        const threads = applySeen(await coachApiClient.getChatThreads());
+        chatFetchedAtRef.current = Date.now();
+        setChatThreads(threads);
+        setChatLoadFailed(false);
+        setHasUnreadChat(threads.some((thread) => thread.unread));
+      } catch {
+        setChatLoadFailed(true);
+      } finally {
+        chatInFlightRef.current = false;
+        setIsLoadingChat(false);
+      }
+    },
+    [applySeen]
+  );
+
+  // A chat push: the open conversation fetches (its counter changes) and the list is refreshed.
+  const onChatPush = useCallback(
+    (threadId: string) => {
+      setChatPushVersion((prev) => ({ ...prev, [threadId]: (prev[threadId] ?? 0) + 1 }));
+      setHasUnreadChat(true);
+      void loadChatThreads(true);
+    },
+    [loadChatThreads]
+  );
+
+  const markChatThreadRead = useCallback((threadId: string, newestMessageAt: string | null) => {
+    if (newestMessageAt) {
+      const before = chatSeenUpToRef.current.get(threadId);
+      if (!before || newestMessageAt > before) chatSeenUpToRef.current.set(threadId, newestMessageAt);
+    }
+    setChatThreads((prev) => {
+      if (!prev) return prev;
+      const next = prev.map((thread) =>
+        thread.threadId === threadId ? { ...thread, unread: false } : thread
+      );
+      setHasUnreadChat(next.some((thread) => thread.unread));
+      return next;
+    });
+  }, []);
+
+  const setChatThreadLockedLocal = useCallback((threadId: string, isLocked: boolean) => {
+    setChatThreads((prev) =>
+      prev ? prev.map((thread) => (thread.threadId === threadId ? { ...thread, isLocked } : thread)) : prev
+    );
+  }, []);
 
   useEffect(() => {
     remindersOnRef.current = localRemindersEnabled && notifySettings.notifySessionReminder;
@@ -121,6 +219,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       const fresh = await coachApiClient.getBootstrap();
       setBootstrap(fresh);
       setUser(fresh.coach);
+      setHasUnreadChat(fresh.chatUnread);
       await AsyncStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(fresh));
       if (remindersOnRef.current) {
         await scheduleLocalSessionReminders(fresh.sessions, fresh.todayDate, localeRef.current);
@@ -136,6 +235,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     coachApiClient.onUnauthorized = () => {
       setUser(null);
       setBootstrap(null);
+      resetChat();
     };
 
     (async () => {
@@ -176,7 +276,9 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
           if (cachedBoot) {
             try {
               const rawBoot = JSON.parse(cachedBoot) as Record<string, unknown>;
-              setBootstrap(normalizeBootstrapPayload(rawBoot));
+              const cached = normalizeBootstrapPayload(rawBoot);
+              setBootstrap(cached);
+              setHasUnreadChat(cached.chatUnread);
             } catch {
               // Ignore corrupt cache
             }
@@ -189,7 +291,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         setIsBooting(false);
       }
     })();
-  }, [refreshWorkspace, reloadQueues]);
+  }, [refreshWorkspace, reloadQueues, resetChat]);
 
   // Event-driven foreground gate: refresh only when returning to active foreground or receiving a push.
   useEffect(() => {
@@ -211,7 +313,13 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     };
 
     const appStateSub = AppState.addEventListener("change", handleAppState);
-    const pushSub = Notifications.addNotificationReceivedListener(() => {
+    const pushSub = Notifications.addNotificationReceivedListener((notification) => {
+      // A message only needs the conversations, not the whole workspace.
+      const chatThreadId = readChatPushThreadId(notification);
+      if (chatThreadId) {
+        onChatPush(chatThreadId);
+        return;
+      }
       if (AppState.currentState === "active") {
         void refreshWorkspace();
       }
@@ -221,7 +329,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       appStateSub.remove();
       pushSub.remove();
     };
-  }, [user, refreshWorkspace, biometricEnabled]);
+  }, [user, refreshWorkspace, biometricEnabled, onChatPush]);
 
   const setLocale = useCallback(async (next: SupportedLocale) => {
     setLocaleState(next);
@@ -344,7 +452,8 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     setBootstrap(null);
     setOutboxItems([]);
     setRejectedItems([]);
-  }, []);
+    resetChat();
+  }, [resetChat]);
 
   const flushOfflineOutbox = useCallback(async () => {
     await coachApiClient.flushOutbox();
@@ -392,6 +501,15 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         refreshWorkspace,
         flushOfflineOutbox,
         clearRejectedQueue,
+        chatThreads,
+        isLoadingChat,
+        chatLoadFailed,
+        hasUnreadChat,
+        loadChatThreads,
+        chatPushVersion,
+        onChatPush,
+        markChatThreadRead,
+        setChatThreadLockedLocal,
       }}
     >
       {children}

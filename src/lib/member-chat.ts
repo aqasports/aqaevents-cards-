@@ -7,6 +7,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { logger } from "@/lib/logger";
 import { decodeMemberGroupIds, extractFirstName } from "@/lib/swim-groups";
 import { sendCoachPushNotification } from "@/lib/coach-push";
 import {
@@ -105,6 +106,34 @@ export async function loadCoachGroupIds(coachId: string): Promise<string[]> {
     select: { groupId: true },
   });
   return Array.from(new Set(rows.map((r) => r.groupId)));
+}
+
+/**
+ * Badge flag for the coach app header: true when one of the coach's threads (team thread of a group
+ * they coach now, or a family thread when those are on) has a message newer than their read marker.
+ * One query. Never throws: the coach bootstrap must still answer if the chat tables are unavailable.
+ */
+export async function loadCoachChatUnread(coachId: string): Promise<boolean> {
+  try {
+    const scopes: Prisma.ChatThreadWhereInput[] = [
+      { kind: "group", group: { staff: { some: { coachId, endsOn: null } } } },
+    ];
+    if (coachThreadsEnabled()) scopes.push({ kind: "direct", coachId });
+    const threads = await prisma.chatThread.findMany({
+      where: { lastMessageAt: { not: null }, OR: scopes },
+      select: {
+        lastMessageAt: true,
+        reads: { where: { coachId }, select: { lastReadAt: true } },
+      },
+    });
+    return threads.some((t) => {
+      const lastRead = t.reads[0]?.lastReadAt;
+      return Boolean(t.lastMessageAt && (!lastRead || t.lastMessageAt > lastRead));
+    });
+  } catch (err) {
+    logger.warn("[member-chat] coach unread check failed:", err);
+    return false;
+  }
 }
 
 export function coachCanUseThread(

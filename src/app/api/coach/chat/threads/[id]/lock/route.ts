@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
 import { logAdminAction } from "@/lib/audit";
 import { loadCoachGroupIds } from "@/lib/member-chat";
+import { chatLockRequestSchema } from "@/lib/chat-contract";
 
 export const dynamic = "force-dynamic";
-
-const lockSchema = z.object({ locked: z.boolean() });
 
 /** A coach makes the team thread of a group they coach read-only for families (or opens it again). */
 export async function POST(
@@ -19,7 +17,7 @@ export async function POST(
   if (error || !coach) return error;
   const { id } = await params;
 
-  const parsed = lockSchema.safeParse(await req.json().catch(() => null));
+  const parsed = chatLockRequestSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
   try {
