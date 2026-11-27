@@ -8,11 +8,14 @@ import {
   AQA_STROKE_BAR_DEFS,
   AQA_SUIVI_BADGES,
   AQA_SUIVI_STAGES,
-  aggregateSwimmerCumulativeBilan,
-  computeSwimmerSuiviProgression,
   getSkillsForCategory,
   SWIM_SKILLS_CATALOG_V1,
 } from "@/lib/swim-skills";
+import {
+  buildSkillLabelLookup,
+  shapeTechReview,
+  summarizeTechReviews,
+} from "@/lib/swim-member-progress";
 import { getCurrentHonorLockStatus } from "@/lib/swim-honors";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
 import {
@@ -32,20 +35,6 @@ const corsHeaders = {
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: corsHeaders });
-}
-
-function buildSkillLabelLookup(category: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const catCatalog = getSkillsForCategory(category);
-  for (const s of catCatalog.skills) {
-    map.set(s.key, s.labelFr || s.label);
-  }
-  for (const domain of AQA_BIOMECHANICAL_DOMAINS) {
-    for (const item of domain.items) {
-      map.set(item.key, item.labelFr || item.label);
-    }
-  }
-  return map;
 }
 
 function normalizeBinaryAttendanceStatus(rawStatus: string): "PRESENT" | "ABSENT" {
@@ -130,230 +119,12 @@ export async function GET(
     const attendanceRate =
       totalAtt > 0 ? Math.round((presentCount / totalAtt) * 100) : 100;
 
-    const shapedReviews = member.techReviews.map((r) => {
-      let parsedSkillsPayload: unknown = null;
-      let rawMetrics: Array<{ key: string; value: number; unit: string }> = [];
-
-      if (r.skills) {
-        try {
-          parsedSkillsPayload = JSON.parse(r.skills);
-        } catch {
-          parsedSkillsPayload = null;
-        }
-      }
-
-      if (r.metrics) {
-        try {
-          const mParsed = JSON.parse(r.metrics);
-          if (Array.isArray(mParsed)) {
-            rawMetrics = mParsed;
-          } else if (mParsed && typeof mParsed === "object") {
-            const mObj = mParsed as Record<string, unknown>;
-            if (Number(mObj.time25mSec || mObj.chrono25mFreestyle) > 0) {
-              rawMetrics.push({
-                key: "chrono25mFreestyle",
-                value: Number(mObj.time25mSec || mObj.chrono25mFreestyle),
-                unit: "s",
-              });
-            }
-            if (Number(mObj.time50mSec || mObj.chrono50mFreestyle || mObj.record50m) > 0) {
-              rawMetrics.push({
-                key: "chrono50mFreestyle",
-                value: Number(mObj.time50mSec || mObj.chrono50mFreestyle || mObj.record50m),
-                unit: "s",
-              });
-            }
-            if (Number(mObj.maxDistanceM || mObj.maxDistanceMeters || mObj.sessionVolumeMeters) > 0) {
-              rawMetrics.push({
-                key: "maxDistanceMeters",
-                value: Number(mObj.maxDistanceM || mObj.maxDistanceMeters || mObj.sessionVolumeMeters),
-                unit: "m",
-              });
-            }
-          }
-        } catch {
-          rawMetrics = [];
-        }
-      }
-
-      // Build unified skillsJson object with _meta for progression calculation
-      const skillsJsonRecord: Record<string, unknown> = {};
-      const normalizedSkillsList: Array<{
-        key: string;
-        skillKey: string;
-        label: string;
-        score: number;
-      }> = [];
-
-      if (Array.isArray(parsedSkillsPayload)) {
-        for (const item of parsedSkillsPayload) {
-          if (item && typeof item === "object") {
-            const rec = item as Record<string, unknown>;
-            const k = String(rec.key || rec.skillKey || "skill");
-            if (k === "_meta") {
-              skillsJsonRecord._meta = rec;
-              continue;
-            }
-            const score = Math.max(1, Math.min(5, Number(rec.score) || 1));
-            const label = String(rec.label || skillLabelMap.get(k) || k);
-            normalizedSkillsList.push({ key: k, skillKey: k, label, score });
-            skillsJsonRecord[k] = score;
-          }
-        }
-      } else if (parsedSkillsPayload && typeof parsedSkillsPayload === "object") {
-        const obj = parsedSkillsPayload as Record<string, unknown>;
-        for (const [k, v] of Object.entries(obj)) {
-          if (k === "_meta" && v && typeof v === "object") {
-            skillsJsonRecord._meta = v;
-            continue;
-          }
-          if (k === "bars" && v && typeof v === "object") {
-            skillsJsonRecord.bars = v;
-            continue;
-          }
-          if (k === "lastTouchedBar" && typeof v === "string") {
-            skillsJsonRecord.lastTouchedBar = v;
-            continue;
-          }
-          if (typeof v === "number" || typeof v === "string") {
-            const score = Math.max(1, Math.min(5, Number(v) || 1));
-            const label = skillLabelMap.get(k) || k;
-            normalizedSkillsList.push({ key: k, skillKey: k, label, score });
-            skillsJsonRecord[k] = score;
-          } else if (v && typeof v === "object" && !Array.isArray(v)) {
-            skillsJsonRecord[k] = v;
-            const nested = v as Record<string, unknown>;
-            for (const [subKey, subVal] of Object.entries(nested)) {
-              const score = Math.max(1, Math.min(5, Number(subVal) || 1));
-              const label = skillLabelMap.get(subKey) || subKey;
-              normalizedSkillsList.push({
-                key: subKey,
-                skillKey: subKey,
-                label,
-                score,
-              });
-            }
-          }
-        }
-      }
-
-      const existingMeta =
-        skillsJsonRecord._meta && typeof skillsJsonRecord._meta === "object"
-          ? (skillsJsonRecord._meta as Record<string, unknown>)
-          : {};
-
-      const findMetricVal = (keys: string[]): number | null => {
-        for (const m of rawMetrics) {
-          if (keys.includes(m.key) && Number(m.value) > 0) {
-            return Number(m.value);
-          }
-        }
-        return null;
-      };
-
-      const matchedBadgeFromRecommended = r.recommendedLevel
-        ? AQA_SUIVI_BADGES.find(
-            (b) =>
-              b.key.toLowerCase() === r.recommendedLevel?.toLowerCase() ||
-              b.label.toLowerCase() === r.recommendedLevel?.toLowerCase()
-          )
-        : undefined;
-
-      skillsJsonRecord._meta = {
-        ...existingMeta,
-        awardedBadgeKey:
-          existingMeta.awardedBadgeKey || matchedBadgeFromRecommended?.key || null,
-        recommendedLevel: existingMeta.recommendedLevel || r.recommendedLevel || null,
-        chrono25mFreestyle:
-          existingMeta.chrono25mFreestyle ??
-          findMetricVal(["chrono25mFreestyle", "time25mSec", "time_25m_free"]),
-        chrono50mFreestyle:
-          existingMeta.chrono50mFreestyle ??
-          existingMeta.record50m ??
-          findMetricVal(["chrono50mFreestyle", "record50m", "time50mSec", "time_50m_free"]),
-        maxDistanceMeters:
-          existingMeta.maxDistanceMeters ??
-          existingMeta.sessionVolumeMeters ??
-          findMetricVal(["maxDistanceMeters", "sessionVolumeMeters", "maxDistanceM", "continuous_distance"]),
-      };
-
-      const revProg = computeSwimmerSuiviProgression(skillsJsonRecord, 1);
-      const overallLevel =
-        revProg.meta.recommendedLevel ||
-        r.recommendedLevel ||
-        revProg.badgeLabel ||
-        member.level ||
-        "Starter";
-      const evaluatorNotes = revProg.meta.observation || r.strengths || "";
-
-      return {
-        id: r.id,
-        memberId: r.memberId,
-        coachId: r.coachId,
-        coachName: r.coach?.name ?? "Coach AQA",
-        sessionId: r.sessionId,
-        kind: r.kind,
-        skills: normalizedSkillsList,
-        skillsJson: skillsJsonRecord,
-        bars: revProg.bars,
-        lastTouchedBar: revProg.lastTouchedBar,
-        categoryAverages: revProg.categoryAverages,
-        avgSkillScore: revProg.avgSkillScore,
-        badgeKey: revProg.badgeKey,
-        badgeLabel: revProg.badgeLabel,
-        badgeAsset: revProg.badgeAsset,
-        stageKey: revProg.stageKey,
-        stageLabel: revProg.stageLabel,
-        stageAsset: revProg.stageAsset,
-        meta: revProg.meta,
-        metrics: rawMetrics,
-        generalNotes: evaluatorNotes,
-        strengths: r.strengths,
-        evaluatorNotes,
-        improvements: r.improvements,
-        nextGoals: r.nextGoals,
-        recommendedLevel: overallLevel,
-        overallLevel,
-        createdAt: r.createdAt.toISOString(),
-      };
-    });
-
-    const latestSkillsJson = shapedReviews[0]?.skillsJson ?? null;
-    const progression = computeSwimmerSuiviProgression(
-      latestSkillsJson,
-      shapedReviews.length
+    const shapedReviews = member.techReviews.map((r) =>
+      shapeTechReview(r, { skillLabelMap, memberLevel: member.level })
     );
 
-    const cumulativeBilan = aggregateSwimmerCumulativeBilan(
-      shapedReviews.map((r) => ({
-        skills: r.skillsJson,
-        metrics: r.metrics,
-        strengths: r.strengths,
-      }))
-    );
-
-    // Combine unlocked badges across all historical reviews as well
-    const allUnlockedSet = new Set<string>(progression.unlockedBadges);
-    for (const rev of shapedReviews) {
-      if (rev.badgeKey) {
-        const bMatch = AQA_SUIVI_BADGES.find((b) => b.key === rev.badgeKey);
-        if (bMatch) {
-          for (const b of AQA_SUIVI_BADGES) {
-            if (b.order <= bMatch.order) {
-              allUnlockedSet.add(b.key);
-            }
-          }
-        }
-      }
-    }
-    const unlockedBadges = AQA_SUIVI_BADGES.filter((b) => allUnlockedSet.has(b.key)).map(
-      (b) => b.key
-    );
-
-    const earnedBadges = AQA_SUIVI_BADGES.map((b) => ({
-      ...b,
-      unlocked: unlockedBadges.includes(b.key),
-    }));
+    const { progression, cumulativeBilan, unlockedBadges, earnedBadges } =
+      summarizeTechReviews(shapedReviews);
 
     const latestRecommendedLevel =
       progression.meta.recommendedLevel ||

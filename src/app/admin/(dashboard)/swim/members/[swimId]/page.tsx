@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use, useCallback } from "react";
+import { useEffect, useState, use, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { PageHeader, Badge, Button, Input, Card } from "@/components/admin/ui";
@@ -15,6 +15,7 @@ import { useLocale, useTranslations } from "@/lib/i18n";
 import QRCode from "qrcode";
 import { SwimPvcPrintDialog } from "@/components/swim/SwimPvcPrintDialog";
 import { SmartSwimPaymentModal } from "@/components/admin/swim/payments/SmartSwimPaymentModal";
+import { MemberAppAccessDialog } from "@/components/admin/swim/members-app/MemberAppAccessDialog";
 import {
   getEffectiveSubscriptionStart,
   getEffectiveSubscriptionEnd,
@@ -272,6 +273,21 @@ export default function AdminSwimmerProfilePage({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // AQA Swim members app access dialog
+  const [showAppAccess, setShowAppAccess] = useState(false);
+
+  // Members app group request opened with ?groupRequest=<id>: pre-fills the Change group panel and
+  // is marked approved after the normal save succeeds (the save itself is unchanged).
+  const [appRequest, setAppRequest] = useState<{
+    id: string;
+    kind: string;
+    toGroupName: string;
+    note: string | null;
+    proposedGroupIds: string[];
+  } | null>(null);
+  const [appRequestNotice, setAppRequestNotice] = useState<string | null>(null);
+  const appRequestLoadedRef = useRef(false);
+
   async function handleDeleteProfile() {
     if (!member) return;
     setDeleting(true);
@@ -379,6 +395,38 @@ export default function AdminSwimmerProfilePage({
   useEffect(() => {
     loadMember();
   }, [loadMember]);
+
+  // Once the swimmer is loaded, open a members app request passed in the URL (from App requests).
+  const loadedMemberId = member?.id;
+  useEffect(() => {
+    if (!loadedMemberId || appRequestLoadedRef.current || typeof window === "undefined") return;
+    const requestId = new URLSearchParams(window.location.search).get("groupRequest");
+    if (!requestId) return;
+    appRequestLoadedRef.current = true;
+    (async () => {
+      try {
+        const res = await fetch(`/api/admin/swim/group-requests/${encodeURIComponent(requestId)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.memberId !== loadedMemberId || data.status !== "pending") {
+          setAppRequestNotice("This members app request is no longer pending.");
+          return;
+        }
+        setAppRequest({
+          id: data.id,
+          kind: data.kind,
+          toGroupName: data.toGroupName,
+          note: data.note,
+          proposedGroupIds: data.proposedGroupIds,
+        });
+        setSelectedGroupIds(data.proposedGroupIds);
+        setAssignFrequency(Math.min(3, Math.max(1, data.proposedGroupIds.length)));
+        setShowChangeGroup(true);
+      } catch (err) {
+        setAppRequestNotice(err instanceof Error ? err.message : "Failed to load the members app request.");
+      }
+    })();
+  }, [loadedMemberId]);
 
   useEffect(() => {
     async function loadGroups() {
@@ -806,6 +854,25 @@ export default function AdminSwimmerProfilePage({
       }
       setShowChangeGroup(false);
       await loadMember();
+
+      // Members app request applied by this save: mark it approved (the server re-checks the groups).
+      if (appRequest) {
+        const decideRes = await fetch(
+          `/api/admin/swim/group-requests/${encodeURIComponent(appRequest.id)}/decide`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision: "approved" }),
+          }
+        );
+        const decided = await decideRes.json().catch(() => ({}));
+        setAppRequestNotice(
+          decideRes.ok
+            ? "Members app request approved. The family is notified."
+            : decided.error || "Groups saved, but the request could not be marked approved."
+        );
+        if (decideRes.ok) setAppRequest(null);
+      }
     } finally {
       setSavingGroup(false);
     }
@@ -1071,6 +1138,9 @@ export default function AdminSwimmerProfilePage({
                 WhatsApp
               </a>
             )}
+            <Button variant="secondary" size="sm" onClick={() => setShowAppAccess(true)}>
+              App access
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -1279,9 +1349,27 @@ export default function AdminSwimmerProfilePage({
                 <p className="text-xs italic text-[var(--muted)]">No active training groups assigned yet.</p>
               ) : null}
 
+              {appRequestNotice && (
+                <div className="mt-3 p-2.5 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-cyan-200 text-xs" aria-live="polite">
+                  {appRequestNotice}
+                </div>
+              )}
+
               {/* Change Group Panel */}
               {showChangeGroup && (
                 <div className="space-y-3 pt-3 border-t border-white/10">
+                  {appRequest && (
+                    <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-xs text-cyan-100 space-y-1">
+                      <p className="font-semibold">
+                        Members app request: {appRequest.kind === "move" ? "move to" : "add"} {appRequest.toGroupName}
+                      </p>
+                      {appRequest.note && <p>Family note: {appRequest.note}</p>}
+                      <p className="text-cyan-200/80">
+                        The groups below are filled in from the request. Check price and schedule, then save:
+                        the request is marked approved after a successful save.
+                      </p>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-300">
                       Select Training Groups ({selectedGroupIds.length}/{assignFrequency} Selected)
@@ -2935,6 +3023,15 @@ export default function AdminSwimmerProfilePage({
             </div>
           </div>
         </div>
+      )}
+
+      {/* AQA Swim members app access */}
+      {showAppAccess && (
+        <MemberAppAccessDialog
+          memberId={member.id}
+          memberName={`${member.fullName} (${member.swimId})`}
+          onClose={() => setShowAppAccess(false)}
+        />
       )}
 
       {/* PVC Pass Card Print Dialog */}

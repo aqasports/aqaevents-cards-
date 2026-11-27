@@ -1,0 +1,366 @@
+import { Platform } from "react-native";
+import Constants from "expo-constants";
+import * as Device from "expo-device";
+import * as SecureStore from "expo-secure-store";
+import {
+  chatMessagesResponseSchema,
+  chatOpenResponseSchema,
+  chatSendRequestSchema,
+  chatSendResponseSchema,
+  chatThreadsResponseSchema,
+  type ChatMessage,
+  type ChatMessagesResponse,
+  type ChatSendRequest,
+  type ChatThreadSummary,
+  isMemberApiErrorCode,
+  memberAccountProfileSchema,
+  memberAuthResponseSchema,
+  memberGroupRequestCreateSchema,
+  memberGroupResponseRequestSchema,
+  memberGroupsResponseSchema,
+  memberLinkRequestSchema,
+  memberLinkResponseSchema,
+  memberMeResponseSchema,
+  memberNewsResponseSchema,
+  memberProgressResponseSchema,
+  memberPushTokenRequestSchema,
+  memberRedeemRequestSchema,
+  memberTokenResponseSchema,
+  type MemberAccountProfile,
+  type MemberApiErrorCode,
+  type MemberGroupRequestCreate,
+  type MemberGroupsResponse,
+  type MemberNewsPost,
+  type MemberProgressResponse,
+} from "../contract";
+
+// Build-time override (EXPO_PUBLIC_ERP_BASE_URL via eas.json) > app.json extra.apiBaseUrl > production.
+const DEFAULT_ERP_BASE_URL =
+  process.env.EXPO_PUBLIC_ERP_BASE_URL ||
+  (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined) ||
+  "https://delightful-torte-bcca6a.netlify.app";
+const KEY_ACCESS_TOKEN = "aqa_member_v1_access_token";
+const KEY_REFRESH_TOKEN = "aqa_member_v1_refresh_token";
+const KEY_PROFILE = "aqa_member_v1_profile";
+// Same as the coach app: production database trips are slow, so a shorter limit abandons
+// requests the server is still completing.
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export type MemberClientErrorCode = MemberApiErrorCode | "NETWORK_ERROR";
+
+export interface SignedInAccount {
+  account: MemberAccountProfile;
+  /** The swimmer the invite code was for. */
+  linkedSwimmerId: string;
+}
+
+export class MemberApiError extends Error {
+  readonly code: MemberClientErrorCode;
+  readonly status: number | null;
+
+  constructor(code: MemberClientErrorCode, status: number | null) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+
+  get isNetworkError(): boolean {
+    return this.code === "NETWORK_ERROR";
+  }
+}
+
+function deviceInfo() {
+  return {
+    platform: Platform.OS === "ios" ? ("ios" as const) : ("android" as const),
+    deviceLabel: (Device.modelName || "").slice(0, 80) || undefined,
+    appVersion: (Constants.expoConfig?.version || "").slice(0, 20) || undefined,
+  };
+}
+
+export class MemberApiClient {
+  private readonly baseUrl: string;
+  private memoryAccessToken: string | null = null;
+  private memoryRefreshToken: string | null = null;
+  private refreshPromise: Promise<string | null> | null = null;
+  onUnauthorized?: () => void;
+
+  constructor(baseUrl?: string) {
+    this.baseUrl = (baseUrl || DEFAULT_ERP_BASE_URL).replace(/\/+$/, "");
+  }
+
+  async getStoredProfile(): Promise<MemberAccountProfile | null> {
+    try {
+      const [access, refresh, rawProfile] = await Promise.all([
+        SecureStore.getItemAsync(KEY_ACCESS_TOKEN),
+        SecureStore.getItemAsync(KEY_REFRESH_TOKEN),
+        SecureStore.getItemAsync(KEY_PROFILE),
+      ]);
+      if (!refresh || !rawProfile) return null;
+      const parsed = memberAccountProfileSchema.safeParse(JSON.parse(rawProfile));
+      if (!parsed.success) return null;
+      this.memoryAccessToken = access;
+      this.memoryRefreshToken = refresh;
+      return parsed.data;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveProfile(profile: MemberAccountProfile): Promise<void> {
+    await SecureStore.setItemAsync(KEY_PROFILE, JSON.stringify(profile));
+  }
+
+  private async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
+    this.memoryAccessToken = accessToken;
+    this.memoryRefreshToken = refreshToken;
+    await SecureStore.setItemAsync(KEY_ACCESS_TOKEN, accessToken);
+    await SecureStore.setItemAsync(KEY_REFRESH_TOKEN, refreshToken);
+  }
+
+  async clearSession(): Promise<void> {
+    this.memoryAccessToken = null;
+    this.memoryRefreshToken = null;
+    await Promise.all([
+      SecureStore.deleteItemAsync(KEY_ACCESS_TOKEN),
+      SecureStore.deleteItemAsync(KEY_REFRESH_TOKEN),
+      SecureStore.deleteItemAsync(KEY_PROFILE),
+    ]);
+  }
+
+  // Single fetch with a one-shot abort timer (cleared in finally, not a polling loop).
+  private async send(path: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      return await fetch(`${this.baseUrl}${path}`, { ...init, signal: controller.signal });
+    } catch {
+      throw new MemberApiError("NETWORK_ERROR", null);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async refreshAccessToken(): Promise<string | null> {
+    if (this.refreshPromise) return this.refreshPromise;
+
+    this.refreshPromise = (async () => {
+      try {
+        const refreshToken =
+          this.memoryRefreshToken || (await SecureStore.getItemAsync(KEY_REFRESH_TOKEN));
+        if (!refreshToken) {
+          await this.clearSession();
+          this.onUnauthorized?.();
+          return null;
+        }
+        const res = await this.send("/api/members/auth/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!res.ok) {
+          // Only a refused refresh token ends the session; a 5xx keeps the member signed in.
+          if (res.status === 401 || res.status === 403) {
+            await this.clearSession();
+            this.onUnauthorized?.();
+          }
+          return null;
+        }
+        const parsed = memberTokenResponseSchema.safeParse(await res.json());
+        if (!parsed.success) return null;
+        await this.saveTokens(parsed.data.accessToken, parsed.data.refreshToken);
+        return parsed.data.accessToken;
+      } catch {
+        return null;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
+    return this.refreshPromise;
+  }
+
+  private async request(
+    path: string,
+    options: { method?: "GET" | "POST"; body?: unknown; skipAuth?: boolean } = {}
+  ): Promise<unknown> {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    };
+    if (!options.skipAuth) {
+      const token =
+        this.memoryAccessToken || (await SecureStore.getItemAsync(KEY_ACCESS_TOKEN));
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const body = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+    const method = options.method || "GET";
+
+    let res = await this.send(path, { method, headers, body });
+    if (res.status === 401 && !options.skipAuth) {
+      const refreshed = await this.refreshAccessToken();
+      if (refreshed) {
+        headers.Authorization = `Bearer ${refreshed}`;
+        res = await this.send(path, { method, headers, body });
+      }
+    }
+
+    const json = (await res.json().catch(() => ({}))) as { error?: unknown };
+    if (!res.ok) {
+      throw new MemberApiError(isMemberApiErrorCode(json.error) ? json.error : "SERVER_ERROR", res.status);
+    }
+    return json;
+  }
+
+  /** First sign-in on this phone: phone number + invite code from AQA staff. */
+  async redeem(phone: string, code: string): Promise<SignedInAccount> {
+    const payload = memberRedeemRequestSchema.safeParse({ phone, code, ...deviceInfo() });
+    if (!payload.success) {
+      const codeIssue = payload.error.issues.some((issue) => issue.path[0] === "code");
+      throw new MemberApiError(codeIssue ? "INVALID_CODE" : "INVALID_PHONE", 400);
+    }
+    const raw = await this.request("/api/members/auth/redeem", {
+      method: "POST",
+      body: payload.data,
+      skipAuth: true,
+    });
+    const parsed = memberAuthResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    await this.saveTokens(parsed.data.accessToken, parsed.data.refreshToken);
+    await this.saveProfile(parsed.data.account);
+    return { account: parsed.data.account, linkedSwimmerId: parsed.data.linkedSwimmerId };
+  }
+
+  /** Adds another swimmer to the signed-in account with that swimmer's invite code. */
+  async linkSwimmer(code: string): Promise<SignedInAccount> {
+    const payload = memberLinkRequestSchema.safeParse({ code });
+    if (!payload.success) throw new MemberApiError("INVALID_CODE", 400);
+    const raw = await this.request("/api/members/auth/link", { method: "POST", body: payload.data });
+    const parsed = memberLinkResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    await this.saveProfile(parsed.data.account);
+    return { account: parsed.data.account, linkedSwimmerId: parsed.data.linkedSwimmerId };
+  }
+
+  /** Saves this device's push token (null turns notifications off) and the app language. */
+  async registerPushToken(pushToken: string | null, locale?: "fr" | "en" | "ar"): Promise<void> {
+    const payload = memberPushTokenRequestSchema.parse({ pushToken, ...(locale ? { locale } : {}) });
+    await this.request("/api/members/push-token", { method: "POST", body: payload });
+  }
+
+  async getGroups(swimmerId: string): Promise<MemberGroupsResponse> {
+    const raw = await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/groups`);
+    const parsed = memberGroupsResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data;
+  }
+
+  /** Sends a request to staff. It never changes groups by itself. */
+  async createGroupRequest(swimmerId: string, input: MemberGroupRequestCreate): Promise<void> {
+    const body = memberGroupRequestCreateSchema.parse(input);
+    await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/group-requests`, {
+      method: "POST",
+      body,
+    });
+  }
+
+  async cancelGroupRequest(requestId: string): Promise<void> {
+    await this.request(`/api/members/group-requests/${encodeURIComponent(requestId)}/cancel`, {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  /** Accept or decline a group proposed by staff. */
+  async answerProposedGroup(swimmerId: string, accept: boolean, reason?: string): Promise<void> {
+    const body = memberGroupResponseRequestSchema.parse({ accept, ...(reason ? { reason } : {}) });
+    await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/group-response`, {
+      method: "POST",
+      body,
+    });
+  }
+
+  async getProgress(swimmerId: string): Promise<MemberProgressResponse> {
+    const raw = await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/progress`);
+    const parsed = memberProgressResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data;
+  }
+
+  /** The account, its swimmers, and the tab dots (newest news date, unread chat). */
+  async getMe(): Promise<{ account: MemberAccountProfile; newsLatestAt: string | null; chatUnread: boolean }> {
+    const parsed = memberMeResponseSchema.safeParse(await this.request("/api/members/me"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    await this.saveProfile(parsed.data.account);
+    return {
+      account: parsed.data.account,
+      newsLatestAt: parsed.data.newsLatestAt ?? null,
+      chatUnread: parsed.data.chatUnread ?? false,
+    };
+  }
+
+  async getChatThreads(): Promise<ChatThreadSummary[]> {
+    const parsed = chatThreadsResponseSchema.safeParse(await this.request("/api/members/chat/threads"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.threads;
+  }
+
+  async openChatThread(input: { groupId: string } | { swimmerId: string; coachId: string }): Promise<string> {
+    const raw = await this.request("/api/members/chat/threads/open", { method: "POST", body: input });
+    const parsed = chatOpenResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.threadId;
+  }
+
+  /** Latest messages, or only the ones after `after` (ISO date of the newest message shown). */
+  async getChatMessages(threadId: string, after?: string): Promise<ChatMessagesResponse> {
+    const query = after ? `?after=${encodeURIComponent(after)}` : "";
+    const raw = await this.request(`/api/members/chat/threads/${encodeURIComponent(threadId)}/messages${query}`);
+    const parsed = chatMessagesResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data;
+  }
+
+  async sendChatMessage(threadId: string, input: ChatSendRequest): Promise<ChatMessage> {
+    const body = chatSendRequestSchema.parse(input);
+    const raw = await this.request(`/api/members/chat/threads/${encodeURIComponent(threadId)}/messages`, {
+      method: "POST",
+      body,
+    });
+    const parsed = chatSendResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.message;
+  }
+
+  async reportChatMessage(messageId: string, reason?: string): Promise<void> {
+    await this.request(`/api/members/chat/messages/${encodeURIComponent(messageId)}/report`, {
+      method: "POST",
+      body: reason ? { reason } : {},
+    });
+  }
+
+  async getNews(): Promise<MemberNewsPost[]> {
+    const parsed = memberNewsResponseSchema.safeParse(await this.request("/api/members/news"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.posts;
+  }
+
+  async logout(): Promise<void> {
+    try {
+      const refreshToken =
+        this.memoryRefreshToken || (await SecureStore.getItemAsync(KEY_REFRESH_TOKEN));
+      if (refreshToken) {
+        await this.request("/api/members/auth/logout", {
+          method: "POST",
+          body: { refreshToken },
+          skipAuth: true,
+        });
+      }
+    } catch {
+      // Signing out on the phone must work offline too.
+    } finally {
+      await this.clearSession();
+    }
+  }
+}
+
+export const memberApiClient = new MemberApiClient();

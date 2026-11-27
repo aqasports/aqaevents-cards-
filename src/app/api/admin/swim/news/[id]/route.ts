@@ -1,0 +1,102 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAdminSession } from "@/lib/api-auth";
+import { prisma } from "@/lib/prisma";
+import { logger } from "@/lib/logger";
+import { logAdminAction } from "@/lib/audit";
+import { getClientIp } from "@/lib/rate-limit";
+import { newsPostInputSchema, toNewsPostData } from "@/lib/swim-news";
+import { scheduleNewsPush } from "@/lib/member-push";
+
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" } as const;
+
+const patchSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save"), post: newsPostInputSchema }),
+  z.object({ action: z.literal("publish"), post: newsPostInputSchema, notify: z.boolean().default(true) }),
+  z.object({ action: z.literal("archive") }),
+]);
+
+function fail(message: string, status: number) {
+  return NextResponse.json({ error: message }, { status, headers: NO_STORE });
+}
+
+/**
+ * save: edit text and audience (a published post stays published and is not notified again).
+ * publish: publish a draft or an archived post; the push is sent only the first time.
+ * archive: remove from the app.
+ */
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { session, error } = await requireAdminSession();
+  if (error || !session) return error;
+  const { id } = await params;
+
+  const parsed = patchSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message || "Invalid request", 400);
+  const body = parsed.data;
+
+  try {
+    const existing = await prisma.swimNewsPost.findUnique({
+      where: { id },
+      select: { id: true, status: true, publishedAt: true, notifiedAt: true },
+    });
+    if (!existing) return fail("Post not found", 404);
+
+    const now = new Date();
+    let shouldNotify = false;
+    let data: Record<string, unknown>;
+    if (body.action === "archive") {
+      data = { status: "archived" };
+    } else if (body.action === "publish") {
+      shouldNotify = body.notify && !existing.notifiedAt;
+      data = {
+        ...toNewsPostData(body.post),
+        status: "published",
+        publishedAt: existing.publishedAt ?? now,
+        ...(shouldNotify ? { notifiedAt: now } : {}),
+      };
+    } else {
+      data = toNewsPostData(body.post);
+    }
+
+    const updated = await prisma.swimNewsPost.update({ where: { id }, data });
+
+    await logAdminAction(
+      session.user?.id || null,
+      body.action === "archive" ? "NEWS_POST_ARCHIVED" : body.action === "publish" ? "NEWS_POST_PUBLISHED" : "NEWS_POST_UPDATED",
+      updated.id,
+      updated.title,
+      getClientIp(request)
+    );
+    if (shouldNotify) scheduleNewsPush(updated);
+
+    return NextResponse.json({ post: updated, notified: shouldNotify }, { headers: NO_STORE });
+  } catch (err) {
+    logger.error("[admin/news/id] PATCH failed:", err);
+    return fail("Failed to update the post", 500);
+  }
+}
+
+/** Deletes a draft. Published or archived posts are kept (archive them instead). */
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { session, error } = await requireAdminSession();
+  if (error || !session) return error;
+  const { id } = await params;
+
+  try {
+    const deleted = await prisma.swimNewsPost.deleteMany({ where: { id, status: "draft" } });
+    if (deleted.count !== 1) return fail("Only drafts can be deleted. Archive a published post instead.", 409);
+    await logAdminAction(session.user?.id || null, "NEWS_POST_DELETED", id, "Draft deleted", getClientIp(request));
+    return NextResponse.json({ deleted: true }, { headers: NO_STORE });
+  } catch (err) {
+    logger.error("[admin/news/id] DELETE failed:", err);
+    return fail("Failed to delete the post", 500);
+  }
+}

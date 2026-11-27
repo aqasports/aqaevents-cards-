@@ -14,6 +14,7 @@ import {
   submitSwimmerHonorNomination,
 } from "@/lib/swim-honors";
 import { logger } from "@/lib/logger";
+import { scheduleMemberProgressPush } from "@/lib/member-push";
 
 export const dynamic = "force-dynamic";
 
@@ -322,6 +323,9 @@ export async function POST(
         honorRequestType: honorType,
       })
     );
+
+    // Tell the swimmer's family in the members app, after this response is sent.
+    scheduleMemberProgressPush(memberId);
 
     return NextResponse.json(
       {

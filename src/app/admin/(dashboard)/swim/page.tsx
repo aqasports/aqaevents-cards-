@@ -48,6 +48,9 @@ import { getSwimRenewalWhatsAppUrl } from "@/lib/swim-whatsapp";
 import type { PaymentRequestMemberRow } from "@/components/admin/swim/payments/SwimPaymentRequestsDesk";
 import { isPremiumFormula } from "@/lib/swim-perks";
 import { useTranslations } from "@/lib/i18n";
+import { GroupRequestsDesk } from "@/components/admin/swim/members-app/GroupRequestsDesk";
+import { NewsDesk } from "@/components/admin/swim/members-app/NewsDesk";
+import { ChatModerationDesk } from "@/components/admin/swim/members-app/ChatModerationDesk";
 
 const SwimBackupDesk = dynamic(
   () => import("@/components/admin/swim/backup/SwimBackupDesk").then((mod) => mod.SwimBackupDesk),
@@ -220,7 +223,7 @@ function SwimOverviewPageInner() {
   const { t: tPaymentsDesk } = useTranslations("swimPaymentsDesk");
   const { t: tKidsSuivi } = useTranslations("swimKidsPhysical");
   const { t: tFormations } = useTranslations("swimFormationsLeads");
-  const [activeTab, setActiveTab] = useState<"confirmed" | "leads" | "formations" | "groups" | "calendar" | "cards" | "sectors" | "calls" | "payments" | "backups" | "equipment" | "pool" | "apnea" | "kids" | "finance">("confirmed");
+  const [activeTab, setActiveTab] = useState<"confirmed" | "leads" | "formations" | "groups" | "calendar" | "cards" | "sectors" | "calls" | "payments" | "backups" | "equipment" | "pool" | "apnea" | "kids" | "finance" | "appRequests" | "appNews" | "appChat">("confirmed");
   const [loading, setLoading] = useState(true);
 
   // Delete Swimmer Modal State (for cleaning duplicated profiles)
@@ -1373,6 +1376,39 @@ function SwimOverviewPageInner() {
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800/40 font-mono">
                 P&amp;L
               </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("appRequests")}
+              className={`shrink-0 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                activeTab === "appRequests"
+                  ? "bg-[var(--primary)] text-white shadow-[0_0_12px_rgba(14,165,233,0.35)]"
+                  : "text-[var(--muted)] hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              App requests
+            </button>
+
+            <button
+              onClick={() => setActiveTab("appNews")}
+              className={`shrink-0 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                activeTab === "appNews"
+                  ? "bg-[var(--primary)] text-white shadow-[0_0_12px_rgba(14,165,233,0.35)]"
+                  : "text-[var(--muted)] hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              Actualites
+            </button>
+
+            <button
+              onClick={() => setActiveTab("appChat")}
+              className={`shrink-0 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                activeTab === "appChat"
+                  ? "bg-[var(--primary)] text-white shadow-[0_0_12px_rgba(14,165,233,0.35)]"
+                  : "text-[var(--muted)] hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              Messages
             </button>
 
             <Link
@@ -2828,6 +2864,15 @@ function SwimOverviewPageInner() {
       {activeTab === "finance" && (
         <SwimFinanceDesk members={members} groups={groups} />
       )}
+
+      {/* TAB: MEMBERS APP GROUP REQUESTS (loads when opened) */}
+      {activeTab === "appRequests" && <GroupRequestsDesk />}
+
+      {/* TAB: MEMBERS APP NEWS (loads when opened) */}
+      {activeTab === "appNews" && <NewsDesk />}
+
+      {/* TAB: MEMBERS APP CHAT MODERATION (loads when opened) */}
+      {activeTab === "appChat" && <ChatModerationDesk />}
 
       {/* ─── ADD SWIMMER MODAL ────────────────────────────────────────── */}
       {showAddMemberModal && (

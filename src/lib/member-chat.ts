@@ -1,0 +1,369 @@
+/**
+ * Members app chat: who may read and write a thread, how senders are named, how messages are stored
+ * and who is notified. Transport is push-triggered fetch (Rule 6): no polling anywhere.
+ *
+ * Threads: one team thread per group (families of the group, its current coaches, staff) and one
+ * family-coach thread per swimmer and coach. No private thread between families.
+ */
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { decodeMemberGroupIds, extractFirstName } from "@/lib/swim-groups";
+import { sendCoachPushNotification } from "@/lib/coach-push";
+import {
+  groupAudience,
+  runAfterResponse,
+  sendMemberPush,
+  type MemberPushLocale,
+} from "@/lib/member-push";
+import type { ChatMessage } from "@/lib/member-contract";
+
+export const CHAT_PAGE_SIZE = 50;
+export const CHAT_AFTER_LIMIT = 100;
+export const CHAT_RATE_LIMIT = { windowMs: 10 * 60_000, max: 30 };
+const PREVIEW_LENGTH = 120;
+
+/** Family-coach threads stay hidden until the coach app can read them (Phase 6b). */
+export function coachThreadsEnabled(): boolean {
+  return process.env.MEMBER_CHAT_COACH_THREADS === "on";
+}
+
+// ---------------------------------------------------------------------------
+// Access
+// ---------------------------------------------------------------------------
+
+export interface AccountSwimmer {
+  memberId: string;
+  fullName: string;
+  category: string;
+  groupId: string | null;
+  notes: string | null;
+}
+
+export interface ChatThreadRow {
+  id: string;
+  kind: string;
+  groupId: string | null;
+  memberId: string | null;
+  coachId: string | null;
+  isLocked: boolean;
+}
+
+export const chatThreadSelect = {
+  id: true,
+  kind: true,
+  groupId: true,
+  memberId: true,
+  coachId: true,
+  isLocked: true,
+} satisfies Prisma.ChatThreadSelect;
+
+/** The swimmers of an account (with what group matching needs). One query. */
+export async function loadAccountSwimmers(accountId: string): Promise<AccountSwimmer[]> {
+  const links = await prisma.memberAccountLink.findMany({
+    where: { accountId, account: { loginEnabled: true } },
+    orderBy: { createdAt: "asc" },
+    select: { member: { select: { id: true, fullName: true, category: true, groupId: true, notes: true } } },
+  });
+  return links.map((l) => ({
+    memberId: l.member.id,
+    fullName: l.member.fullName,
+    category: l.member.category,
+    groupId: l.member.groupId,
+    notes: l.member.notes,
+  }));
+}
+
+export function swimmerGroupIds(swimmer: Pick<AccountSwimmer, "groupId" | "notes">): string[] {
+  return decodeMemberGroupIds(swimmer.notes, swimmer.groupId);
+}
+
+/**
+ * The swimmer a family writes for in this thread, or null when the account has no access.
+ * Group thread: a swimmer of the account is in the group (primary or secondary).
+ * Family-coach thread: the thread is about one of the account's swimmers (and the feature is on).
+ */
+export function familySwimmerForThread(
+  thread: Pick<ChatThreadRow, "kind" | "groupId" | "memberId">,
+  swimmers: AccountSwimmer[],
+  preferredSwimmerId?: string
+): AccountSwimmer | null {
+  let eligible: AccountSwimmer[] = [];
+  if (thread.kind === "group" && thread.groupId) {
+    const groupId = thread.groupId;
+    eligible = swimmers.filter((s) => swimmerGroupIds(s).includes(groupId));
+  } else if (thread.kind === "direct" && thread.memberId && coachThreadsEnabled()) {
+    eligible = swimmers.filter((s) => s.memberId === thread.memberId);
+  }
+  if (eligible.length === 0) return null;
+  return eligible.find((s) => s.memberId === preferredSwimmerId) ?? eligible[0];
+}
+
+/** Groups a coach currently coaches (assignment without an end date). One query. */
+export async function loadCoachGroupIds(coachId: string): Promise<string[]> {
+  const rows = await prisma.swimGroupStaff.findMany({
+    where: { coachId, endsOn: null },
+    select: { groupId: true },
+  });
+  return Array.from(new Set(rows.map((r) => r.groupId)));
+}
+
+export function coachCanUseThread(
+  thread: Pick<ChatThreadRow, "kind" | "groupId" | "coachId">,
+  coachId: string,
+  coachGroupIds: string[]
+): boolean {
+  if (thread.kind === "group") return Boolean(thread.groupId && coachGroupIds.includes(thread.groupId));
+  if (thread.kind === "direct") return thread.coachId === coachId;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+export const chatMessageSelect = {
+  id: true,
+  threadId: true,
+  senderKind: true,
+  senderAccountId: true,
+  senderMemberId: true,
+  senderCoachId: true,
+  body: true,
+  hiddenAt: true,
+  hiddenReason: true,
+  createdAt: true,
+} satisfies Prisma.ChatMessageSelect;
+
+export type ChatMessageRow = Prisma.ChatMessageGetPayload<{ select: typeof chatMessageSelect }>;
+
+export interface SenderDirectory {
+  members: Map<string, { fullName: string; category: string }>;
+  coaches: Map<string, string>;
+}
+
+/** Names of the swimmers and coaches who wrote these messages. Up to 2 parallel queries. */
+export async function loadSenderDirectory(rows: ChatMessageRow[]): Promise<SenderDirectory> {
+  const memberIds = Array.from(new Set(rows.map((r) => r.senderMemberId).filter((v): v is string => Boolean(v))));
+  const coachIds = Array.from(new Set(rows.map((r) => r.senderCoachId).filter((v): v is string => Boolean(v))));
+  const [members, coaches] = await Promise.all([
+    memberIds.length > 0
+      ? prisma.swimMember.findMany({ where: { id: { in: memberIds } }, select: { id: true, fullName: true, category: true } })
+      : Promise.resolve([]),
+    coachIds.length > 0
+      ? prisma.coach.findMany({ where: { id: { in: coachIds } }, select: { id: true, name: true } })
+      : Promise.resolve([]),
+  ]);
+  return {
+    members: new Map(members.map((m) => [m.id, { fullName: m.fullName, category: m.category }])),
+    coaches: new Map(coaches.map((c) => [c.id, c.name])),
+  };
+}
+
+export type ChatViewer =
+  | { kind: "member"; accountId: string }
+  | { kind: "coach"; coachId: string }
+  | { kind: "staff" };
+
+/**
+ * One message as a reader sees it. Families see other families by first name only; hidden messages
+ * come without their text (staff read the text in their own view).
+ */
+export function toChatMessage(row: ChatMessageRow, viewer: ChatViewer, dir: SenderDirectory): ChatMessage {
+  let name = "AQA";
+  let isParent = false;
+  if (row.senderKind === "member") {
+    const member = row.senderMemberId ? dir.members.get(row.senderMemberId) : undefined;
+    const fullName = member?.fullName ?? "";
+    name = viewer.kind === "member" ? extractFirstName(fullName) : fullName;
+    isParent = member?.category === "enfants";
+  } else if (row.senderKind === "coach") {
+    name = (row.senderCoachId && dir.coaches.get(row.senderCoachId)) || "Coach";
+  }
+  const isMe =
+    (viewer.kind === "member" && row.senderKind === "member" && row.senderAccountId === viewer.accountId) ||
+    (viewer.kind === "coach" && row.senderKind === "coach" && row.senderCoachId === viewer.coachId);
+  const hidden = Boolean(row.hiddenAt);
+  return {
+    id: row.id,
+    sender: { kind: row.senderKind === "coach" ? "coach" : row.senderKind === "staff" ? "staff" : "member", name, isParent, isMe },
+    body: hidden ? null : row.body,
+    hidden,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** The latest messages (oldest first), or the ones newer than `after`. One query. */
+export async function loadThreadMessages(threadId: string, after?: Date | null): Promise<ChatMessageRow[]> {
+  if (after) {
+    return prisma.chatMessage.findMany({
+      where: { threadId, createdAt: { gt: after } },
+      orderBy: { createdAt: "asc" },
+      take: CHAT_AFTER_LIMIT,
+      select: chatMessageSelect,
+    });
+  }
+  const latest = await prisma.chatMessage.findMany({
+    where: { threadId },
+    orderBy: { createdAt: "desc" },
+    take: CHAT_PAGE_SIZE,
+    select: chatMessageSelect,
+  });
+  return latest.reverse();
+}
+
+export function parseAfter(value: string | null): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Records that this reader saw the thread now (unread dots). */
+export function markThreadRead(threadId: string, who: { accountId: string } | { coachId: string }) {
+  const now = new Date();
+  if ("accountId" in who) {
+    return prisma.chatReadMarker.upsert({
+      where: { threadId_accountId: { threadId, accountId: who.accountId } },
+      create: { threadId, accountId: who.accountId, lastReadAt: now },
+      update: { lastReadAt: now },
+    });
+  }
+  return prisma.chatReadMarker.upsert({
+    where: { threadId_coachId: { threadId, coachId: who.coachId } },
+    create: { threadId, coachId: who.coachId, lastReadAt: now },
+    update: { lastReadAt: now },
+  });
+}
+
+export interface NewChatMessage {
+  threadId: string;
+  senderKind: "member" | "coach" | "staff";
+  senderAccountId?: string | null;
+  senderMemberId?: string | null;
+  senderCoachId?: string | null;
+  senderAdminId?: string | null;
+  body: string;
+  clientMutationId?: string | null;
+}
+
+/**
+ * Stores a message, moves the thread's last-message time and marks it read for the sender, in one
+ * transaction. The same clientMutationId sent twice (retry after a timeout) returns the stored message.
+ */
+export async function storeChatMessage(input: NewChatMessage): Promise<{ row: ChatMessageRow; created: boolean }> {
+  const now = new Date();
+  // The sender has read their own message: families and coaches get a read marker, staff do not.
+  const readMarkers = [];
+  if (input.senderAccountId) {
+    readMarkers.push(
+      prisma.chatReadMarker.upsert({
+        where: { threadId_accountId: { threadId: input.threadId, accountId: input.senderAccountId } },
+        create: { threadId: input.threadId, accountId: input.senderAccountId, lastReadAt: now },
+        update: { lastReadAt: now },
+      })
+    );
+  } else if (input.senderCoachId) {
+    readMarkers.push(
+      prisma.chatReadMarker.upsert({
+        where: { threadId_coachId: { threadId: input.threadId, coachId: input.senderCoachId } },
+        create: { threadId: input.threadId, coachId: input.senderCoachId, lastReadAt: now },
+        update: { lastReadAt: now },
+      })
+    );
+  }
+
+  try {
+    const [row] = await prisma.$transaction([
+      prisma.chatMessage.create({
+        data: {
+          threadId: input.threadId,
+          senderKind: input.senderKind,
+          senderAccountId: input.senderAccountId ?? null,
+          senderMemberId: input.senderMemberId ?? null,
+          senderCoachId: input.senderCoachId ?? null,
+          senderAdminId: input.senderAdminId ?? null,
+          body: input.body,
+          clientMutationId: input.clientMutationId ?? null,
+          createdAt: now,
+        },
+        select: chatMessageSelect,
+      }),
+      prisma.chatThread.update({ where: { id: input.threadId }, data: { lastMessageAt: now } }),
+      ...readMarkers,
+    ]);
+    return { row: row as ChatMessageRow, created: true };
+  } catch (err) {
+    if (
+      input.clientMutationId &&
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      const existing = await prisma.chatMessage.findUnique({
+        where: { clientMutationId: input.clientMutationId },
+        select: chatMessageSelect,
+      });
+      if (existing && existing.threadId === input.threadId) return { row: existing, created: false };
+    }
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Push policy
+// ---------------------------------------------------------------------------
+
+const CHAT_TITLE: Record<MemberPushLocale, (from: string) => string> = {
+  fr: (from) => `Message de ${from}`,
+  en: (from) => `Message from ${from}`,
+  ar: (from) => `رسالة من ${from}`,
+};
+
+export function chatPreview(body: string): string {
+  const clean = body.replace(/\s+/g, " ").trim();
+  return clean.length > PREVIEW_LENGTH ? `${clean.slice(0, PREVIEW_LENGTH)}...` : clean;
+}
+
+/**
+ * Who is notified, after the response:
+ * - family-coach thread: always the other side;
+ * - group thread: families only when a coach or AQA writes; nobody for a family's message.
+ */
+export function scheduleChatPush(params: {
+  thread: Pick<ChatThreadRow, "id" | "kind" | "groupId" | "memberId" | "coachId">;
+  senderKind: "member" | "coach" | "staff";
+  senderName: string;
+  body: string;
+  groupName?: string | null;
+}): void {
+  const { thread, senderKind, senderName } = params;
+  const preview = chatPreview(params.body);
+  const data = { type: "chat", threadId: thread.id };
+
+  if (thread.kind === "direct") {
+    if (senderKind === "member" && thread.coachId) {
+      const coachId = thread.coachId;
+      runAfterResponse(() =>
+        sendCoachPushNotification({ coachIds: [coachId], title: `Message: ${senderName}`, body: preview, data })
+      );
+    } else if (senderKind !== "member" && thread.memberId) {
+      const memberId = thread.memberId;
+      runAfterResponse(() =>
+        sendMemberPush({
+          memberIds: [memberId],
+          build: (r) => ({ title: CHAT_TITLE[r.locale](senderName), body: preview, data }),
+        })
+      );
+    }
+    return;
+  }
+
+  if (thread.kind === "group" && thread.groupId && senderKind !== "member") {
+    const title = params.groupName || "AQA";
+    const groupId = thread.groupId;
+    runAfterResponse(() =>
+      sendMemberPush({
+        ...groupAudience(groupId),
+        build: () => ({ title, body: `${senderName}: ${preview}`, data }),
+      })
+    );
+  }
+}

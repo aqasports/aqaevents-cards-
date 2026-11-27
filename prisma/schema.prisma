@@ -369,6 +369,7 @@ model Coach {
   apneaRecords     SwimApneaRecord[]
   apneaPresences   SwimApneaPresence[]
   apneaTerminals   SwimApneaTerminal[]
+  chatThreads      ChatThread[]
 }
 
 model EquipmentAsset {
@@ -653,6 +654,8 @@ model SwimGroup {
   swimmers    SwimMember[]
   staff       SwimGroupStaff[]
   sessions    SwimSession[]
+  changeRequestsIn SwimGroupChangeRequest[]
+  chatThread       ChatThread?
 
   @@index([level])
   @@index([active])
@@ -690,6 +693,10 @@ model SwimMember {
   apneaPacks      SwimApneaPack[]
   apneaRecords    SwimApneaRecord[]
   apneaPresences  SwimApneaPresence[]
+  appAccountLinks MemberAccountLink[]
+  appInvites      MemberInvite[]
+  groupChangeRequests SwimGroupChangeRequest[]
+  chatThreads     ChatThread[]
 
   @@index([groupId])
   @@index([paymentStatus])
@@ -998,4 +1005,204 @@ model SwimApneaTerminal {
   coach     Coach    @relation(fields: [coachId], references: [id], onDelete: Cascade)
 
   @@index([coachId])
+}
+
+// ---------------------------------------------------------------------------
+// AQA Swim members app (sign-in)
+// ---------------------------------------------------------------------------
+
+// One account per phone number. A parent sees every child linked to it.
+model MemberAccount {
+  id           String    @id @default(cuid())
+  phone        String    @unique // digits only, international form, e.g. "213555123456"
+  locale       String    @default("fr")
+  loginEnabled Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  links    MemberAccountLink[]
+  sessions MemberAuthSession[]
+  groupChangeRequests SwimGroupChangeRequest[]
+}
+
+// Which swimmers an account may see. Data endpoints always filter through this table.
+model MemberAccountLink {
+  id        String   @id @default(cuid())
+  accountId String
+  memberId  String
+  relation  String   @default("self") // "self" | "parent"
+  createdAt DateTime @default(now())
+
+  account MemberAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  member  SwimMember    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, memberId])
+  @@index([memberId])
+}
+
+// Device sign-in, same shape as CoachAuthSession: rotating refresh token stored as a SHA-256 hash.
+model MemberAuthSession {
+  id               String    @id @default(cuid())
+  accountId        String
+  refreshTokenHash String    @unique
+  platform         String?   // "android" | "ios"
+  deviceLabel      String?
+  appVersion       String?
+  pushToken        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+
+  account MemberAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([expiresAt])
+}
+
+// One-time invite code issued by staff in the ERP and sent by WhatsApp. Single use, 7 days.
+model MemberInvite {
+  id               String    @id @default(cuid())
+  memberId         String
+  phone            String    // digits only; the code works only with this number
+  codeHash         String    @unique // HMAC-SHA256 of the code, never the code itself
+  relation         String    @default("self") // "self" | "parent"
+  expiresAt        DateTime
+  usedAt           DateTime?
+  usedByAccountId  String?
+  createdByAdminId String?
+  createdAt        DateTime  @default(now())
+
+  member SwimMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+}
+
+// Request from the members app to move to another group or to add one. A request, not a change:
+// staff apply it from the swimmer page (price and schedule check), then it is marked approved.
+model SwimGroupChangeRequest {
+  id               String    @id @default(cuid())
+  memberId         String
+  accountId        String?   // MemberAccount that asked
+  kind             String    // "move" | "add"
+  fromGroupId      String?   // move only: the group to leave (kept as text, groups can be archived)
+  toGroupId        String
+  note             String?   // from the member, max 500 characters
+  status           String    @default("pending") // "pending" | "approved" | "rejected" | "cancelled"
+  decisionNote     String?   // from staff, shown to the member
+  decidedByAdminId String?
+  decidedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  member  SwimMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  account MemberAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  toGroup SwimGroup      @relation(fields: [toGroupId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([memberId, createdAt])
+}
+
+// AQA news for the members app, written by staff in the ERP (Swim > Actualites).
+// French text required, Arabic version optional. Plain text only, no HTML.
+model SwimNewsPost {
+  id            String    @id @default(cuid())
+  title         String    // max 120 characters
+  body          String    // max 4000 characters
+  titleAr       String?
+  bodyAr        String?
+  imageUrl      String?   // optional, https only
+  audience      String    @default("all") // "all" | "category" | "group"
+  audienceValue String?   // category key, or SwimGroup id (kept as text: groups can be archived)
+  status        String    @default("draft") // "draft" | "published" | "archived"
+  pinned        Boolean   @default(false)
+  publishedAt   DateTime?
+  notifiedAt    DateTime? // push sent once, at the first publication
+  authorAdminId String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Members app chat: one team thread per group, one family-coach thread per (swimmer, coach).
+// No private messages between families. Staff read and moderate everything in the ERP.
+// ---------------------------------------------------------------------------
+
+model ChatThread {
+  id            String    @id @default(cuid())
+  kind          String    // "group" | "direct"
+  groupId       String?   @unique // group thread
+  memberId      String?   // direct thread: the swimmer the family writes about
+  coachId       String?   // direct thread: the coach
+  isLocked      Boolean   @default(false) // group thread read-only for families (coach or staff decision)
+  lastMessageAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  group    SwimGroup?  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  member   SwimMember? @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  coach    Coach?      @relation(fields: [coachId], references: [id], onDelete: SetNull)
+  messages ChatMessage[]
+  reads    ChatReadMarker[]
+
+  @@unique([memberId, coachId])
+  @@index([lastMessageAt])
+  @@index([coachId])
+}
+
+// Plain text. Hidden messages stay stored (for staff) but are never sent to families or coaches.
+model ChatMessage {
+  id               String    @id @default(cuid())
+  threadId         String
+  senderKind       String    // "member" | "coach" | "staff"
+  senderAccountId  String?   // MemberAccount of a parent or an adult swimmer
+  senderMemberId   String?   // the swimmer the family writes for (shown as "Lina (parent)")
+  senderCoachId    String?
+  senderAdminId    String?
+  body             String    // max 2000 characters
+  clientMutationId String?   @unique // the phone's id for this message: sending twice stores it once
+  hiddenAt         DateTime?
+  hiddenByAdminId  String?
+  hiddenReason     String?
+  createdAt        DateTime  @default(now())
+
+  thread  ChatThread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  reports ChatReport[]
+
+  @@index([threadId, createdAt])
+}
+
+// Last time an account or a coach opened a thread, for unread dots.
+model ChatReadMarker {
+  id         String   @id @default(cuid())
+  threadId   String
+  accountId  String?
+  coachId    String?
+  lastReadAt DateTime
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, accountId])
+  @@unique([threadId, coachId])
+}
+
+// A message reported by a family or a coach, for staff to review in the ERP.
+model ChatReport {
+  id                String    @id @default(cuid())
+  messageId         String
+  reporterAccountId String?
+  reporterCoachId   String?
+  reason            String?   // max 500 characters
+  status            String    @default("open") // "open" | "resolved"
+  resolvedByAdminId String?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([messageId])
 }

@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "AQA Swim",
+    "slug": "aqa-swim-members",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "aqaswim",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#030712",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "pro.aqasports.members"
+    },
+    "android": {
+      "package": "com.aqasports.aqa_members",
+      "adaptiveIcon": {
+        "backgroundColor": "#030712"
+      },
+      "permissions": [
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#0ea5e9"
+        }
+      ]
+    ],
+    "extra": {
+      "SupportsRTL": true,
+      "apiBaseUrl": "https://delightful-torte-bcca6a.netlify.app"
+    }
+  }
+}
