@@ -53,7 +53,11 @@
     ],
     "extra": {
       "SupportsRTL": true,
-      "apiBaseUrl": "https://delightful-torte-bcca6a.netlify.app"
-    }
+      "apiBaseUrl": "https://delightful-torte-bcca6a.netlify.app",
+      "eas": {
+        "projectId": "89d6141d-ed09-410c-bb25-b9f092e6d230"
+      }
+    },
+    "owner": "aqaaqa123"
   }
 }
