@@ -11,16 +11,18 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AqaAmbientBackground,
+  AqaChevronStripe,
   AqaDoubleBezelCard,
   AqaErrorBanner,
   AqaIslandButton,
+  AqaLogoMark,
   AqaTextField,
   LanguageSwitcherPill,
 } from "../src/components/AqaUi";
 import { MemberApiError } from "../src/api/client";
 import { formatInviteCodeInput, isValidInviteCode } from "../src/contract";
 import { useMemberStore } from "../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
 /** First sign-in: the phone number on file at AQA and the invite code received by WhatsApp. */
 export default function LoginScreen() {
@@ -56,19 +58,23 @@ export default function LoginScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
+          contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.topRow}>
             <LanguageSwitcherPill />
           </View>
 
+          <View style={styles.hero}>
+            <AqaChevronStripe width={14} offset={36} opacity={0.5} />
+            <AqaLogoMark height={132} accessibilityLabel={t("app.title")} />
+          </View>
           <Text style={styles.brandTitle} accessibilityRole="header">
             {t("app.title")}
           </Text>
           <Text style={styles.brandSubtitle}>{t("app.subtitle")}</Text>
 
-          <AqaDoubleBezelCard glowEffect padding={22} style={styles.card}>
+          <AqaDoubleBezelCard glowEffect padding={20} style={styles.card}>
             <Text style={styles.intro}>{t("login.intro")}</Text>
 
             <AqaTextField
@@ -125,46 +131,57 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingBottom: 32,
+    paddingHorizontal: AqaTokens.spacing.md + 4,
+    paddingBottom: AqaTokens.spacing.xl,
   },
   topRow: {
     flexDirection: "row",
     justifyContent: "flex-end",
   },
+  hero: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: AqaTokens.spacing.lg,
+    marginTop: AqaTokens.spacing.sm,
+    overflow: "hidden",
+  },
   brandTitle: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.display,
-    fontWeight: "900",
+    fontFamily: aqaFonts.displayHeavy,
+    fontSize: AqaTokens.fontSize.display + 6,
+    letterSpacing: 1,
+    textTransform: "uppercase",
     textAlign: "center",
-    marginTop: 32,
   },
   brandSubtitle: {
     color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.label,
+    fontFamily: aqaFonts.body,
+    fontSize: AqaTokens.fontSize.body,
     textAlign: "center",
-    marginTop: 4,
+    marginTop: 2,
   },
   card: {
     width: "100%",
-    marginTop: 24,
+    marginTop: AqaTokens.spacing.lg,
   },
   intro: {
     color: aqaColors.textPrimary,
+    fontFamily: aqaFonts.body,
     fontSize: AqaTokens.fontSize.body,
     lineHeight: 22,
   },
   field: {
-    marginTop: 16,
+    marginTop: AqaTokens.spacing.md,
   },
   submit: {
-    marginTop: 22,
+    marginTop: AqaTokens.spacing.lg,
   },
   help: {
     color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.label,
+    fontFamily: aqaFonts.body,
+    fontSize: AqaTokens.fontSize.label + 1,
     lineHeight: 20,
     textAlign: "center",
-    marginTop: 20,
+    marginTop: AqaTokens.spacing.lg,
   },
 });

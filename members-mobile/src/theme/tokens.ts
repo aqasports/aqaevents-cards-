@@ -1,69 +1,90 @@
 /**
- * AQA "Dark Ocean" design tokens matching src/app/globals.css in AQA ERP.
+ * AQA Members "Scoreboard" design tokens: AQA cyan on true black, sharp geometry,
+ * Barlow Condensed for headings and numbers, Barlow for body text.
+ * Source of truth for the look: members-mobile/.superdesign/design-system.md.
  *
- * Contrast (WCAG 2.x, measured against background #030712 and every surface below):
- * - textPrimary >= 13.9:1, textMuted >= 6.1:1, textLight >= 5.6:1 (normal text needs 4.5:1).
- * - Filled buttons use dark `onPrimary` text: 5.3:1 on danger up to 9.3:1 on warning.
- *   White text on these fills fails (2.1:1 to 3.7:1), so never use it there.
+ * Contrast (WCAG 2.x, against background #000000 and surface #0B0F17):
+ * - textPrimary 17.9:1, textMuted (#9AA6B8) 7.8:1, textLight (#8592A6) 6.1:1 (5.7:1 on controls).
+ * - Filled buttons use black `onPrimary` text: 10.4:1 on cyan #00C8E6, 8.3:1 on success.
+ *   White text on these fills fails (1.9:1 to 2.4:1), so never use it there.
  */
 export const aqaColors = {
-  background: "#030712",
-  surface: "#0f172a",
-  surfaceSecondary: "#1e293b",
+  background: "#000000",
+  // App shell bars (top bar, tab bar, stack headers).
+  shell: "#05070B",
+  surface: "#0B0F17",
+  surfaceSecondary: "#111723",
   // Layered dark surfaces, from lowest to highest elevation.
-  surfaceSunken: "#070C18",
-  surfaceRaised: "#0B1120",
-  surfaceControl: "#111C33",
-  surfaceSelected: "#13223D",
+  surfaceSunken: "#07090E",
+  surfaceRaised: "#0B0F17",
+  surfaceControl: "#111723",
+  surfaceSelected: "#082A31",
   border: "rgba(255, 255, 255, 0.08)",
   borderSubtle: "rgba(255, 255, 255, 0.08)",
-  borderStrong: "rgba(255, 255, 255, 0.15)",
-  borderAccent: "rgba(0, 242, 255, 0.38)",
-  primary: "#0ea5e9",
-  primaryHover: "#38bdf8",
-  onPrimary: "#030712",
-  accent: "#00f2ff",
-  accentGlow: "rgba(0, 242, 255, 0.15)",
-  accentTint: "rgba(0, 242, 255, 0.12)",
-  rippleLight: "rgba(255, 255, 255, 0.12)",
-  rippleDark: "rgba(3, 7, 18, 0.18)",
-  text: "#f8fafc",
-  textPrimary: "#f8fafc",
-  // Was #64748b (4.2:1 on background, 3.1:1 on cards): failed WCAG for normal text.
-  textLight: "#8b9bb4",
-  muted: "#94a3b8",
-  textMuted: "#94a3b8",
-  mutedLight: "#8b9bb4",
-  textMutedLight: "#8b9bb4",
-  success: "#10b981",
-  statusSuccess: "#10b981",
+  borderStrong: "rgba(255, 255, 255, 0.16)",
+  borderAccent: "rgba(0, 200, 230, 0.45)",
+  primary: "#00C8E6",
+  primaryHover: "#33D6EE",
+  primaryPressed: "#00A9C2",
+  onPrimary: "#000000",
+  accent: "#00C8E6",
+  accentGlow: "rgba(0, 200, 230, 0.18)",
+  accentTint: "rgba(0, 200, 230, 0.12)",
+  rippleLight: "rgba(255, 255, 255, 0.10)",
+  rippleDark: "rgba(0, 0, 0, 0.18)",
+  text: "#F5F7FA",
+  textPrimary: "#F5F7FA",
+  textLight: "#8592A6",
+  muted: "#9AA6B8",
+  textMuted: "#9AA6B8",
+  mutedLight: "#8592A6",
+  textMutedLight: "#8592A6",
+  success: "#10B981",
+  statusSuccess: "#10B981",
   statusSuccessSoft: "rgba(16, 185, 129, 0.14)",
-  warning: "#f59e0b",
-  statusWarning: "#f59e0b",
-  statusWarningSoft: "rgba(245, 158, 11, 0.14)",
-  danger: "#ef4444",
-  // Use for red text on raised surfaces (#ef4444 drops to 4.2:1 on surfaceSelected).
-  dangerText: "#f87171",
-  statusDanger: "#ef4444",
+  warning: "#F5A524",
+  statusWarning: "#F5A524",
+  statusWarningSoft: "rgba(245, 165, 36, 0.14)",
+  danger: "#EF4444",
+  // Red text on dark surfaces (#EF4444 is under 4.5:1 on raised surfaces).
+  dangerText: "#F87171",
+  statusDanger: "#EF4444",
   statusDangerSoft: "rgba(239, 68, 68, 0.14)",
-  info: "#38bdf8",
-  statusInfo: "#38bdf8",
+  info: "#38BDF8",
+  statusInfo: "#38BDF8",
   statusInfoSoft: "rgba(56, 189, 248, 0.14)",
+} as const;
+
+/**
+ * Font family names registered by app/_layout.tsx (useFonts). With a custom family, set the
+ * weight through the family name, not `fontWeight`: Android would otherwise fall back to the
+ * system font. Barlow has no Arabic glyphs; Android falls back to the system Arabic font per glyph.
+ */
+export const aqaFonts = {
+  display: "BarlowCondensed_700Bold",
+  displayHeavy: "BarlowCondensed_800ExtraBold",
+  displaySemi: "BarlowCondensed_600SemiBold",
+  body: "Barlow_400Regular",
+  bodyMedium: "Barlow_500Medium",
+  bodySemi: "Barlow_600SemiBold",
+  bodyBold: "Barlow_700Bold",
 } as const;
 
 export const AqaTokens = {
   colors: aqaColors,
+  fonts: aqaFonts,
+  // Sharp, athletic geometry: no bubbly corners.
   radii: {
-    xs: 6,
-    sm: 10,
-    md: 14,
-    lg: 20,
+    xs: 2,
+    sm: 4,
+    md: 8,
+    lg: 12,
     pill: 999,
   },
   spacing: {
     xxs: 4,
-    xs: 6,
-    sm: 10,
+    xs: 8,
+    sm: 12,
     md: 16,
     lg: 24,
     xl: 32,
@@ -74,14 +95,22 @@ export const AqaTokens = {
     label: 13,
     body: 15,
     bodyLarge: 16,
-    title: 17,
-    headline: 20,
-    display: 24,
+    title: 18,
+    headline: 22,
+    display: 28,
+    hero: 40,
+    stat: 34,
+  },
+  // Upper-case condensed labels read better with a little tracking.
+  letterSpacing: {
+    label: 1.2,
+    title: 0.6,
   },
   // 48 meets Android 48dp and iOS 44pt. Smaller visuals add hitSlop to reach it.
   touch: {
     min: 48,
     compact: 40,
+    button: 52,
     gap: 8,
   },
   icon: {
@@ -97,9 +126,9 @@ export const AqaTokens = {
     slow: 300,
   },
   typography: {
-    fontUi: "Inter",
-    fontMono: "JetBrains Mono",
-    baseSize: 14,
+    fontUi: "Barlow",
+    fontDisplay: "Barlow Condensed",
+    baseSize: 15,
     lineHeight: 22,
   },
 } as const;

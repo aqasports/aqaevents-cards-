@@ -3,22 +3,28 @@ import { StyleSheet, Text, View, type ColorValue } from "react-native";
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LanguageSwitcherPill, type AqaIconName } from "../../src/components/AqaUi";
+import { AqaLogoMark, LanguageSwitcherPill, type AqaIconName } from "../../src/components/AqaUi";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
-const TAB_BAR_HEIGHT = 58;
+const TAB_BAR_HEIGHT = 60;
 
-/** Outline icon when inactive, filled when active: one icon family, one style per state. */
+/**
+ * Outline icon when inactive, filled when active: one icon family, one style per state.
+ * The active tab also gets a short cyan bar along the top edge of the tab bar.
+ */
 function tabIcon(outline: AqaIconName, filled: AqaIconName) {
   function TabIcon({ focused, color }: { focused: boolean; color: ColorValue }) {
     return (
-      <Ionicons
-        name={focused ? filled : outline}
-        size={AqaTokens.icon.lg}
-        // The tab navigator passes the active/inactive tint colours set below, which are strings.
-        color={color as string}
-      />
+      <View style={styles.tabIconWrap}>
+        {focused ? <View style={styles.tabIndicator} /> : null}
+        <Ionicons
+          name={focused ? filled : outline}
+          size={AqaTokens.icon.lg}
+          // The tab navigator passes the active/inactive tint colours set below, which are strings.
+          color={color as string}
+        />
+      </View>
     );
   }
   return TabIcon;
@@ -28,6 +34,7 @@ function AppTopBar() {
   const { t, activeSwimmer } = useMemberStore();
   return (
     <View style={styles.topBar}>
+      <AqaLogoMark height={30} />
       <View style={{ flex: 1 }}>
         <Text style={styles.topBarTitle} accessibilityRole="header" numberOfLines={1}>
           {t("app.title")}
@@ -55,20 +62,19 @@ export default function TabsLayout() {
         <Tabs
           screenOptions={{
             headerShown: false,
+            sceneStyle: { backgroundColor: aqaColors.background },
             tabBarStyle: {
-              backgroundColor: "#060B16",
-              borderTopColor: "rgba(0, 242, 255, 0.18)",
+              backgroundColor: aqaColors.shell,
+              borderTopColor: aqaColors.borderSubtle,
               borderTopWidth: 1,
               height: TAB_BAR_HEIGHT + insets.bottom,
               paddingBottom: Math.max(insets.bottom, 6),
-              paddingTop: 6,
+              paddingTop: 0,
             },
             tabBarActiveTintColor: aqaColors.accent,
-            tabBarInactiveTintColor: aqaColors.textMuted,
-            tabBarLabelStyle: {
-              fontSize: AqaTokens.fontSize.caption,
-              fontWeight: "700",
-            },
+            tabBarInactiveTintColor: aqaColors.textLight,
+            tabBarLabelStyle: styles.tabLabel,
+            tabBarItemStyle: { paddingHorizontal: 0 },
             tabBarAllowFontScaling: true,
           }}
         >
@@ -123,34 +129,56 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#050914",
+    backgroundColor: aqaColors.shell,
   },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: "#050914",
+    backgroundColor: aqaColors.shell,
     borderBottomWidth: 1,
     borderBottomColor: aqaColors.borderSubtle,
-    paddingHorizontal: 14,
+    paddingHorizontal: AqaTokens.spacing.md,
     paddingVertical: 10,
     minHeight: AqaTokens.touch.min + 12,
   },
   topBarTitle: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.title,
-    fontWeight: "800",
-  },
-  newsDot: {
-    minWidth: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: aqaColors.accent,
-    top: 4,
+    fontFamily: aqaFonts.displayHeavy,
+    fontSize: AqaTokens.fontSize.title + 2,
+    letterSpacing: AqaTokens.letterSpacing.title,
+    textTransform: "uppercase",
   },
   topBarSubtitle: {
     color: aqaColors.textMuted,
+    fontFamily: aqaFonts.body,
     fontSize: AqaTokens.fontSize.caption,
-    marginTop: 2,
+    marginTop: 1,
+  },
+  tabIconWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 8,
+  },
+  tabIndicator: {
+    position: "absolute",
+    top: 0,
+    width: 32,
+    height: 3,
+    backgroundColor: aqaColors.accent,
+  },
+  tabLabel: {
+    fontFamily: aqaFonts.display,
+    fontSize: AqaTokens.fontSize.caption,
+    // No tracking: "PROGRESSION" must fit one fifth of a 360dp screen.
+    letterSpacing: 0,
+    textTransform: "uppercase",
+  },
+  newsDot: {
+    minWidth: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: aqaColors.accent,
+    top: 8,
   },
 });

@@ -3,6 +3,18 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Slot, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
+import {
+  useFonts,
+  BarlowCondensed_600SemiBold,
+  BarlowCondensed_700Bold,
+  BarlowCondensed_800ExtraBold,
+} from "@expo-google-fonts/barlow-condensed";
+import {
+  Barlow_400Regular,
+  Barlow_500Medium,
+  Barlow_600SemiBold,
+  Barlow_700Bold,
+} from "@expo-google-fonts/barlow";
 import { readPushData } from "../src/notifications/push";
 import { MemberStoreProvider, useMemberStore } from "../src/state/MemberStore";
 import { AqaTokens } from "../src/theme/tokens";
@@ -55,7 +67,7 @@ function PushBridge() {
   return null;
 }
 
-function RootGate() {
+function RootGate({ fontsReady }: { fontsReady: boolean }) {
   const { isBooting, isRtl, account, t } = useMemberStore();
   const segments = useSegments();
   const router = useRouter();
@@ -68,7 +80,7 @@ function RootGate() {
     else if (account && onLogin) router.replace("/");
   }, [isBooting, account, segments, router]);
 
-  if (isBooting) {
+  if (isBooting || !fontsReady) {
     return (
       <View style={styles.centered} accessible accessibilityLabel={t("common.loading")}>
         <ActivityIndicator size="large" color={AqaTokens.colors.primary} />
@@ -87,9 +99,20 @@ function RootGate() {
 
 // expo-router already provides the safe-area context at the root, as in the coach app.
 export default function RootLayout() {
+  // Bundled with the app, so this resolves almost at once. If a font fails to load the app still
+  // opens: text then uses the system font instead of blocking the member on a spinner.
+  const [fontsLoaded, fontError] = useFonts({
+    BarlowCondensed_600SemiBold,
+    BarlowCondensed_700Bold,
+    BarlowCondensed_800ExtraBold,
+    Barlow_400Regular,
+    Barlow_500Medium,
+    Barlow_600SemiBold,
+    Barlow_700Bold,
+  });
   return (
     <MemberStoreProvider>
-      <RootGate />
+      <RootGate fontsReady={fontsLoaded || Boolean(fontError)} />
     </MemberStoreProvider>
   );
 }

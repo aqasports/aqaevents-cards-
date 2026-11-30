@@ -12,7 +12,7 @@ import {
 import { MemberApiError } from "../src/api/client";
 import { formatInviteCodeInput, isValidInviteCode } from "../src/contract";
 import { useMemberStore } from "../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
 /** Signed-in parent adds another child with the code AQA sent to the same phone. */
 export default function AddSwimmerScreen() {
@@ -87,6 +87,7 @@ const styles = StyleSheet.create({
   intro: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.body,
+    fontFamily: aqaFonts.body,
     lineHeight: 22,
   },
   field: {

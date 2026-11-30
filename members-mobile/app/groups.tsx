@@ -32,7 +32,7 @@ import {
 } from "../src/contract";
 import { formatDate, formatGroupSlots } from "../src/i18n/format";
 import { useMemberStore } from "../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -452,17 +452,19 @@ const styles = StyleSheet.create({
   muted: {
     color: aqaColors.textMuted,
     fontSize: AqaTokens.fontSize.label,
+    fontFamily: aqaFonts.body,
     lineHeight: 19,
   },
   body: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.body,
+    fontFamily: aqaFonts.body,
     lineHeight: 22,
   },
   subheading: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.body,
-    fontWeight: "800",
+    fontFamily: aqaFonts.bodyBold,
     marginBottom: AqaTokens.spacing.xs,
   },
   groupLine: {
@@ -474,12 +476,12 @@ const styles = StyleSheet.create({
   groupName: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.body,
-    fontWeight: "700",
+    fontFamily: aqaFonts.bodyBold,
   },
   proposedBox: {
     marginTop: AqaTokens.spacing.md,
     padding: AqaTokens.spacing.sm,
-    borderRadius: 12,
+    borderRadius: AqaTokens.radii.md,
     borderWidth: 1,
     borderColor: aqaColors.warning,
     backgroundColor: aqaColors.statusWarningSoft,
@@ -497,7 +499,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     marginBottom: AqaTokens.touch.gap,
-    borderRadius: 12,
+    borderRadius: AqaTokens.radii.md,
     borderWidth: 1,
     borderColor: aqaColors.borderSubtle,
     backgroundColor: aqaColors.surfaceSunken,
@@ -508,7 +510,7 @@ const styles = StyleSheet.create({
   },
   places: {
     fontSize: AqaTokens.fontSize.caption,
-    fontWeight: "800",
+    fontFamily: aqaFonts.bodyBold,
   },
   placesOpen: {
     color: aqaColors.success,
@@ -530,7 +532,7 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: AqaTokens.fontSize.label,
-    fontWeight: "800",
+    fontFamily: aqaFonts.bodyBold,
   },
   cancelButton: {
     alignSelf: "flex-start",

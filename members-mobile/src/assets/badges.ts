@@ -365,6 +365,11 @@ export function getStrokeBarShortLabel(bar: AqaStrokeBarDefinition, locale: Loca
   return bar.shortFr;
 }
 
+// elephant.png is a flat black icon: tint it so it shows on the dark theme.
+export function getBadgeTint(asset: string) {
+  return asset === "elephant.png" ? { tintColor: "#00C8E6" } : null;
+}
+
 export function getBadgeImageSource(assetOrKey?: string | null): ImageSourcePropType {
   if (!assetOrKey) return AQA_BADGE_ASSETS["starter.png"];
   const trimmed = assetOrKey.trim();

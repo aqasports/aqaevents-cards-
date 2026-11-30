@@ -1,5 +1,5 @@
 /**
- * AQA Swim members app strings. Every key must exist in fr, en and ar
+ * AQA Members app strings. Every key must exist in fr, en and ar
  * (checked by src/__tests__/members-mobile-i18n.test.ts at the repository root).
  * This module stays free of React Native imports so the root test suite can load it.
  */
@@ -23,8 +23,8 @@ export function toWesternNumerals(input: string | number): string {
 
 export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
   fr: {
-    "app.title": "AQA Swim",
-    "app.subtitle": "Espace membres du club AQA",
+    "app.title": "AQA Members",
+    "app.subtitle": "Espace membres AQA Sports Academy",
     "common.back": "Retour",
     "common.loading": "Chargement...",
     "common.coming_soon": "Bientôt disponible",
@@ -58,6 +58,9 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "progress.badge_locked": "{{name}}, verrouillé",
     "progress.section_attendance": "Présences",
     "progress.attendance_rate": "Taux de présence",
+    "progress.stat_attendance": "Présence",
+    "progress.stat_badges": "Badges",
+    "progress.stat_reviews": "Évaluations",
     "progress.sessions_present": "Séances présent",
     "progress.sessions_absent": "Séances absent",
     "progress.recent_sessions": "Dernières séances",
@@ -90,7 +93,7 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "notif.state_on": "Activées sur ce téléphone.",
     "notif.state_off": "Désactivées.",
     "notif.state_denied":
-      "Refusées dans les réglages du téléphone. Autorisez les notifications pour AQA Swim dans les réglages.",
+      "Refusées dans les réglages du téléphone. Autorisez les notifications pour AQA Members dans les réglages.",
     "notif.state_unavailable": "Non disponibles dans cette version de l'application.",
     "notif.state_error": "AQA n'a pas pu être joint. Réessayez plus tard.",
     "groups.title": "Groupe",
@@ -216,8 +219,8 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
       "Pas de connexion au serveur AQA. Vérifiez votre connexion Internet et réessayez.",
   },
   en: {
-    "app.title": "AQA Swim",
-    "app.subtitle": "AQA club members area",
+    "app.title": "AQA Members",
+    "app.subtitle": "AQA Sports Academy members area",
     "common.back": "Back",
     "common.loading": "Loading...",
     "common.coming_soon": "Coming soon",
@@ -251,6 +254,9 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "progress.badge_locked": "{{name}}, locked",
     "progress.section_attendance": "Attendance",
     "progress.attendance_rate": "Attendance rate",
+    "progress.stat_attendance": "Attendance",
+    "progress.stat_badges": "Badges",
+    "progress.stat_reviews": "Reviews",
     "progress.sessions_present": "Sessions attended",
     "progress.sessions_absent": "Sessions missed",
     "progress.recent_sessions": "Recent sessions",
@@ -283,7 +289,7 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "notif.state_on": "On for this phone.",
     "notif.state_off": "Off.",
     "notif.state_denied":
-      "Blocked in the phone settings. Allow notifications for AQA Swim in the settings.",
+      "Blocked in the phone settings. Allow notifications for AQA Members in the settings.",
     "notif.state_unavailable": "Not available in this version of the app.",
     "notif.state_error": "AQA could not be reached. Try again later.",
     "groups.title": "Group",
@@ -405,8 +411,8 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
       "Cannot reach the AQA server. Check your internet connection and try again.",
   },
   ar: {
-    "app.title": "AQA Swim",
-    "app.subtitle": "فضاء أعضاء نادي AQA",
+    "app.title": "AQA Members",
+    "app.subtitle": "فضاء أعضاء أكاديمية AQA الرياضية",
     "common.back": "رجوع",
     "common.loading": "جاري التحميل...",
     "common.coming_soon": "قريبًا",
@@ -416,7 +422,7 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "nav.news": "الأخبار",
     "nav.chat": "الرسائل",
     "nav.store": "المتجر",
-    "nav.profile": "الملف الشخصي",
+    "nav.profile": "حسابي",
     "progress.title": "التقدم",
     "progress.no_swimmer": "لا يوجد سباح مرتبط بهذا الحساب. أضف سباحًا من الملف الشخصي.",
     "progress.stage": "المرحلة التعليمية",
@@ -439,6 +445,9 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "progress.badge_locked": "{{name}}، مقفلة",
     "progress.section_attendance": "الحضور",
     "progress.attendance_rate": "نسبة الحضور",
+    "progress.stat_attendance": "الحضور",
+    "progress.stat_badges": "الشارات",
+    "progress.stat_reviews": "التقييمات",
     "progress.sessions_present": "حصص الحضور",
     "progress.sessions_absent": "حصص الغياب",
     "progress.recent_sessions": "آخر الحصص",
@@ -470,7 +479,7 @@ export const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
     "notif.hint": "التقييمات الجديدة من المدرب، ثم الأخبار وطلبات المجموعات والرسائل.",
     "notif.state_on": "مفعّلة على هذا الهاتف.",
     "notif.state_off": "متوقفة.",
-    "notif.state_denied": "مرفوضة في إعدادات الهاتف. اسمح بإشعارات AQA Swim من الإعدادات.",
+    "notif.state_denied": "مرفوضة في إعدادات الهاتف. اسمح بإشعارات AQA Members من الإعدادات.",
     "notif.state_unavailable": "غير متوفرة في هذا الإصدار من التطبيق.",
     "notif.state_error": "تعذر الاتصال بـ AQA. أعد المحاولة لاحقًا.",
     "groups.title": "المجموعة",

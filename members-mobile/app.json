@@ -1,13 +1,12 @@
 {
   "expo": {
-    "name": "AQA Swim",
+    "name": "AQA Members",
     "slug": "aqa-swim-members",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "aqaswim",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#030712",
-    "newArchEnabled": true,
+    "backgroundColor": "#000000",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "pro.aqasports.members"
@@ -15,7 +14,8 @@
     "android": {
       "package": "com.aqasports.aqa_members",
       "adaptiveIcon": {
-        "backgroundColor": "#030712"
+        "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
+        "backgroundColor": "#000000"
       },
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
@@ -28,9 +28,11 @@
       [
         "expo-notifications",
         {
-          "color": "#0ea5e9"
+          "color": "#00C8E6"
         }
-      ]
+      ],
+      "expo-status-bar",
+      "expo-font"
     ],
     "extra": {
       "SupportsRTL": true,
@@ -39,6 +41,7 @@
         "projectId": "9121a9f2-effe-4576-bbbf-ec431c126d3a"
       }
     },
-    "owner": "aqaaqa123"
+    "owner": "aqaaqa123",
+    "icon": "./assets/images/aqa-members-logo.png"
   }
 }

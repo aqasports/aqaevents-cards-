@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Shared contract between AQA ERP (/api/members/*) and the AQA Swim members app.
+ * Shared contract between AQA ERP (/api/members/*) and the AQA Members app.
  * This file is copied byte-for-byte to members-mobile/src/contract/member-contract.ts
  * (src/app/api/members/members-auth.test.ts checks it), so it may only import zod.
  */

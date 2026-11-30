@@ -25,9 +25,9 @@ Notifications.setNotificationHandler({
 async function ensureAndroidChannel(): Promise<void> {
   if (Platform.OS !== "android") return;
   await Notifications.setNotificationChannelAsync(MEMBER_PUSH_CHANNEL_ID, {
-    name: "AQA Swim",
+    name: "AQA Members",
     importance: Notifications.AndroidImportance.HIGH,
-    lightColor: "#0ea5e9",
+    lightColor: "#00C8E6",
   });
 }
 

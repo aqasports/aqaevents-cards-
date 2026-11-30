@@ -8,13 +8,13 @@ import {
   AqaEmptyState,
   AqaErrorBanner,
   AqaIslandButton,
-  AqaSectionHeader,
+  AqaScreenTitle,
 } from "../../src/components/AqaUi";
 import { MemberApiError, memberApiClient } from "../../src/api/client";
 import type { ChatThreadSummary } from "../../src/contract";
 import { formatClock, formatDate } from "../../src/i18n/format";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
 /** Conversations: the team thread of each group and, when enabled, one per swimmer and coach. */
 export default function ChatScreen() {
@@ -69,10 +69,11 @@ export default function ChatScreen() {
             onRefresh={() => void loadChatThreads(true)}
             tintColor={aqaColors.accent}
             colors={[aqaColors.primary]}
+            progressBackgroundColor={aqaColors.surface}
           />
         }
       >
-        <AqaSectionHeader title={t("chat.title")} subtitle={t("chat.rules")} />
+        <AqaScreenTitle title={t("chat.title")} />
         {openError ? <AqaErrorBanner message={openError} /> : null}
 
         {!chatThreads ? (
@@ -97,7 +98,7 @@ export default function ChatScreen() {
             <AqaEmptyState icon="chatbubbles-outline" title={t("chat.empty_title")} body={t("chat.empty_body")} />
           </AqaDoubleBezelCard>
         ) : (
-          <AqaDoubleBezelCard style={styles.card} padding={6}>
+          <AqaDoubleBezelCard style={styles.card} padding={0}>
             {chatThreads.map((thread, idx) => {
               const when = thread.lastMessageAt
                 ? `${formatDate(thread.lastMessageAt)} ${formatClock(thread.lastMessageAt)}`
@@ -117,41 +118,58 @@ export default function ChatScreen() {
                     .filter(Boolean)
                     .join(", ")}
                   android_ripple={{ color: aqaColors.rippleLight }}
-                  style={({ pressed }) => [styles.row, idx > 0 && styles.rowDivider, pressed && { opacity: 0.82 }]}
+                  style={({ pressed }) => [
+                    styles.row,
+                    idx > 0 && styles.rowDivider,
+                    thread.isLocked && styles.rowLocked,
+                    pressed && { opacity: 0.82 },
+                  ]}
                 >
-                  <View style={styles.avatar}>
+                  {thread.unread ? <View style={styles.unreadBar} /> : null}
+                  <View style={[styles.avatar, thread.unread && styles.avatarUnread]}>
                     <Ionicons
                       name={thread.kind === "group" ? "people" : "person"}
                       size={AqaTokens.icon.md}
-                      color={aqaColors.accent}
+                      color={thread.isLocked ? aqaColors.textLight : aqaColors.accent}
                       accessible={false}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.title, thread.unread && styles.titleUnread]} numberOfLines={1}>
+                    <Text style={styles.title} numberOfLines={1}>
                       {thread.title}
                     </Text>
                     <Text style={styles.muted} numberOfLines={1}>
                       {subtitle(thread)}
                     </Text>
-                    <Text style={styles.when}>{when}</Text>
                   </View>
-                  {openingKey === thread.key ? (
-                    <ActivityIndicator size="small" color={aqaColors.accent} />
-                  ) : thread.unread ? (
-                    <View style={styles.unreadDot} accessible={false} />
-                  ) : thread.isLocked ? (
-                    <Ionicons name="lock-closed" size={AqaTokens.icon.sm} color={aqaColors.textMuted} accessible={false} />
-                  ) : null}
+                  <View style={styles.trailing}>
+                    <Text style={[styles.when, thread.unread && styles.whenUnread]} numberOfLines={1}>
+                      {when}
+                    </Text>
+                    {openingKey === thread.key ? (
+                      <ActivityIndicator size="small" color={aqaColors.accent} />
+                    ) : thread.unread ? (
+                      <View style={styles.unreadDot} accessible={false} />
+                    ) : thread.isLocked ? (
+                      <Ionicons name="lock-closed" size={AqaTokens.icon.sm} color={aqaColors.textLight} accessible={false} />
+                    ) : null}
+                  </View>
                 </Pressable>
               );
             })}
           </AqaDoubleBezelCard>
         )}
+
+        <View style={styles.rulesRow}>
+          <Ionicons name="information-circle-outline" size={AqaTokens.icon.md} color={aqaColors.textLight} accessible={false} />
+          <Text style={styles.rules}>{t("chat.rules")}</Text>
+        </View>
       </ScrollView>
     </AqaAmbientBackground>
   );
 }
+
+const F = aqaFonts;
 
 const styles = StyleSheet.create({
   content: {
@@ -159,7 +177,7 @@ const styles = StyleSheet.create({
     paddingBottom: AqaTokens.spacing.xl,
   },
   card: {
-    marginTop: AqaTokens.spacing.md,
+    marginTop: AqaTokens.spacing.sm,
   },
   loading: {
     paddingVertical: AqaTokens.spacing.xl,
@@ -172,43 +190,85 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: AqaTokens.spacing.sm,
-    minHeight: AqaTokens.touch.min + 20,
-    paddingHorizontal: 10,
+    minHeight: AqaTokens.touch.min + 24,
+    paddingHorizontal: AqaTokens.spacing.sm,
     paddingVertical: 10,
   },
   rowDivider: {
     borderTopWidth: 1,
     borderTopColor: aqaColors.borderSubtle,
   },
+  rowLocked: {
+    opacity: 0.6,
+  },
+  unreadBar: {
+    position: "absolute",
+    start: 0,
+    top: 0,
+    bottom: 0,
+    width: 3,
+    backgroundColor: aqaColors.accent,
+  },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: AqaTokens.radii.sm,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: aqaColors.surfaceControl,
+    borderWidth: 1,
+    borderColor: aqaColors.borderSubtle,
+  },
+  avatarUnread: {
     backgroundColor: aqaColors.accentTint,
+    borderColor: aqaColors.borderAccent,
   },
   title: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.body,
-    fontWeight: "700",
-  },
-  titleUnread: {
-    fontWeight: "900",
+    fontFamily: F.display,
+    fontSize: AqaTokens.fontSize.title,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
   },
   muted: {
     color: aqaColors.textMuted,
+    fontFamily: F.body,
     fontSize: AqaTokens.fontSize.label,
+    marginTop: 1,
+  },
+  trailing: {
+    alignItems: "flex-end",
+    gap: 6,
+    maxWidth: 96,
   },
   when: {
     color: aqaColors.textLight,
+    fontFamily: F.displaySemi,
     fontSize: AqaTokens.fontSize.caption,
-    marginTop: 2,
+    letterSpacing: 0.4,
+    fontVariant: ["tabular-nums"],
+  },
+  whenUnread: {
+    color: aqaColors.accent,
   },
   unreadDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
     backgroundColor: aqaColors.accent,
+  },
+  rulesRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: AqaTokens.spacing.xs,
+    marginTop: AqaTokens.spacing.lg,
+    paddingHorizontal: AqaTokens.spacing.xxs,
+  },
+  rules: {
+    flex: 1,
+    color: aqaColors.textMuted,
+    fontFamily: F.body,
+    fontSize: AqaTokens.fontSize.label,
+    lineHeight: 19,
   },
 });

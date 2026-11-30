@@ -21,7 +21,7 @@ import { MemberApiError, memberApiClient } from "../../src/api/client";
 import { CHAT_MESSAGE_MAX, type ChatMessage, type ChatMessagesResponse } from "../../src/contract";
 import { formatClock, formatDate } from "../../src/i18n/format";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
 // Returning to the app fetches new messages at most once every 2 minutes (no timer, no polling).
 const FOREGROUND_REFRESH_MIN_MS = 120_000;
@@ -310,6 +310,7 @@ const styles = StyleSheet.create({
   hint: {
     color: aqaColors.textMuted,
     fontSize: AqaTokens.fontSize.caption,
+    fontFamily: aqaFonts.body,
     textAlign: "center",
     marginVertical: AqaTokens.spacing.sm,
   },
@@ -328,10 +329,10 @@ const styles = StyleSheet.create({
   sender: {
     color: aqaColors.accent,
     fontSize: AqaTokens.fontSize.caption,
-    fontWeight: "800",
+    fontFamily: aqaFonts.bodyBold,
   },
   bubble: {
-    borderRadius: 16,
+    borderRadius: AqaTokens.radii.md,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderWidth: 1,
@@ -353,6 +354,7 @@ const styles = StyleSheet.create({
   body: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.body,
+    fontFamily: aqaFonts.body,
     lineHeight: 21,
   },
   hiddenText: {
@@ -362,6 +364,7 @@ const styles = StyleSheet.create({
   meta: {
     color: aqaColors.textLight,
     fontSize: AqaTokens.fontSize.caption,
+    fontFamily: aqaFonts.body,
   },
   composer: {
     flexDirection: "row",
@@ -371,7 +374,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: aqaColors.borderSubtle,
-    backgroundColor: "#060B16",
+    backgroundColor: aqaColors.shell,
   },
   input: {
     flex: 1,
@@ -379,12 +382,13 @@ const styles = StyleSheet.create({
     maxHeight: 140,
     backgroundColor: aqaColors.surfaceSunken,
     color: aqaColors.textPrimary,
-    borderRadius: 14,
+    borderRadius: AqaTokens.radii.md,
     borderWidth: 1,
     borderColor: aqaColors.borderSubtle,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: AqaTokens.fontSize.bodyLarge,
+    fontFamily: aqaFonts.body,
   },
   sendButton: {
     width: AqaTokens.touch.min,
@@ -402,10 +406,11 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: aqaColors.borderSubtle,
-    backgroundColor: "#060B16",
+    backgroundColor: aqaColors.shell,
   },
   lockedText: {
     color: aqaColors.textMuted,
     fontSize: AqaTokens.fontSize.label,
+    fontFamily: aqaFonts.body,
   },
 });

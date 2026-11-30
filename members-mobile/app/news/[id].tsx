@@ -10,7 +10,7 @@ import {
 import { formatDate } from "../../src/i18n/format";
 import { newsText } from "../../src/i18n/news";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
 /** One AQA post in full. Uses the feed already loaded; fetches it when opened from a notification. */
 export default function NewsPostScreen() {
@@ -82,15 +82,17 @@ const styles = StyleSheet.create({
   title: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.headline,
-    fontWeight: "900",
+    fontFamily: aqaFonts.bodyBold,
   },
   date: {
     color: aqaColors.textMuted,
     fontSize: AqaTokens.fontSize.label,
+    fontFamily: aqaFonts.body,
   },
   text: {
     color: aqaColors.textPrimary,
     fontSize: AqaTokens.fontSize.bodyLarge,
+    fontFamily: aqaFonts.body,
     lineHeight: 25,
     marginTop: AqaTokens.spacing.xs,
   },

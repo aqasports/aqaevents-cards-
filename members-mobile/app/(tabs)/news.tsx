@@ -8,16 +8,17 @@ import {
   AqaEmptyState,
   AqaErrorBanner,
   AqaIslandButton,
-  AqaSectionHeader,
+  AqaScreenTitle,
 } from "../../src/components/AqaUi";
+import type { MemberNewsPost } from "../../src/contract";
 import { formatDate } from "../../src/i18n/format";
 import { newsText } from "../../src/i18n/news";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
 /** AQA news for this family: pinned first, then newest. Loads when the tab is shown. */
 export default function NewsScreen() {
-  const { t, locale, news, isLoadingNews, newsError, loadNews, markNewsSeen } = useMemberStore();
+  const { t, locale, isRtl, news, isLoadingNews, newsError, loadNews, markNewsSeen } = useMemberStore();
   const router = useRouter();
 
   // Shown: fetch if older than 2 minutes, and mark what is there as seen (clears the tab dot).
@@ -27,6 +28,62 @@ export default function NewsScreen() {
       markNewsSeen();
     }, [loadNews, markNewsSeen])
   );
+
+  const renderPost = (post: MemberNewsPost) => {
+    const text = newsText(post, locale);
+    const date = t("news.published_on", { date: formatDate(post.publishedAt) });
+    const a11y = {
+      onPress: () => router.push(`/news/${post.id}`),
+      accessibilityLabel: `${post.pinned ? `${t("news.pinned")}, ` : ""}${text.title}, ${date}`,
+      accessibilityHint: t("news.open_hint"),
+    };
+
+    // Pinned posts are featured: full-width image, cyan top bar, longer excerpt.
+    if (post.pinned) {
+      return (
+        <AqaDoubleBezelCard key={post.id} style={styles.card} padding={0} glowEffect {...a11y}>
+          {post.imageUrl ? (
+            <Image source={{ uri: post.imageUrl }} style={styles.featureImage} resizeMode="cover" accessible={false} />
+          ) : null}
+          <View style={styles.featureBody}>
+            <View style={styles.pinnedChip}>
+              <Ionicons name="pin" size={12} color={aqaColors.onPrimary} accessible={false} />
+              <Text style={styles.pinnedText}>{t("news.pinned")}</Text>
+            </View>
+            <Text style={styles.featureTitle}>{text.title}</Text>
+            <Text style={styles.date}>{date}</Text>
+            <Text style={styles.excerpt} numberOfLines={3}>
+              {text.body}
+            </Text>
+          </View>
+        </AqaDoubleBezelCard>
+      );
+    }
+
+    return (
+      <AqaDoubleBezelCard key={post.id} style={styles.card} padding={0} {...a11y}>
+        <View style={styles.row}>
+          {post.imageUrl ? (
+            <Image source={{ uri: post.imageUrl }} style={styles.thumb} resizeMode="cover" accessible={false} />
+          ) : (
+            <View style={[styles.thumb, styles.thumbEmpty]}>
+              <Ionicons name="newspaper-outline" size={AqaTokens.icon.lg} color={aqaColors.textLight} />
+            </View>
+          )}
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowTitle} numberOfLines={2}>
+              {text.title}
+            </Text>
+            <Text style={styles.date}>{date}</Text>
+            <Text style={styles.rowExcerpt} numberOfLines={1}>
+              {text.body}
+            </Text>
+          </View>
+          <Ionicons name={isRtl ? "chevron-back" : "chevron-forward"} size={AqaTokens.icon.md} color={aqaColors.textLight} />
+        </View>
+      </AqaDoubleBezelCard>
+    );
+  };
 
   return (
     <AqaAmbientBackground>
@@ -38,10 +95,11 @@ export default function NewsScreen() {
             onRefresh={() => void loadNews(true)}
             tintColor={aqaColors.accent}
             colors={[aqaColors.primary]}
+            progressBackgroundColor={aqaColors.surface}
           />
         }
       >
-        <AqaSectionHeader title={t("news.title")} />
+        <AqaScreenTitle title={t("news.title")} />
 
         {news && newsError ? (
           <AqaErrorBanner message={newsError === "NETWORK_ERROR" ? t("news.offline") : t(`errors.${newsError}`)} />
@@ -69,42 +127,14 @@ export default function NewsScreen() {
             <AqaEmptyState icon="newspaper-outline" title={t("news.empty_title")} body={t("news.empty_body")} />
           </AqaDoubleBezelCard>
         ) : (
-          news.map((post) => {
-            const text = newsText(post, locale);
-            const date = t("news.published_on", { date: formatDate(post.publishedAt) });
-            return (
-              <AqaDoubleBezelCard
-                key={post.id}
-                style={styles.card}
-                padding={0}
-                onPress={() => router.push(`/news/${post.id}`)}
-                accessibilityLabel={`${post.pinned ? `${t("news.pinned")}, ` : ""}${text.title}, ${date}`}
-                accessibilityHint={t("news.open_hint")}
-              >
-                {post.imageUrl ? (
-                  <Image source={{ uri: post.imageUrl }} style={styles.image} resizeMode="cover" accessible={false} />
-                ) : null}
-                <View style={styles.cardBody}>
-                  {post.pinned ? (
-                    <View style={styles.pinnedRow}>
-                      <Ionicons name="pin" size={AqaTokens.icon.sm} color={aqaColors.warning} accessible={false} />
-                      <Text style={styles.pinnedText}>{t("news.pinned")}</Text>
-                    </View>
-                  ) : null}
-                  <Text style={styles.title}>{text.title}</Text>
-                  <Text style={styles.date}>{date}</Text>
-                  <Text style={styles.excerpt} numberOfLines={3}>
-                    {text.body}
-                  </Text>
-                </View>
-              </AqaDoubleBezelCard>
-            );
-          })
+          news.map(renderPost)
         )}
       </ScrollView>
     </AqaAmbientBackground>
   );
 }
+
+const F = aqaFonts;
 
 const styles = StyleSheet.create({
   content: {
@@ -112,7 +142,7 @@ const styles = StyleSheet.create({
     paddingBottom: AqaTokens.spacing.xl,
   },
   card: {
-    marginTop: AqaTokens.spacing.md,
+    marginTop: AqaTokens.spacing.sm,
   },
   loading: {
     paddingVertical: AqaTokens.spacing.xl,
@@ -121,38 +151,83 @@ const styles = StyleSheet.create({
   spacedTop: {
     marginTop: AqaTokens.spacing.sm,
   },
-  image: {
+  featureImage: {
     width: "100%",
-    height: 160,
+    aspectRatio: 16 / 9,
     backgroundColor: aqaColors.surfaceSunken,
   },
-  cardBody: {
+  featureBody: {
     padding: AqaTokens.spacing.md,
-    gap: 4,
+    gap: 6,
   },
-  pinnedRow: {
+  pinnedChip: {
+    alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
+    backgroundColor: aqaColors.accent,
+    borderRadius: AqaTokens.radii.xs,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
   },
   pinnedText: {
-    color: aqaColors.warning,
+    color: aqaColors.onPrimary,
+    fontFamily: F.display,
     fontSize: AqaTokens.fontSize.caption,
-    fontWeight: "800",
+    letterSpacing: AqaTokens.letterSpacing.label,
+    textTransform: "uppercase",
   },
-  title: {
+  featureTitle: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.title,
-    fontWeight: "800",
+    fontFamily: F.displayHeavy,
+    fontSize: AqaTokens.fontSize.display - 2,
+    lineHeight: AqaTokens.fontSize.display + 2,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
   },
   date: {
     color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.caption,
+    fontFamily: F.displaySemi,
+    fontSize: AqaTokens.fontSize.label,
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
   },
   excerpt: {
     color: aqaColors.textPrimary,
+    fontFamily: F.body,
     fontSize: AqaTokens.fontSize.body,
     lineHeight: 22,
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: AqaTokens.spacing.sm,
+    padding: AqaTokens.spacing.sm,
+    minHeight: 88,
+  },
+  thumb: {
+    width: 64,
+    height: 64,
+    borderRadius: AqaTokens.radii.sm,
+    backgroundColor: aqaColors.surfaceSunken,
+  },
+  thumbEmpty: {
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: aqaColors.borderSubtle,
+  },
+  rowTitle: {
+    color: aqaColors.textPrimary,
+    fontFamily: F.display,
+    fontSize: AqaTokens.fontSize.title,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+  },
+  rowExcerpt: {
+    color: aqaColors.textMuted,
+    fontFamily: F.body,
+    fontSize: AqaTokens.fontSize.label,
     marginTop: 2,
   },
 });

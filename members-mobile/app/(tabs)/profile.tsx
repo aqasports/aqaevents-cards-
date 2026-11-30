@@ -16,11 +16,12 @@ import {
   AqaAmbientBackground,
   AqaDoubleBezelCard,
   AqaIslandButton,
-  AqaSectionHeader,
+  AqaLogoMark,
+  AqaScreenTitle,
   LanguageSwitcherPill,
 } from "../../src/components/AqaUi";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
 function formatPhone(digits: string): string {
   return digits ? `+${digits}` : "";
@@ -71,10 +72,11 @@ export default function ProfileScreen() {
             onRefresh={() => void refreshAccount()}
             tintColor={aqaColors.accent}
             colors={[aqaColors.primary]}
+            progressBackgroundColor={aqaColors.surface}
           />
         }
       >
-        <AqaSectionHeader title={t("profile.title")} />
+        <AqaScreenTitle title={t("profile.title")} />
 
         {account ? (
           <AqaDoubleBezelCard style={styles.card}>
@@ -97,20 +99,21 @@ export default function ProfileScreen() {
                       pressed && { opacity: 0.82 },
                     ]}
                   >
-                    <Ionicons
-                      name={active ? "radio-button-on" : "radio-button-off"}
-                      size={AqaTokens.icon.md}
-                      color={active ? aqaColors.accent : aqaColors.textMuted}
-                      accessible={false}
-                    />
+                    {active ? <View style={styles.activeBar} /> : null}
                     <View style={{ flex: 1 }}>
                       <Text style={styles.swimmerName} numberOfLines={1}>
                         {swimmer.fullName}
                       </Text>
-                      <Text style={styles.swimmerMeta} numberOfLines={1}>
+                      <Text style={[styles.swimmerMeta, active && { color: aqaColors.accent }]} numberOfLines={1}>
                         {swimmer.swimId}
                       </Text>
                     </View>
+                    <Ionicons
+                      name={active ? "checkmark-circle" : "ellipse-outline"}
+                      size={AqaTokens.icon.lg}
+                      color={active ? aqaColors.accent : aqaColors.textLight}
+                      accessible={false}
+                    />
                   </Pressable>
                 );
               })}
@@ -128,6 +131,9 @@ export default function ProfileScreen() {
         {account ? (
           <AqaDoubleBezelCard style={styles.card}>
             <View style={styles.switchRow}>
+              <View style={styles.rowIcon}>
+                <Ionicons name="notifications-outline" size={AqaTokens.icon.md} color={aqaColors.accent} accessible={false} />
+              </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle} nativeID="notifTitle">
                   {t("notif.title")}
@@ -140,12 +146,12 @@ export default function ProfileScreen() {
                 disabled={savingPush}
                 accessibilityLabel={t("notif.title")}
                 accessibilityLabelledBy="notifTitle"
-                trackColor={{ false: aqaColors.surfaceControl, true: aqaColors.primary }}
-                thumbColor={aqaColors.textPrimary}
+                trackColor={{ false: aqaColors.surfaceControl, true: aqaColors.primaryPressed }}
+                thumbColor={pushEnabled ? aqaColors.textPrimary : aqaColors.textMuted}
               />
             </View>
             <Text
-              style={[styles.cardHint, pushState === "denied" || pushState === "error" ? styles.warnText : null]}
+              style={[styles.stateText, pushState === "denied" || pushState === "error" ? styles.warnText : null]}
               accessibilityLiveRegion="polite"
             >
               {pushStateText}
@@ -163,47 +169,61 @@ export default function ProfileScreen() {
 
         <AqaDoubleBezelCard style={styles.card}>
           <Text style={styles.cardTitle}>{t("profile.about")}</Text>
+          <View style={styles.aboutRow}>
+            <AqaLogoMark height={40} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.aboutName}>{t("app.title")}</Text>
+              <Text style={styles.cardHint}>{t("common.version", { version })}</Text>
+            </View>
+          </View>
           {account ? (
-            <Text style={styles.cardHint}>
-              {t("account.phone", { phone: formatPhone(account.phone) })}
-            </Text>
-          ) : null}
-          <Text style={styles.cardHint}>{t("common.version", { version })}</Text>
-          {account ? (
-            <AqaIslandButton
-              label={t("account.sign_out")}
-              icon="log-out-outline"
-              secondary
-              onPress={confirmSignOut}
-              style={styles.cardAction}
-            />
+            <View style={styles.phoneRow}>
+              <Ionicons name="call-outline" size={AqaTokens.icon.sm} color={aqaColors.textMuted} accessible={false} />
+              <Text style={styles.phoneText}>{t("account.phone", { phone: formatPhone(account.phone) })}</Text>
+            </View>
           ) : null}
         </AqaDoubleBezelCard>
+
+        {account ? (
+          <AqaIslandButton
+            label={t("account.sign_out")}
+            icon="log-out-outline"
+            danger
+            onPress={confirmSignOut}
+            style={styles.signOut}
+          />
+        ) : null}
       </ScrollView>
     </AqaAmbientBackground>
   );
 }
 
+const F = aqaFonts;
+
 const styles = StyleSheet.create({
   content: {
     padding: AqaTokens.spacing.md,
+    paddingBottom: AqaTokens.spacing.xl,
   },
   card: {
-    marginTop: AqaTokens.spacing.md,
+    marginTop: AqaTokens.spacing.sm,
   },
   cardTitle: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.title,
-    fontWeight: "800",
+    fontFamily: F.displayHeavy,
+    fontSize: AqaTokens.fontSize.title + 1,
+    letterSpacing: AqaTokens.letterSpacing.title,
+    textTransform: "uppercase",
   },
   cardHint: {
     color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.body,
-    lineHeight: 22,
-    marginTop: AqaTokens.spacing.xxs,
+    fontFamily: F.body,
+    fontSize: AqaTokens.fontSize.label + 1,
+    lineHeight: 20,
+    marginTop: 2,
   },
   cardAction: {
-    marginTop: AqaTokens.spacing.md,
+    marginTop: AqaTokens.spacing.sm,
   },
   list: {
     marginTop: AqaTokens.spacing.sm,
@@ -213,27 +233,40 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: AqaTokens.spacing.sm,
-    minHeight: AqaTokens.touch.min + 8,
-    paddingHorizontal: 12,
+    minHeight: AqaTokens.touch.min + 12,
+    paddingHorizontal: AqaTokens.spacing.sm,
     paddingVertical: 8,
-    borderRadius: 12,
+    borderRadius: AqaTokens.radii.sm,
     borderWidth: 1,
     borderColor: aqaColors.borderSubtle,
     backgroundColor: aqaColors.surfaceSunken,
+    overflow: "hidden",
   },
   swimmerRowActive: {
     borderColor: aqaColors.borderAccent,
     backgroundColor: aqaColors.surfaceSelected,
   },
+  activeBar: {
+    position: "absolute",
+    start: 0,
+    top: 0,
+    bottom: 0,
+    width: 3,
+    backgroundColor: aqaColors.accent,
+  },
   swimmerName: {
     color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.body,
-    fontWeight: "700",
+    fontFamily: F.display,
+    fontSize: AqaTokens.fontSize.title,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
   },
   swimmerMeta: {
     color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.caption,
-    marginTop: 2,
+    fontFamily: F.displaySemi,
+    fontSize: AqaTokens.fontSize.label,
+    letterSpacing: AqaTokens.letterSpacing.label,
+    marginTop: 1,
   },
   langRow: {
     flexDirection: "row",
@@ -245,7 +278,53 @@ const styles = StyleSheet.create({
     gap: AqaTokens.spacing.sm,
     minHeight: AqaTokens.touch.min,
   },
+  rowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: AqaTokens.radii.sm,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: aqaColors.accentTint,
+  },
+  stateText: {
+    color: aqaColors.textMuted,
+    fontFamily: F.body,
+    fontSize: AqaTokens.fontSize.label,
+    lineHeight: 19,
+    marginTop: AqaTokens.spacing.xs,
+  },
   warnText: {
     color: aqaColors.warning,
+  },
+  aboutRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: AqaTokens.spacing.sm,
+    marginTop: AqaTokens.spacing.sm,
+  },
+  aboutName: {
+    color: aqaColors.textPrimary,
+    fontFamily: F.display,
+    fontSize: AqaTokens.fontSize.title,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+  },
+  phoneRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: AqaTokens.spacing.xs,
+    marginTop: AqaTokens.spacing.sm,
+    paddingTop: AqaTokens.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: aqaColors.borderSubtle,
+  },
+  phoneText: {
+    color: aqaColors.textPrimary,
+    fontFamily: F.bodyMedium,
+    fontSize: AqaTokens.fontSize.body,
+    fontVariant: ["tabular-nums"],
+  },
+  signOut: {
+    marginTop: AqaTokens.spacing.lg,
   },
 });
