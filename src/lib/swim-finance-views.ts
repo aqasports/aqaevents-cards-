@@ -26,6 +26,7 @@ export function periodFromKey(key: string): CashPeriod {
 
 export type CompareKey =
   | "subscriptions"
+  | "eventsIncome"
   | "equipmentSales"
   | "income"
   | "pool"
@@ -47,6 +48,7 @@ export interface CompareRow {
 function pick(r: CashReport): Record<CompareKey, number> {
   return {
     subscriptions: r.subscriptionsDA,
+    eventsIncome: r.eventsDA,
     equipmentSales: r.equipmentSalesDA,
     income: r.totalIncomeDA,
     pool: r.poolDA,

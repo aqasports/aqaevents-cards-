@@ -6,11 +6,18 @@ import { useTranslations } from "@/lib/i18n";
 import {
   DEFAULT_FINANCE_LEDGER_STATE,
   type FinanceCoachInput,
-  type FinanceEquipmentSaleInput,
   type FinanceMemberInput,
   type SwimFinanceLedgerState,
 } from "@/lib/swim-finance";
-import { cashReportFor, DEPARTMENTS, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import {
+  cashReportFor,
+  DEPT_KEYS,
+  type DeptInputs,
+  type DeptKey,
+  type DeptSaleInput,
+  type InvoiceInput,
+  type SessionExpenseInput,
+} from "@/lib/aqa-departments";
 import { buildMemberLedger } from "@/lib/swim-finance-views";
 import { getMemberPaymentSituation } from "@/lib/swim-groups";
 import type { PoolBordereau, SwimGroupReference } from "@/lib/swim-pool-dispatch";
@@ -46,11 +53,12 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
   const isRtl = lang === "ar";
 
   const [subTab, setSubTab] = useState<SubTab>("cash");
-  const [dept, setDept] = useState<DeptFilter>("all");
+  const [selected, setSelected] = useState<readonly DeptKey[]>(DEPT_KEYS);
   const [members, setMembers] = useState<FinanceMemberInput[]>(propMembers || []);
   const [coaches, setCoaches] = useState<FinanceCoachInput[]>([]);
-  const [invoices, setInvoices] = useState<Array<{ amount: number; paidAt: string | null }>>([]);
-  const [equipmentSales, setEquipmentSales] = useState<FinanceEquipmentSaleInput[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceInput[]>([]);
+  const [equipmentSales, setEquipmentSales] = useState<DeptSaleInput[]>([]);
+  const [sessionExpenses, setSessionExpenses] = useState<SessionExpenseInput[]>([]);
   const [bordereaux, setBordereaux] = useState<PoolBordereau[]>([]);
   const [ledger, setLedger] = useState<SwimFinanceLedgerState>(DEFAULT_FINANCE_LEDGER_STATE);
   const [saving, setSaving] = useState(false);
@@ -71,6 +79,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
         if (Array.isArray(data.coaches)) setCoaches(data.coaches);
         if (Array.isArray(data.invoices)) setInvoices(data.invoices);
         if (Array.isArray(data.bordereaux)) setBordereaux(data.bordereaux);
+        if (Array.isArray(data.sessionExpenses)) setSessionExpenses(data.sessionExpenses);
         if (Array.isArray(data.equipmentSales)) setEquipmentSales(data.equipmentSales);
         if (needMembers && Array.isArray(data.members)) setMembers(data.members);
       })
@@ -116,14 +125,18 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
   const inputs: DeptInputs = useMemo(
     () => ({
       payments: members.flatMap((m) => (Array.isArray(m.payments) ? m.payments : [])),
-      invoices: invoices.map((i) => ({ amount: i.amount, paidAt: i.paidAt })),
+      invoices,
       equipmentSales,
+      sessionExpenses,
       bordereaux,
       expenses: ledger.customExpenses || [],
     }),
-    [members, invoices, equipmentSales, bordereaux, ledger.customExpenses]
+    [members, invoices, equipmentSales, sessionExpenses, bordereaux, ledger.customExpenses]
   );
-  const season = useMemo(() => cashReportFor(inputs, { kind: "all" }, dept), [inputs, dept]);
+  const season = useMemo(() => cashReportFor(inputs, { kind: "all" }, selected), [inputs, selected]);
+  const hasSports = selected.includes("sports");
+  const toggle = (k: DeptKey) =>
+    setSelected((prev) => DEPT_KEYS.filter((x) => (x === k ? !prev.includes(x) : prev.includes(x))));
 
   // Indicative only: the existing per-member debt rule, summed. Never part of profit. Sports Academy members.
   const receivablesDA = useMemo(
@@ -138,43 +151,48 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
   const exportCsv = () => {
     const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
     const lines: string[] = [];
+    lines.push([q(t("dept")), q(selectionLabel)].join(","));
     lines.push([q(t("month")), q(t("income")), q(t("expenses")), q(t("profit"))].join(","));
     for (const m of season.months) lines.push([q(m.monthKey), m.incomeDA, m.expensesDA, m.profitDA].join(","));
     lines.push("");
     lines.push([q(t("season")), q(t("amount"))].join(","));
     const summary: Array<[string, number]> = [
       [t("subscriptions"), season.subscriptionsDA],
+      [t("eventsIncome"), season.eventsDA],
       [t("equipmentSales"), season.equipmentSalesDA],
       [t("pool"), season.poolDA],
       [t("coaches"), season.coachDA],
       [t("bills"), season.billsDA],
       [t("equipmentCost"), season.equipmentCostDA],
       [t("profit"), season.profitDA],
+      [t("reservedSales"), season.reservedDA],
     ];
     for (const [name, value] of summary) lines.push([q(name), value].join(","));
-    lines.push("");
-    lines.push([q(t("name")), q(t("swimId")), q(t("paidCol")), q(t("owedCol"))].join(","));
-    for (const r of buildMemberLedger(members)) lines.push([q(r.fullName), q(r.swimId), r.paidDA, r.debtDA].join(","));
+    if (hasSports) {
+      lines.push("");
+      lines.push([q(t("name")), q(t("swimId")), q(t("paidCol")), q(t("owedCol"))].join(","));
+      for (const r of buildMemberLedger(members)) lines.push([q(r.fullName), q(r.swimId), r.paidDA, r.debtDA].join(","));
+    }
 
     const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `aqa-swim-bilan-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `aqa-bilan-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const deptLabel = (f: DeptFilter) =>
-    f === "all"
-      ? t("deptAll")
-      : f === "unassigned"
+  const deptLabel = (k: DeptKey) =>
+    k === "unassigned"
       ? t("deptUnassigned")
-      : f === "sports"
+      : k === "sports"
       ? t("deptSports")
-      : f === "events"
+      : k === "events"
       ? t("deptEvents")
       : t("deptStore");
+  const selectionLabel = selected.map(deptLabel).join(" + ") || "-";
+  const activeTab: SubTab = subTab === "members" && !hasSports ? "cash" : subTab;
 
   const tabs: Array<{ id: SubTab; label: string }> = [
     { id: "cash", label: t("tabCash") },
@@ -182,9 +200,8 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
     { id: "compare", label: t("tabCompare") },
     { id: "bills", label: `${t("tabBills")} (${(ledger.customExpenses || []).length})` },
     { id: "goals", label: t("tabGoals") },
-    { id: "members", label: `${t("tabMembers")} (${members.length})` },
+    ...(hasSports ? [{ id: "members" as const, label: `${t("tabMembers")} (${members.length})` }] : []),
   ];
-  const deptFilters: DeptFilter[] = ["all", ...DEPARTMENTS, "unassigned"];
 
   return (
     <div className="space-y-6" dir={isRtl ? "rtl" : "ltr"}>
@@ -209,23 +226,25 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">{t("dept")}</span>
-          {deptFilters.map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setDept(f)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
-                dept === f
-                  ? "bg-cyan-500 text-slate-950 border-cyan-300"
-                  : "bg-slate-900/90 text-slate-400 hover:text-white border-white/10"
+        <fieldset className="flex flex-wrap items-center gap-1.5">
+          <legend className="sr-only">{t("dept")}</legend>
+          {DEPT_KEYS.map((k) => (
+            <label
+              key={k}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
+                selected.includes(k)
+                  ? "bg-cyan-500/15 text-cyan-200 border-cyan-400/60"
+                  : "bg-slate-900/90 text-slate-400 border-white/10"
               }`}
             >
-              {deptLabel(f)}
-            </button>
+              <input type="checkbox" checked={selected.includes(k)} onChange={() => toggle(k)} />
+              {deptLabel(k)}
+            </label>
           ))}
-        </div>
+          <Button variant="secondary" size="sm" onClick={() => setSelected(DEPT_KEYS)}>
+            {t("deptAll")}
+          </Button>
+        </fieldset>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {tabs.map((tab) => (
@@ -234,7 +253,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
               type="button"
               onClick={() => setSubTab(tab.id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                subTab === tab.id
+                activeTab === tab.id
                   ? "bg-sky-500 text-white shadow-[0_0_15px_rgba(14,165,233,0.4)]"
                   : "bg-slate-900/90 text-slate-400 hover:text-white hover:bg-slate-800 border border-white/10"
               }`}
@@ -246,21 +265,21 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
       </div>
 
       <div className="print:hidden">
-        {subTab === "cash" && (
+        {activeTab === "cash" && (
           <SwimFinanceCashPanel
             locale={props.locale}
             inputs={inputs}
-            dept={dept}
-            receivablesDA={receivablesDA}
+            selected={selected}
+            receivablesDA={hasSports ? receivablesDA : null}
           />
         )}
-        {subTab === "statement" && (
-          <SwimFinanceStatementTab locale={props.locale} inputs={inputs} dept={dept} season={season} />
+        {activeTab === "statement" && (
+          <SwimFinanceStatementTab locale={props.locale} inputs={inputs} selected={selected} season={season} />
         )}
-        {subTab === "compare" && (
-          <SwimFinanceCompareTab locale={props.locale} inputs={inputs} dept={dept} season={season} />
+        {activeTab === "compare" && (
+          <SwimFinanceCompareTab locale={props.locale} inputs={inputs} selected={selected} season={season} />
         )}
-        {subTab === "bills" && (
+        {activeTab === "bills" && (
           <SwimFinanceBillsTab
             locale={props.locale}
             coaches={coaches}
@@ -269,7 +288,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
             onSave={(next) => persistLedgerUpdate({ customExpenses: next })}
           />
         )}
-        {subTab === "goals" && (
+        {activeTab === "goals" && (
           <SwimFinanceGoalsTab
             locale={props.locale}
             season={season}
@@ -278,19 +297,20 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
             onSaveGoals={(goals) => persistLedgerUpdate({ goals })}
           />
         )}
-        {subTab === "members" && <SwimFinanceMembersTab locale={props.locale} members={members} />}
+        {activeTab === "members" && <SwimFinanceMembersTab locale={props.locale} members={members} />}
       </div>
 
       {/* Printed statement: plain black on white, season totals for the selected department. */}
       <div className="hidden print:block bg-white text-black p-8 space-y-4">
         <h1 className="text-xl font-black">
-          {t("printTitle")} · {deptLabel(dept)}
+          {t("printTitle")} · {selectionLabel}
         </h1>
         <p className="text-xs">{t("printNote")}</p>
         <table className="w-full text-sm border border-black">
           <tbody>
             {[
               [t("subscriptions"), season.subscriptionsDA],
+              [t("eventsIncome"), season.eventsDA],
               [t("equipmentSales"), season.equipmentSalesDA],
               [t("income"), season.totalIncomeDA],
               [t("pool"), season.poolDA],

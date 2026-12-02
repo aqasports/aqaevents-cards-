@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
-import { cashReportFor, DEPARTMENTS, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import { cashReportFor, type DeptInputs, type DeptKey } from "@/lib/aqa-departments";
 import { SwimFinanceCashCharts } from "./SwimFinanceCashCharts";
 import { makeFinanceT } from "./swim-finance-labels";
 import type { CashWarningCode } from "@/lib/swim-finance-cash";
@@ -14,42 +14,36 @@ function fmt(n: number): string {
 export interface SwimFinanceCashPanelProps {
   locale: string;
   inputs: DeptInputs;
-  dept: DeptFilter;
-  receivablesDA: number;
+  selected: readonly DeptKey[];
+  receivablesDA: number | null; // null when Sports Academy is not ticked
 }
 
 export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
   const t = makeFinanceT(props.locale);
   const [periodKey, setPeriodKey] = useState<string>("all");
-  const { inputs, dept } = props;
+  const { inputs, selected } = props;
 
-  const season = useMemo(
-    () => cashReportFor(inputs, { kind: "all" }, dept),
-    [inputs, dept]
+  const season = useMemo(() => cashReportFor(inputs, { kind: "all" }, selected), [inputs, selected]);
+  // A month picked for another selection may not exist in this one: fall back to the season.
+  const activeKey = season.months.some((m) => m.monthKey === periodKey) ? periodKey : "all";
+  const period = useMemo(
+    () => (activeKey === "all" ? { kind: "all" as const } : { kind: "month" as const, monthKey: activeKey }),
+    [activeKey]
   );
-  const report = useMemo(
-    () =>
-      periodKey === "all"
-        ? season
-        : cashReportFor(inputs, { kind: "month", monthKey: periodKey }, dept),
-    [inputs, dept, periodKey, season]
+  const report = useMemo(() => cashReportFor(inputs, period, selected), [inputs, period, selected]);
+
+  // The same period, one line per ticked department.
+  const rows = useMemo(
+    () => selected.map((k) => ({ k, r: cashReportFor(inputs, period, [k]) })),
+    [inputs, period, selected]
   );
 
-  // The same period, split by department, so the three AQA departments can be read side by side.
-  const rows = useMemo(() => {
-    const period = periodKey === "all" ? { kind: "all" as const } : { kind: "month" as const, monthKey: periodKey };
-    const list: DeptFilter[] = [...DEPARTMENTS, "unassigned", "all"];
-    return list.map((f) => ({ f, r: cashReportFor(inputs, period, f) }));
-  }, [inputs, periodKey]);
-
-  const deptLabel = (f: DeptFilter) =>
-    f === "all"
-      ? t("deptAll")
-      : f === "unassigned"
+  const deptLabel = (k: DeptKey) =>
+    k === "unassigned"
       ? t("deptUnassigned")
-      : f === "sports"
+      : k === "sports"
       ? t("deptSports")
-      : f === "events"
+      : k === "events"
       ? t("deptEvents")
       : t("deptStore");
 
@@ -69,7 +63,7 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-white">
-                {t("title")} · {deptLabel(dept)}
+                {t("title")} · {selected.map(deptLabel).join(" + ") || "-"}
               </h3>
               <p className="text-xs text-slate-400 max-w-2xl">{t("intro")}</p>
               <p className="text-[11px] text-slate-500 mt-1">{t("deptNote")}</p>
@@ -77,7 +71,7 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
             <label className="text-xs text-slate-400">
               <span className="block mb-1">{t("period")}</span>
               <select
-                value={periodKey}
+                value={activeKey}
                 onChange={(e) => setPeriodKey(e.target.value)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
               >
@@ -113,6 +107,7 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="p-3 rounded-xl bg-slate-950/60 border border-white/5 divide-y divide-white/5">
               {row(t("subscriptions"), report.subscriptionsDA)}
+              {row(t("eventsIncome"), report.eventsDA)}
               {row(t("equipmentSales"), report.equipmentSalesDA)}
               {row(t("income"), report.totalIncomeDA, true)}
             </div>
@@ -126,14 +121,30 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
-              <div className="text-slate-400">{t("receivables")}</div>
-              <div className="font-mono font-bold text-amber-300">{fmt(props.receivablesDA)}</div>
-            </div>
+            {props.receivablesDA !== null && (
+              <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
+                <div className="text-slate-400">{t("receivables")}</div>
+                <div className="font-mono font-bold text-amber-300">{fmt(props.receivablesDA)}</div>
+              </div>
+            )}
             <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
               <div className="text-slate-400">{t("pending")}</div>
               <div className="font-mono font-bold text-amber-300">{fmt(report.pendingBillsDA)}</div>
             </div>
+            {selected.includes("store") && (
+              <>
+                <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
+                  <div className="text-slate-400">
+                    {t("reservedSales")} ({report.reservedCount})
+                  </div>
+                  <div className="font-mono font-bold text-amber-300">{fmt(report.reservedDA)}</div>
+                </div>
+                <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
+                  <div className="text-slate-400">{t("creditSales")}</div>
+                  <div className="font-mono font-bold text-slate-200">{report.creditSalesCount}</div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </Card>
@@ -153,9 +164,12 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {rows.map(({ f, r }) => (
-                  <tr key={f} className={f === "all" ? "font-bold" : ""}>
-                    <td className="py-2 px-2 text-slate-200">{deptLabel(f)}</td>
+                {[
+                  ...rows.map(({ k, r }) => ({ key: k, name: deptLabel(k), r, strong: false })),
+                  { key: "total", name: t("deptTotal"), r: report, strong: true },
+                ].map(({ key, name, r, strong }) => (
+                  <tr key={key} className={strong ? "font-bold" : ""}>
+                    <td className="py-2 px-2 text-slate-200">{name}</td>
                     <td className="py-2 px-2 text-right font-mono text-sky-300">{fmt(r.totalIncomeDA)}</td>
                     <td className="py-2 px-2 text-right font-mono text-orange-300">{fmt(r.totalExpensesDA)}</td>
                     <td

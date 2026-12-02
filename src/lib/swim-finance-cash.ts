@@ -43,6 +43,7 @@ export interface CashLine {
   label: string;
   amountDA: number;
   monthKey: string;
+  category?: string;
 }
 
 export interface CashMonthRow {
@@ -55,6 +56,7 @@ export interface CashMonthRow {
 export interface CashReport {
   periodKey: string; // "all" or "YYYY-MM"
   subscriptionsDA: number;
+  eventsDA: number;
   equipmentSalesDA: number;
   totalIncomeDA: number;
   poolDA: number;
@@ -125,6 +127,7 @@ function monthsInclusive(fromKey: string, toKey: string): string[] {
 
 export function computeCashReport(params: {
   payments: CashPaymentInput[];
+  invoices?: CashPaymentInput[];
   equipmentSales: CashEquipmentSaleInput[];
   bordereaux: PoolBordereau[];
   expenses: SwimCustomExpense[];
@@ -142,6 +145,7 @@ export function computeCashReport(params: {
     map.set(key, (map.get(key) || 0) + v);
 
   let subscriptionsDA = 0;
+  let eventsDA = 0;
   let equipmentSalesDA = 0;
   let equipmentCostDA = 0;
   let poolDA = 0;
@@ -166,6 +170,17 @@ export function computeCashReport(params: {
     const amount = Number(p.amount) || 0;
     add(income, key, amount);
     if (inPeriod(key)) subscriptionsDA += amount;
+  }
+
+  for (const i of params.invoices ?? []) {
+    const key = cashMonthKey(i.paidAt);
+    if (!key) {
+      skippedDates += 1;
+      continue;
+    }
+    const amount = Number(i.amount) || 0;
+    add(income, key, amount);
+    if (inPeriod(key)) eventsDA += amount;
   }
 
   for (const s of equipmentSales) {
@@ -232,12 +247,12 @@ export function computeCashReport(params: {
       } else {
         billsDA += amount;
         billsByCategory[e.category] = (billsByCategory[e.category] || 0) + amount;
-        billLines.push({ id: `${e.id}:${key}`, label: e.label, amountDA: amount, monthKey: key });
+        billLines.push({ id: `${e.id}:${key}`, label: e.label, amountDA: amount, monthKey: key, category: e.category });
       }
     }
   }
 
-  const totalIncomeDA = subscriptionsDA + equipmentSalesDA;
+  const totalIncomeDA = subscriptionsDA + eventsDA + equipmentSalesDA;
   const totalExpensesDA = poolDA + coachDA + billsDA + equipmentCostDA;
   const profitDA = totalIncomeDA - totalExpensesDA;
   const marginPct =
@@ -270,6 +285,7 @@ export function computeCashReport(params: {
   return {
     periodKey: period.kind === "all" ? "all" : period.monthKey,
     subscriptionsDA,
+    eventsDA,
     equipmentSalesDA,
     totalIncomeDA,
     poolDA,

@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
 import { type CashLine, type CashReport } from "@/lib/swim-finance-cash";
-import { cashReportFor, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import { cashReportFor, type DeptInputs, type DeptKey } from "@/lib/aqa-departments";
 import { periodFromKey } from "@/lib/swim-finance-views";
 import { CostSplitBar } from "./SwimFinanceCashCharts";
 import { categoryLabel, makeFinanceT } from "./swim-finance-labels";
@@ -59,15 +59,16 @@ function totalRow(label: string, value: number, tone: string) {
   );
 }
 
-export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInputs; dept: DeptFilter; season: CashReport }) {
+export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInputs; selected: readonly DeptKey[]; season: CashReport }) {
   const t = makeFinanceT(props.locale);
   const [periodKey, setPeriodKey] = useState("all");
+  const activeKey = props.season.months.some((m) => m.monthKey === periodKey) ? periodKey : "all";
   const report = useMemo(
     () =>
-      periodKey === "all"
+      activeKey === "all"
         ? props.season
-        : cashReportFor(props.inputs, periodFromKey(periodKey), props.dept),
-    [periodKey, props.season, props.inputs, props.dept]
+        : cashReportFor(props.inputs, periodFromKey(activeKey), props.selected),
+    [activeKey, props.season, props.inputs, props.selected]
   );
 
   const billsByCategory = Object.entries(report.billsByCategory);
@@ -84,7 +85,7 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
           <label className="text-xs text-slate-400">
             <span className="block mb-1">{t("period")}</span>
             <select
-              value={periodKey}
+              value={activeKey}
               onChange={(e) => setPeriodKey(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
             >
@@ -103,6 +104,10 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
           <div className="flex items-center justify-between rounded-xl bg-slate-950/60 border border-white/5 p-3 text-xs">
             <span className="text-slate-200">{t("subscriptions")}</span>
             <span className="font-mono font-bold text-sky-300">+{fmt(report.subscriptionsDA)}</span>
+          </div>
+          <div className="flex items-center justify-between rounded-xl bg-slate-950/60 border border-white/5 p-3 text-xs">
+            <span className="text-slate-200">{t("eventsIncome")}</span>
+            <span className="font-mono font-bold text-sky-300">+{fmt(report.eventsDA)}</span>
           </div>
           <div className="flex items-center justify-between rounded-xl bg-slate-950/60 border border-white/5 p-3 text-xs">
             <span className="text-slate-200">{t("equipmentSales")}</span>
@@ -135,7 +140,7 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
               title={`${t("stBillLines")} / ${categoryLabel(props.locale, cat)}`}
               total={total}
               tone="text-orange-300"
-              lines={report.billLines.filter((l) => l.id && billCategory(props.inputs.expenses, l.id) === cat)}
+              lines={report.billLines.filter((l) => l.category === cat)}
               noLines={t("stNoLines")}
               sign="-"
             />
@@ -164,10 +169,4 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
       </div>
     </Card>
   );
-}
-
-/** A bill line id is "<expenseId>:<monthKey>"; find the category of its expense. */
-function billCategory(expenses: DeptInputs["expenses"], lineId: string): string | undefined {
-  const id = lineId.slice(0, lineId.lastIndexOf(":"));
-  return expenses.find((e) => e.id === id)?.category;
 }

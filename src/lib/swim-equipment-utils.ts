@@ -5,6 +5,9 @@ import { formatWhatsAppNumber, resolveSwimWhatsApp } from "./swim-whatsapp";
  * No emojis, Western Arabic numerals only.
  */
 
+/** Written into the notes of the gear sales of a canceled AQA Store order. */
+export const STORE_CANCELED_NOTE = "ANNULE (commande AQA Store annulee)";
+
 export type SalePaymentMethod =
   | "cash"
   | "ccp"

@@ -126,7 +126,7 @@ export async function GET(request: NextRequest) {
   const includeMembers = request.nextUrl.searchParams.get("includeMembers") === "true";
 
   try {
-    const [ledger, bordereauxSetting, coaches, invoices, equipmentSales, rawMembers, rawGroups] =
+    const [ledger, bordereauxSetting, coaches, invoices, equipmentSales, sessionExpenses, rawMembers, rawGroups] =
       await Promise.all([
         loadFinanceLedger(),
         prisma.platformSetting.findUnique({ where: { key: BORDEREAUX_SETTING_KEY } }),
@@ -141,10 +141,10 @@ export async function GET(request: NextRequest) {
             active: true,
           },
         }),
-        // Events department income: paid invoices, by the day they were paid.
+        // Paid invoices, by the day they were paid. The category says Events or Store.
         prisma.invoice.findMany({
           where: { status: "paid", paidAt: { not: null } },
-          select: { id: true, amount: true, paidAt: true },
+          select: { id: true, amount: true, paidAt: true, category: true, notes: true },
         }),
         prisma.swimEquipmentSale.findMany({
           orderBy: { soldAt: "desc" },
@@ -155,6 +155,16 @@ export async function GET(request: NextRequest) {
             costPrice: true,
             quantity: true,
             soldAt: true,
+            notes: true,
+          },
+        }),
+        // Events costs recorded on sessions, dated by the session.
+        prisma.sessionExpense.findMany({
+          select: {
+            id: true,
+            amount: true,
+            activityExpense: { select: { name: true } },
+            session: { select: { sessionDate: true, activity: { select: { name: true } } } },
           },
         }),
         includeMembers
@@ -206,7 +216,20 @@ export async function GET(request: NextRequest) {
         bordereaux,
         coaches,
         equipmentSales,
-        invoices: invoices.map((i) => ({ id: i.id, amount: i.amount, paidAt: i.paidAt?.toISOString() ?? null })),
+        invoices: invoices.map((i) => ({
+          id: i.id,
+          amount: i.amount,
+          paidAt: i.paidAt?.toISOString() ?? null,
+          category: i.category,
+          // Only sale notes are needed (payment method); other notes can hold customer names.
+          notes: i.category === "sale" ? i.notes : null,
+        })),
+        sessionExpenses: sessionExpenses.map((e) => ({
+          id: e.id,
+          amount: e.amount,
+          label: `${e.session.activity.name} - ${e.activityExpense.name}`,
+          date: e.session.sessionDate.toISOString(),
+        })),
         ...(rawMembers ? { members: rawMembers } : {}),
         ...(rawGroups ? { groups: rawGroups } : {}),
       },

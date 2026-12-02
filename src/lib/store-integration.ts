@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   formatSaleNotes,
   parseArticleDescription,
+  STORE_CANCELED_NOTE,
   type EquipmentCategory,
   type SalePaymentMethod,
   type SaleFulfillmentStatus,
@@ -19,7 +20,7 @@ import {
 export const STORE_SIGNATURE_MAX_SKEW_SECONDS = 300;
 export const STORE_EVENT_AUDIT_ACTION = "STORE_EVENT";
 export const STORE_LEAD_SOURCE = "aqa_store";
-export const STORE_CANCELED_NOTE = "ANNULE (commande AQA Store annulee)";
+export { STORE_CANCELED_NOTE };
 
 export function signStoreRequest(secret: string, timestamp: number, body: string): string {
   const hex = crypto.createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
