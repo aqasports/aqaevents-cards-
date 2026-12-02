@@ -53,7 +53,7 @@ function LoginForm() {
           <img
             src="/aqa-logo.png"
             alt="AQA ERP Logo"
-            className="h-12 w-auto object-contain mb-4 filter drop-shadow-[0_0_15px_rgba(0,242,255,0.25)] hover:scale-105 transition-transform duration-300 cursor-pointer"
+            className="h-20 w-20 rounded-2xl object-cover mb-4 border border-cyan-500/30 shadow-[0_0_20px_rgba(0,242,255,0.25)] hover:scale-105 transition-transform duration-300"
           />
           <p className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
             AQA ERP

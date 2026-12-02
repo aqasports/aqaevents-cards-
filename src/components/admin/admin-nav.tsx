@@ -680,7 +680,7 @@ function AdminNavInner() {
         <div className="p-4 border-b border-[var(--border)] space-y-3">
           <div className="flex items-center justify-between gap-2">
             <Link prefetch={false} href="/admin" className="flex items-center gap-3 hover:opacity-90 transition-opacity">
-              <img src="/aqa-logo.png" alt="AQA ERP Logo" className="h-8 w-auto object-contain shrink-0" />
+              <img src="/aqa-logo.png" alt="AQA ERP Logo" className="h-9 w-9 rounded-xl object-cover shrink-0 border border-cyan-500/25 shadow-[0_0_12px_rgba(0,242,255,0.15)]" />
               <div>
                 <p className="text-[11px] font-black uppercase tracking-widest text-[var(--accent)] leading-none">
                   AQA ERP
@@ -769,7 +769,7 @@ function AdminNavInner() {
           </button>
 
           <Link prefetch={false} href="/admin" className="flex items-center gap-2">
-            <img src="/aqa-logo.png" alt="AQA ERP Logo" className="h-6 w-auto object-contain shrink-0" />
+            <img src="/aqa-logo.png" alt="AQA ERP Logo" className="h-7 w-7 rounded-lg object-cover shrink-0 border border-cyan-500/25" />
             <div className="flex items-center gap-1.5">
               <span className="font-extrabold text-sm text-[var(--foreground)] tracking-tight">AQA ERP</span>
               <span className="inline-flex items-center rounded-md bg-cyan-500/15 border border-cyan-500/30 px-1.5 py-0.2 text-[9px] font-black text-cyan-300 font-mono">
@@ -941,7 +941,7 @@ function AdminNavInner() {
             <div className="p-4 border-b border-[var(--border)] space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <img src="/aqa-logo.png" alt="AQA ERP" className="h-7 w-auto object-contain" />
+                  <img src="/aqa-logo.png" alt="AQA ERP" className="h-8 w-8 rounded-lg object-cover shrink-0 border border-cyan-500/25 shadow-[0_0_10px_rgba(0,242,255,0.15)]" />
                   <div>
                     <div className="flex items-center gap-1.5">
                       <p className="font-black text-xs text-[var(--accent)] uppercase tracking-wider leading-none">AQA ERP</p>
