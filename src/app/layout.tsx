@@ -19,6 +19,10 @@ export const metadata: Metadata = {
   },
   description: "AQA ERP — Enterprise Resource Planning for 1. AQA Sports Academy (AQA Swim), 2. AQA Events, and 3. AQA Store.",
   metadataBase: getMetadataBase(),
+  icons: {
+    icon: "/image/aqa-logo.png",
+    apple: "/image/aqa-logo.png",
+  },
 };
 
 export default function RootLayout({
