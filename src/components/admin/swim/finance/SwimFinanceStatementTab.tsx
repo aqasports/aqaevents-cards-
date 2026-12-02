@@ -2,8 +2,9 @@
 
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
-import { computeCashReport, type CashLine, type CashReport } from "@/lib/swim-finance-cash";
-import { periodFromKey, type CashInputs } from "@/lib/swim-finance-views";
+import { type CashLine, type CashReport } from "@/lib/swim-finance-cash";
+import { cashReportFor, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import { periodFromKey } from "@/lib/swim-finance-views";
 import { CostSplitBar } from "./SwimFinanceCashCharts";
 import { categoryLabel, makeFinanceT } from "./swim-finance-labels";
 
@@ -58,17 +59,15 @@ function totalRow(label: string, value: number, tone: string) {
   );
 }
 
-export function SwimFinanceStatementTab(props: { locale: string; inputs: CashInputs; season: CashReport }) {
+export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInputs; dept: DeptFilter; season: CashReport }) {
   const t = makeFinanceT(props.locale);
   const [periodKey, setPeriodKey] = useState("all");
-  const { payments, equipmentSales, bordereaux, expenses } = props.inputs;
-
   const report = useMemo(
     () =>
       periodKey === "all"
         ? props.season
-        : computeCashReport({ payments, equipmentSales, bordereaux, expenses, period: periodFromKey(periodKey) }),
-    [periodKey, props.season, payments, equipmentSales, bordereaux, expenses]
+        : cashReportFor(props.inputs, periodFromKey(periodKey), props.dept),
+    [periodKey, props.season, props.inputs, props.dept]
   );
 
   const billsByCategory = Object.entries(report.billsByCategory);
@@ -168,7 +167,7 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: CashInp
 }
 
 /** A bill line id is "<expenseId>:<monthKey>"; find the category of its expense. */
-function billCategory(expenses: CashInputs["expenses"], lineId: string): string | undefined {
+function billCategory(expenses: DeptInputs["expenses"], lineId: string): string | undefined {
   const id = lineId.slice(0, lineId.lastIndexOf(":"));
   return expenses.find((e) => e.id === id)?.category;
 }

@@ -45,6 +45,8 @@ export interface SwimCustomExpense {
   recurring: boolean;
   status: "paid" | "pending";
   notes?: string;
+  // Department the cost belongs to. Missing on bills saved before departments existed.
+  department?: "sports" | "events" | "store";
 }
 
 // Coach pay is never invented: every mode below needs an amount typed by the admin.

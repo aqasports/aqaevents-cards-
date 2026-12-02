@@ -2,8 +2,9 @@
 
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
-import { computeCashReport, type CashReport } from "@/lib/swim-finance-cash";
-import { compareCashReports, periodFromKey, type CashInputs } from "@/lib/swim-finance-views";
+import { type CashReport } from "@/lib/swim-finance-cash";
+import { cashReportFor, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import { compareCashReports, periodFromKey } from "@/lib/swim-finance-views";
 import { CompareBars } from "./SwimFinanceCashCharts";
 import { makeFinanceT } from "./swim-finance-labels";
 
@@ -11,21 +12,19 @@ function fmt(n: number): string {
   return `${Math.round(n).toLocaleString("fr-DZ")} DA`;
 }
 
-export function SwimFinanceCompareTab(props: { locale: string; inputs: CashInputs; season: CashReport }) {
+export function SwimFinanceCompareTab(props: { locale: string; inputs: DeptInputs; dept: DeptFilter; season: CashReport }) {
   const t = makeFinanceT(props.locale);
   const keys = props.season.months.map((m) => m.monthKey);
   // Default: latest month against the one before it. Both stay empty-safe when there is no data.
   const [a, setA] = useState(keys[keys.length - 1] ?? "all");
   const [b, setB] = useState(keys[keys.length - 2] ?? "all");
-  const { payments, equipmentSales, bordereaux, expenses } = props.inputs;
-
   const rows = useMemo(() => {
     const run = (key: string) =>
       key === "all"
         ? props.season
-        : computeCashReport({ payments, equipmentSales, bordereaux, expenses, period: periodFromKey(key) });
+        : cashReportFor(props.inputs, periodFromKey(key), props.dept);
     return compareCashReports(run(a), run(b));
-  }, [a, b, props.season, payments, equipmentSales, bordereaux, expenses]);
+  }, [a, b, props.season, props.inputs, props.dept]);
 
   const select = (value: string, onChange: (v: string) => void, label: string) => (
     <label className="text-xs text-slate-400">

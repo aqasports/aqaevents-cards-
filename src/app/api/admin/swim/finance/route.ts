@@ -39,6 +39,7 @@ const customExpenseSchema = z.object({
   recurring: z.boolean().default(false),
   status: z.enum(["paid", "pending"]).default("paid"),
   notes: z.string().optional(),
+  department: z.enum(["sports", "events", "store"]).optional(),
 });
 
 const financeGoalsSchema = z.object({
@@ -125,7 +126,7 @@ export async function GET(request: NextRequest) {
   const includeMembers = request.nextUrl.searchParams.get("includeMembers") === "true";
 
   try {
-    const [ledger, bordereauxSetting, coaches, equipmentSales, rawMembers, rawGroups] =
+    const [ledger, bordereauxSetting, coaches, invoices, equipmentSales, rawMembers, rawGroups] =
       await Promise.all([
         loadFinanceLedger(),
         prisma.platformSetting.findUnique({ where: { key: BORDEREAUX_SETTING_KEY } }),
@@ -139,6 +140,11 @@ export async function GET(request: NextRequest) {
             commissionRate: true,
             active: true,
           },
+        }),
+        // Events department income: paid invoices, by the day they were paid.
+        prisma.invoice.findMany({
+          where: { status: "paid", paidAt: { not: null } },
+          select: { id: true, amount: true, paidAt: true },
         }),
         prisma.swimEquipmentSale.findMany({
           orderBy: { soldAt: "desc" },
@@ -200,6 +206,7 @@ export async function GET(request: NextRequest) {
         bordereaux,
         coaches,
         equipmentSales,
+        invoices: invoices.map((i) => ({ id: i.id, amount: i.amount, paidAt: i.paidAt?.toISOString() ?? null })),
         ...(rawMembers ? { members: rawMembers } : {}),
         ...(rawGroups ? { groups: rawGroups } : {}),
       },

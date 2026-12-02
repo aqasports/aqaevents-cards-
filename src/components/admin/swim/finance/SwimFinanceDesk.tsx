@@ -1,16 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "@/lib/i18n";
 import { Button } from "@/components/admin/ui";
+import { useTranslations } from "@/lib/i18n";
 import {
   DEFAULT_FINANCE_LEDGER_STATE,
+  type FinanceCoachInput,
   type FinanceEquipmentSaleInput,
   type FinanceMemberInput,
   type SwimFinanceLedgerState,
 } from "@/lib/swim-finance";
-import { computeCashReport } from "@/lib/swim-finance-cash";
-import { buildMemberLedger, type CashInputs } from "@/lib/swim-finance-views";
+import { cashReportFor, DEPARTMENTS, type DeptFilter, type DeptInputs } from "@/lib/aqa-departments";
+import { buildMemberLedger } from "@/lib/swim-finance-views";
 import { getMemberPaymentSituation } from "@/lib/swim-groups";
 import type { PoolBordereau, SwimGroupReference } from "@/lib/swim-pool-dispatch";
 import { SwimFinanceBillsTab } from "./SwimFinanceBillsTab";
@@ -35,13 +36,20 @@ function fmt(n: number): string {
 
 export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: SwimFinanceDeskProps) {
   const { locale } = useTranslations("swimFinance");
-  const props = { locale, needGroups: propGroups === undefined };
+  return <SwimFinanceDeskInner locale={locale} propMembers={propMembers} needGroups={propGroups === undefined} />;
+}
+
+function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemberInput[]; needGroups: boolean }) {
+  const { propMembers } = props;
   const lang = financeLang(props.locale);
   const t = makeFinanceT(props.locale);
   const isRtl = lang === "ar";
 
   const [subTab, setSubTab] = useState<SubTab>("cash");
+  const [dept, setDept] = useState<DeptFilter>("all");
   const [members, setMembers] = useState<FinanceMemberInput[]>(propMembers || []);
+  const [coaches, setCoaches] = useState<FinanceCoachInput[]>([]);
+  const [invoices, setInvoices] = useState<Array<{ amount: number; paidAt: string | null }>>([]);
   const [equipmentSales, setEquipmentSales] = useState<FinanceEquipmentSaleInput[]>([]);
   const [bordereaux, setBordereaux] = useState<PoolBordereau[]>([]);
   const [ledger, setLedger] = useState<SwimFinanceLedgerState>(DEFAULT_FINANCE_LEDGER_STATE);
@@ -52,7 +60,7 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
     if (propMembers !== undefined) setMembers(propMembers);
   }, [propMembers]);
 
-  // One fetch on mount: ledger, bordereaux, equipment sales (and members when the parent has none).
+  // One fetch on mount: ledger, coaches, invoices, bordereaux, equipment sales (members when the parent has none).
   useEffect(() => {
     const needMembers = propMembers === undefined || props.needGroups;
     fetch(`/api/admin/swim/finance${needMembers ? "?includeMembers=true" : ""}`)
@@ -60,6 +68,8 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
       .then((data) => {
         if (!data) return;
         if (data.ledger) setLedger(data.ledger);
+        if (Array.isArray(data.coaches)) setCoaches(data.coaches);
+        if (Array.isArray(data.invoices)) setInvoices(data.invoices);
         if (Array.isArray(data.bordereaux)) setBordereaux(data.bordereaux);
         if (Array.isArray(data.equipmentSales)) setEquipmentSales(data.equipmentSales);
         if (needMembers && Array.isArray(data.members)) setMembers(data.members);
@@ -103,18 +113,19 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
     [ledger, showToast, lang]
   );
 
-  const inputs: CashInputs = useMemo(
+  const inputs: DeptInputs = useMemo(
     () => ({
       payments: members.flatMap((m) => (Array.isArray(m.payments) ? m.payments : [])),
+      invoices: invoices.map((i) => ({ amount: i.amount, paidAt: i.paidAt })),
       equipmentSales,
       bordereaux,
       expenses: ledger.customExpenses || [],
     }),
-    [members, equipmentSales, bordereaux, ledger.customExpenses]
+    [members, invoices, equipmentSales, bordereaux, ledger.customExpenses]
   );
-  const season = useMemo(() => computeCashReport({ ...inputs, period: { kind: "all" } }), [inputs]);
+  const season = useMemo(() => cashReportFor(inputs, { kind: "all" }, dept), [inputs, dept]);
 
-  // Indicative only: the existing per-member debt rule, summed. Never part of profit.
+  // Indicative only: the existing per-member debt rule, summed. Never part of profit. Sports Academy members.
   const receivablesDA = useMemo(
     () =>
       members.reduce((sum, m) => {
@@ -154,6 +165,17 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
     URL.revokeObjectURL(url);
   };
 
+  const deptLabel = (f: DeptFilter) =>
+    f === "all"
+      ? t("deptAll")
+      : f === "unassigned"
+      ? t("deptUnassigned")
+      : f === "sports"
+      ? t("deptSports")
+      : f === "events"
+      ? t("deptEvents")
+      : t("deptStore");
+
   const tabs: Array<{ id: SubTab; label: string }> = [
     { id: "cash", label: t("tabCash") },
     { id: "statement", label: t("tabStatement") },
@@ -162,13 +184,14 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
     { id: "goals", label: t("tabGoals") },
     { id: "members", label: `${t("tabMembers")} (${members.length})` },
   ];
+  const deptFilters: DeptFilter[] = ["all", ...DEPARTMENTS, "unassigned"];
 
   return (
     <div className="space-y-6" dir={isRtl ? "rtl" : "ltr"}>
       <div className="rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-slate-900 via-slate-900/95 to-sky-950/30 p-5 space-y-4 print:hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-black text-white tracking-tight">{t("title")} · AQA Swim</h2>
+            <h2 className="text-lg font-black text-white tracking-tight">{t("title")} · AQA</h2>
             <p className="text-xs text-slate-400 max-w-3xl">{t("subtitle")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -184,6 +207,24 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
               {t("csv")}
             </Button>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">{t("dept")}</span>
+          {deptFilters.map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setDept(f)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
+                dept === f
+                  ? "bg-cyan-500 text-slate-950 border-cyan-300"
+                  : "bg-slate-900/90 text-slate-400 hover:text-white border-white/10"
+              }`}
+            >
+              {deptLabel(f)}
+            </button>
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -208,22 +249,21 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
         {subTab === "cash" && (
           <SwimFinanceCashPanel
             locale={props.locale}
-            payments={inputs.payments}
-            equipmentSales={equipmentSales}
-            bordereaux={bordereaux}
-            expenses={inputs.expenses}
+            inputs={inputs}
+            dept={dept}
             receivablesDA={receivablesDA}
-            saving={saving}
-            onSaveExpenses={(next) => persistLedgerUpdate({ customExpenses: next })}
           />
         )}
         {subTab === "statement" && (
-          <SwimFinanceStatementTab locale={props.locale} inputs={inputs} season={season} />
+          <SwimFinanceStatementTab locale={props.locale} inputs={inputs} dept={dept} season={season} />
         )}
-        {subTab === "compare" && <SwimFinanceCompareTab locale={props.locale} inputs={inputs} season={season} />}
+        {subTab === "compare" && (
+          <SwimFinanceCompareTab locale={props.locale} inputs={inputs} dept={dept} season={season} />
+        )}
         {subTab === "bills" && (
           <SwimFinanceBillsTab
             locale={props.locale}
+            coaches={coaches}
             expenses={inputs.expenses}
             saving={saving}
             onSave={(next) => persistLedgerUpdate({ customExpenses: next })}
@@ -241,9 +281,11 @@ export function SwimFinanceDesk({ members: propMembers, groups: propGroups }: Sw
         {subTab === "members" && <SwimFinanceMembersTab locale={props.locale} members={members} />}
       </div>
 
-      {/* Printed statement: plain black on white, season totals from the same cash report. */}
+      {/* Printed statement: plain black on white, season totals for the selected department. */}
       <div className="hidden print:block bg-white text-black p-8 space-y-4">
-        <h1 className="text-xl font-black">{t("printTitle")}</h1>
+        <h1 className="text-xl font-black">
+          {t("printTitle")} · {deptLabel(dept)}
+        </h1>
         <p className="text-xs">{t("printNote")}</p>
         <table className="w-full text-sm border border-black">
           <tbody>

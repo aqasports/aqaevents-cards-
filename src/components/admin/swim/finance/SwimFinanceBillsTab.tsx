@@ -2,8 +2,12 @@
 
 import React, { useState } from "react";
 import { Card, Button, Input } from "@/components/admin/ui";
-import type { ExpenseCategory, SwimCustomExpense } from "@/lib/swim-finance";
-import { CATEGORY_KEYS, categoryLabel, makeFinanceT } from "./swim-finance-labels";
+import type { FinanceCoachInput, ExpenseCategory, SwimCustomExpense } from "@/lib/swim-finance";
+import { DEPARTMENTS, type Department } from "@/lib/aqa-departments";
+import { SwimFinanceCoachGrid } from "./SwimFinanceCoachGrid";
+import { categoryLabel, makeFinanceT } from "./swim-finance-labels";
+
+const BILL_CATEGORIES: ExpenseCategory[] = ["pool_extra", "marketing", "equipment", "admin", "tax_bank", "other"];
 
 function fmt(n: number): string {
   return `${Math.round(n).toLocaleString("fr-DZ")} DA`;
@@ -15,6 +19,7 @@ function sum(list: SwimCustomExpense[]): number {
 
 export function SwimFinanceBillsTab(props: {
   locale: string;
+  coaches: FinanceCoachInput[];
   expenses: SwimCustomExpense[];
   saving: boolean;
   onSave: (next: SwimCustomExpense[]) => void;
@@ -23,25 +28,18 @@ export function SwimFinanceBillsTab(props: {
   const [label, setLabel] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [category, setCategory] = useState<ExpenseCategory>("coach");
+  const [category, setCategory] = useState<ExpenseCategory>("admin");
+  const [department, setDepartment] = useState<Department>("sports");
   const [status, setStatus] = useState<"paid" | "pending">("paid");
-  const [recurring, setRecurring] = useState(false);
 
-  const paid = props.expenses.filter((e) => e.status === "paid");
-  const pending = props.expenses.filter((e) => e.status !== "paid");
-
-  const byCategory = CATEGORY_KEYS.map((c) => ({ c, total: sum(paid.filter((e) => e.category === c)) })).filter(
-    (x) => x.total > 0
-  );
-  const coachTotals = Object.entries(
-    paid
-      .filter((e) => e.category === "coach")
-      .reduce<Record<string, number>>((acc, e) => {
-        const key = e.label.trim();
-        acc[key] = (acc[key] || 0) + (Number(e.amountDA) || 0);
-        return acc;
-      }, {})
-  ).sort((x, y) => y[1] - x[1]);
+  // Coach pay with a department is entered in the monthly grid. Everything else, including old
+  // coach entries that have no department yet, is listed here so it can be fixed or removed.
+  const bills = props.expenses.filter((e) => e.category !== "coach" || !e.department);
+  const paid = bills.filter((e) => e.status === "paid");
+  const pending = bills.filter((e) => e.status !== "paid");
+  const deptLabel = (d: Department) => t(d === "sports" ? "deptSports" : d === "events" ? "deptEvents" : "deptStore");
+  const deptName = (e: SwimCustomExpense) =>
+    e.department ? deptLabel(e.department) : t("deptUnassigned");
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,17 +50,17 @@ export function SwimFinanceBillsTab(props: {
         id: `exp_${Date.now()}`,
         label: label.trim(),
         category,
+        department,
         amountDA: value,
         date,
         monthKey: date.slice(0, 7),
-        recurring,
+        recurring: false,
         status,
       },
       ...props.expenses,
     ]);
     setLabel("");
     setAmount("");
-    setRecurring(false);
   };
 
   const setStatusOf = (id: string, next: "paid" | "pending") =>
@@ -81,7 +79,7 @@ export function SwimFinanceBillsTab(props: {
                 <span className="font-mono text-slate-500 mr-2">{e.date}</span>
                 {e.label}
                 <span className="text-slate-500"> / {categoryLabel(props.locale, e.category)}</span>
-                {e.recurring && <span className="text-sky-400"> / {t("recurring")}</span>}
+                <span className={e.department ? "text-sky-400" : "text-amber-300"}> / {deptName(e)}</span>
               </span>
               <span className="flex items-center gap-3">
                 <span className="font-mono text-white">{fmt(e.amountDA)}</span>
@@ -107,13 +105,27 @@ export function SwimFinanceBillsTab(props: {
       </ul>
     );
 
+  const byDept = DEPARTMENTS.map((d) => ({
+    d,
+    total: sum(paid.filter((e) => e.department === d)),
+  }));
+  const unassignedTotal = sum(paid.filter((e) => !e.department));
+
   return (
     <div className="space-y-5">
+      <SwimFinanceCoachGrid
+        locale={props.locale}
+        coaches={props.coaches}
+        expenses={props.expenses}
+        saving={props.saving}
+        onSave={props.onSave}
+      />
+
       <Card>
         <div className="p-5 space-y-4">
           <div>
-            <h3 className="text-base font-bold text-white">{t("tabBills")}</h3>
-            <p className="text-xs text-slate-400 max-w-2xl">{t("blIntro")}</p>
+            <h3 className="text-base font-bold text-white">{t("addBill")}</h3>
+            <p className="text-xs text-slate-400 max-w-2xl">{t("deptNote")}</p>
           </div>
 
           <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 items-end">
@@ -130,13 +142,27 @@ export function SwimFinanceBillsTab(props: {
               <Input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div>
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">{t("dept")}</label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value as Department)}
+                className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
+              >
+                {DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {deptLabel(d)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="block text-[10px] font-semibold text-slate-400 mb-1">{t("category")}</label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
                 className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
               >
-                {CATEGORY_KEYS.map((c) => (
+                {BILL_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {categoryLabel(props.locale, c)}
                   </option>
@@ -144,7 +170,9 @@ export function SwimFinanceBillsTab(props: {
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-semibold text-slate-400 mb-1">{t("statusPaid")} / {t("statusPending")}</label>
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                {t("statusPaid")} / {t("statusPending")}
+              </label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as "paid" | "pending")}
@@ -155,10 +183,6 @@ export function SwimFinanceBillsTab(props: {
               </select>
             </div>
             <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                <input type="checkbox" checked={recurring} onChange={(e) => setRecurring(e.target.checked)} />
-                {t("recurring")}
-              </label>
               <Button type="submit" disabled={props.saving}>
                 {t("save")}
               </Button>
@@ -171,51 +195,35 @@ export function SwimFinanceBillsTab(props: {
         <Card>
           <div className="p-5 space-y-3">
             <h4 className="text-sm font-bold text-white">{t("byCategory")}</h4>
-            {byCategory.length === 0 ? (
-              <p className="text-xs text-slate-500">{t("empty")}</p>
-            ) : (
-              <ul className="divide-y divide-white/5 text-xs">
-                {byCategory.map((x) => (
-                  <li key={x.c} className="flex items-center justify-between py-1.5">
-                    <span className="text-slate-300">{categoryLabel(props.locale, x.c)}</span>
-                    <span className="font-mono text-slate-100">{fmt(x.total)}</span>
-                  </li>
-                ))}
-                <li className="flex items-center justify-between py-1.5 font-bold">
-                  <span className="text-white">{t("total")}</span>
-                  <span className="font-mono text-white">{fmt(sum(paid))}</span>
+            <ul className="divide-y divide-white/5 text-xs">
+              {byDept.map((x) => (
+                <li key={x.d} className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-300">{deptLabel(x.d)}</span>
+                  <span className="font-mono text-slate-100">{fmt(x.total)}</span>
                 </li>
-              </ul>
-            )}
+              ))}
+              {unassignedTotal > 0 && (
+                <li className="flex items-center justify-between py-1.5">
+                  <span className="text-amber-300">{t("deptUnassigned")}</span>
+                  <span className="font-mono text-amber-300">{fmt(unassignedTotal)}</span>
+                </li>
+              )}
+              <li className="flex items-center justify-between py-1.5 font-bold">
+                <span className="text-white">{t("total")}</span>
+                <span className="font-mono text-white">{fmt(sum(paid))}</span>
+              </li>
+            </ul>
           </div>
         </Card>
         <Card>
           <div className="p-5 space-y-3">
-            <h4 className="text-sm font-bold text-white">{t("coachTotals")}</h4>
-            {coachTotals.length === 0 ? (
-              <p className="text-xs text-slate-500">{t("empty")}</p>
-            ) : (
-              <ul className="divide-y divide-white/5 text-xs">
-                {coachTotals.map(([name, total]) => (
-                  <li key={name} className="flex items-center justify-between py-1.5">
-                    <span className="text-slate-300">{name}</span>
-                    <span className="font-mono text-slate-100">{fmt(total)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <h4 className="text-sm font-bold text-amber-300">
+              {t("pendingList")} <span className="font-mono">({fmt(sum(pending))})</span>
+            </h4>
+            {list(pending, t("markPaid"), "paid")}
           </div>
         </Card>
       </div>
-
-      <Card>
-        <div className="p-5 space-y-3">
-          <h4 className="text-sm font-bold text-amber-300">
-            {t("pendingList")} <span className="font-mono">({fmt(sum(pending))})</span>
-          </h4>
-          {list(pending, t("markPaid"), "paid")}
-        </div>
-      </Card>
 
       <Card>
         <div className="p-5 space-y-3">
