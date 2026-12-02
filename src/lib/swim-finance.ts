@@ -6,7 +6,6 @@ import {
   getCurrentFrenchMonth,
   getMemberPaymentSituation,
   isMemberPoolPaid,
-  normalizeMonth,
   parseScheduleSlots,
 } from "./swim-groups";
 import {
@@ -20,6 +19,7 @@ import {
   SwimGroupReference,
   SwimMemberReference,
 } from "./swim-pool-dispatch";
+import { bordereauMonthKey, cashMonthKey } from "./swim-finance-cash";
 import { computeSubscriptionEnd } from "./swim-subscription";
 
 export type AccountingBasis = "accrual" | "cash";
@@ -27,6 +27,7 @@ export type PoolExpenseBasis = "poolpaid_only" | "all_assigned";
 export type RevenueRecognitionMode = "full_contract" | "monthly_amortized";
 
 export type ExpenseCategory =
+  | "coach"
   | "pool_extra"
   | "marketing"
   | "equipment"
@@ -46,22 +47,14 @@ export interface SwimCustomExpense {
   notes?: string;
 }
 
-export type CoachRole = "head_coach" | "coach";
-
-export type CoachSalaryMode =
-  | "auto_aqa"
-  | "manual"
-  | "fixed_monthly"
-  | "per_group"
-  | "per_session"
-  | "revenue_share";
+// Coach pay is never invented: every mode below needs an amount typed by the admin.
+// Real coach cost is read from recorded payouts and bills (see swim-finance-cash.ts).
+export type CoachSalaryMode = "fixed_monthly" | "per_group" | "per_session" | "revenue_share";
 
 export interface CoachSalaryConfig {
   coachId: string;
   coachName: string;
-  role?: CoachRole;
   mode: CoachSalaryMode;
-  manualBaseSalaryDA?: number;
   fixedMonthlyDA: number;
   perGroupDA: number;
   perSessionDA: number;
@@ -69,27 +62,8 @@ export interface CoachSalaryConfig {
   bonusDA: number;
   deductionDA: number;
   isPaid: boolean;
-  fifthWeekOverrides?: Record<string, boolean>; // groupId -> boolean
   notes?: string;
 }
-
-export const AQA_COACH_RATES = {
-  head_coach: {
-    g10_g5: 13000,
-    indiv: 10000,
-    kids: 13000,
-  },
-  coach: {
-    g10_g5: 12000,
-    indiv: 9000,
-    kids: 13000,
-  },
-  fifth_week: {
-    g10_g5: 1500,
-    indiv: 500,
-    kids: 500,
-  },
-} as const;
 
 export interface SwimFinanceGoals {
   netProfitTargetDA: number;
@@ -184,7 +158,6 @@ export interface FinanceEquipmentSaleInput {
 export interface FinanceCoachInput {
   id: string;
   name: string;
-  role?: CoachRole;
   defaultPayRate?: number;
   commissionRate?: number;
   active?: boolean;
@@ -223,38 +196,21 @@ export interface ComputedSwimmerFinanceRow {
   dateOfStart: string;
 }
 
-export interface ComputedCoachGroupBreakdown {
-  groupId: string;
-  groupName: string;
-  groupType: "g10_g5" | "indiv" | "kids";
-  groupTypeLabel: string; // "G10 / G5", "Indiv", "Enfant"
-  schedule: string;
-  trainingDays: string[];
-  baseRateDA: number;
-  hasFifthWeek: boolean;
-  isFifthWeekOverridden: boolean;
-  fifthWeekBonusDA: number;
-  totalGroupDA: number;
-}
-
 export interface ComputedCoachSalaryRow {
   coachKey: string;
   coachId: string;
   coachName: string;
-  role: CoachRole;
   mode: CoachSalaryMode;
   activeGroupsCount: number;
   assignedSwimmersCount: number;
   estimatedSessionsCount: number;
   groupRevenueDA: number;
   baseSalaryDA: number;
-  fifthWeekBonusTotalDA: number;
   bonusDA: number;
   deductionDA: number;
   totalSalaryDA: number;
   isPaid: boolean;
   notes?: string;
-  groupBreakdown: ComputedCoachGroupBreakdown[];
 }
 
 export interface CategoryProfitabilityRow {
@@ -418,7 +374,7 @@ export function resolveFormulaMonths(
   }
   if (
     combined.includes("gold") ||
-    combined.includes("or") ||
+    /\bor\b/.test(combined) ||
     combined.includes("recommand") ||
     combined.includes("6m") ||
     combined.includes("6 mois") ||
@@ -462,122 +418,6 @@ export function durationToMonthsCount(
   formula?: string | null
 ): number {
   return resolveFormulaMonths(duration, formula);
-}
-
-const FRENCH_DAY_MAP: Record<string, number> = {
-  dimanche: 0,
-  dim: 0,
-  lundi: 1,
-  lun: 1,
-  mardi: 2,
-  mar: 2,
-  mercredi: 3,
-  mer: 3,
-  jeudi: 4,
-  jeu: 4,
-  vendredi: 5,
-  ven: 5,
-  samedi: 6,
-  sam: 6,
-};
-
-/**
- * Classifies a group for AQA coach salary computation:
- * - "kids": category is enfant/enfants/kids/ado or name/level contains enfant/kids/ado
- * - "indiv": level is indiv/solo or capacity 1 or name contains indiv/particulier/solo/1v1
- * - "g10_g5": all other adult groups (G10, MAX5, G5, etc.)
- */
-export function classifyGroupFinanceType(
-  group: Pick<SwimGroupReference, "name" | "category" | "level" | "capacity">
-): "kids" | "indiv" | "g10_g5" {
-  const cat = (group.category || "").toLowerCase();
-  const name = (group.name || "").toLowerCase();
-  const level = (group.level || "").toLowerCase();
-
-  if (
-    cat.includes("enfant") ||
-    cat.includes("kids") ||
-    cat.includes("ado") ||
-    name.includes("enfant") ||
-    name.includes("kids") ||
-    name.includes("ado") ||
-    level.includes("enfant") ||
-    level.includes("kids")
-  ) {
-    return "kids";
-  }
-
-  if (
-    level.includes("indiv") ||
-    level.includes("solo") ||
-    level.includes("particulier") ||
-    name.includes("indiv") ||
-    name.includes("particulier") ||
-    name.includes("solo") ||
-    name.includes("1v1") ||
-    group.capacity === 1
-  ) {
-    return "indiv";
-  }
-
-  return "g10_g5";
-}
-
-/**
- * Extracts distinct French day names from a group's schedule (e.g. "Lundi 18:00" -> ["Lundi"]).
- */
-export function extractScheduleDays(schedule: string): string[] {
-  if (!schedule) return [];
-  const slots = parseScheduleSlots(schedule);
-  const days = new Set<string>();
-  for (const s of slots) {
-    if (s.day) {
-      days.add(s.day);
-    }
-  }
-  const lower = schedule.toLowerCase();
-  for (const [name] of Object.entries(FRENCH_DAY_MAP)) {
-    if (name.length > 3 && lower.includes(name)) {
-      days.add(name.charAt(0).toUpperCase() + name.slice(1));
-    }
-  }
-  return Array.from(days);
-}
-
-/**
- * Detects whether any training day of a group occurs 5 times in a given calendar month.
- * E.g. October 2026 has 5 Thursdays, 5 Fridays, and 5 Saturdays.
- */
-export function doesGroupHaveFifthWeekInMonth(
-  schedule: string,
-  year: number,
-  monthIndex: number
-): boolean {
-  const days = extractScheduleDays(schedule);
-  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
-
-  if (days.length === 0) {
-    return daysInMonth >= 31;
-  }
-
-  for (const dayStr of days) {
-    const norm = dayStr.toLowerCase().trim();
-    const dayOfWeek = FRENCH_DAY_MAP[norm];
-    if (dayOfWeek !== undefined) {
-      let count = 0;
-      for (let day = 1; day <= daysInMonth; day++) {
-        const d = new Date(Date.UTC(year, monthIndex, day));
-        if (d.getUTCDay() === dayOfWeek) {
-          count++;
-        }
-      }
-      if (count >= 5) {
-        return true;
-      }
-    }
-  }
-
-  return false;
 }
 
 /**
@@ -658,12 +498,12 @@ export function resolvePeriodBounds(filter: PeriodFilter): {
   }
 
   if (filter.mode === "custom" && (filter.fromDate || filter.toDate)) {
-    const start = filter.fromDate
-      ? new Date(`${filter.fromDate}T00:00:00.000Z`)
-      : new Date("2026-01-01T00:00:00.000Z");
-    const end = filter.toDate
-      ? new Date(`${filter.toDate}T23:59:59.999Z`)
-      : new Date("2027-12-31T23:59:59.999Z");
+    // A missing end is today; a missing start collapses to the end date. No fixed calendar bounds.
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const toDay = filter.toDate || todayIso;
+    const fromDay = filter.fromDate || toDay;
+    const start = new Date(`${fromDay}T00:00:00.000Z`);
+    const end = new Date(`${toDay}T23:59:59.999Z`);
     const diffDays = Math.max(1, (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
     const monthsSpan = Math.max(1, Math.round(diffDays / 30));
     return {
@@ -810,10 +650,11 @@ export function computePeriodFinancialReport(params: {
 
   for (const b of bordereaux) {
     if (b.paymentStatus !== "paid") continue;
-    if (targetFrenchMonth) {
-      const normB = normalizeMonth(b.month);
-      const normT = normalizeMonth(targetFrenchMonth);
-      if (normB && normT && normB !== normT) continue;
+    const bKey = bordereauMonthKey(b);
+    if (filter.mode === "month" && filter.monthKey) {
+      if (bKey !== filter.monthKey) continue;
+    } else if (start && end) {
+      if (!bKey || bKey < cashMonthKey(start)! || bKey > cashMonthKey(end)!) continue;
     }
     for (const mid of b.memberIds || []) {
       paidBordereauMemberIds.add(mid);
@@ -1171,17 +1012,12 @@ export function computePeriodFinancialReport(params: {
     const estimatedSessionsCount = (stat ? stat.weeklySlotsCount * 4 : 4) * monthsSpan;
     const groupRevenueDA = stat ? stat.groupRevenueDA : 0;
 
-    const isDefaultHeadCoach =
-      key.includes("karim") ||
-      (identity.name && identity.name.toLowerCase().includes("karim"));
-    const role: CoachRole = savedCfg?.role ?? (isDefaultHeadCoach ? "head_coach" : "coach");
-
     const fallbackMode: CoachSalaryMode =
       identity.defaultPayRate > 0
         ? "per_session"
         : identity.commissionRate > 0
         ? "revenue_share"
-        : "auto_aqa";
+        : "fixed_monthly";
 
     const mode: CoachSalaryMode = savedCfg?.mode || fallbackMode;
     const fixedMonthlyDA = savedCfg?.fixedMonthlyDA ?? 0;
@@ -1198,63 +1034,8 @@ export function computePeriodFinancialReport(params: {
     const deductionDA = savedCfg?.deductionDA ?? 0;
     const isPaid = savedCfg?.isPaid ?? false;
 
-    // Calculate official AQA group breakdown
-    const groupBreakdown: ComputedCoachGroupBreakdown[] = [];
-    let autoBaseDA = 0;
-    let autoFifthWeekDA = 0;
-
-    const assignedGroupsList = stat?.groups || [];
-    for (const g of assignedGroupsList) {
-      const gType = classifyGroupFinanceType(g);
-      const baseRate = AQA_COACH_RATES[role][gType];
-      const fifthRate = AQA_COACH_RATES.fifth_week[gType];
-
-      let hasFifthWeek = false;
-      let isFifthWeekOverridden = false;
-
-      if (savedCfg?.fifthWeekOverrides && savedCfg.fifthWeekOverrides[g.id] !== undefined) {
-        hasFifthWeek = savedCfg.fifthWeekOverrides[g.id];
-        isFifthWeekOverridden = true;
-      } else if (filter.mode === "month" && filter.monthKey) {
-        const info = parseMonthKeyInfo(filter.monthKey);
-        hasFifthWeek = doesGroupHaveFifthWeekInMonth(g.schedule || "", info.year, info.monthIndex);
-      } else {
-        const now = new Date();
-        hasFifthWeek = doesGroupHaveFifthWeekInMonth(g.schedule || "", now.getFullYear(), now.getMonth());
-      }
-
-      const scaledBase = Math.round(baseRate * Math.max(1, monthsSpan));
-      const fifthBonus = hasFifthWeek ? Math.round(fifthRate * Math.max(1, monthsSpan)) : 0;
-      const totalGroupDA = scaledBase + fifthBonus;
-
-      autoBaseDA += scaledBase;
-      autoFifthWeekDA += fifthBonus;
-
-      groupBreakdown.push({
-        groupId: g.id,
-        groupName: g.name,
-        groupType: gType,
-        groupTypeLabel: gType === "kids" ? "Enfant" : gType === "indiv" ? "Indiv" : "G10 / G5",
-        schedule: g.schedule || "",
-        trainingDays: extractScheduleDays(g.schedule || ""),
-        baseRateDA: scaledBase,
-        hasFifthWeek,
-        isFifthWeekOverridden,
-        fifthWeekBonusDA: fifthBonus,
-        totalGroupDA,
-      });
-    }
-
     let baseSalaryDA = 0;
-    let fifthWeekBonusTotalDA = 0;
-
-    if (mode === "auto_aqa") {
-      baseSalaryDA = autoBaseDA;
-      fifthWeekBonusTotalDA = autoFifthWeekDA;
-    } else if (mode === "manual") {
-      baseSalaryDA = savedCfg?.manualBaseSalaryDA !== undefined ? savedCfg.manualBaseSalaryDA : autoBaseDA;
-      fifthWeekBonusTotalDA = autoFifthWeekDA;
-    } else if (mode === "fixed_monthly") {
+    if (mode === "fixed_monthly") {
       baseSalaryDA = Math.round(fixedMonthlyDA * monthsSpan);
     } else if (mode === "per_group") {
       baseSalaryDA = Math.round(perGroupDA * activeGroupsCount * monthsSpan);
@@ -1264,7 +1045,7 @@ export function computePeriodFinancialReport(params: {
       baseSalaryDA = Math.round((groupRevenueDA * revenueSharePct) / 100);
     }
 
-    const totalSalaryDA = Math.max(0, baseSalaryDA + fifthWeekBonusTotalDA + bonusDA - deductionDA);
+    const totalSalaryDA = Math.max(0, baseSalaryDA + bonusDA - deductionDA);
     coachSalaryTotalDA += totalSalaryDA;
     if (isPaid) {
       coachSalaryPaidDA += totalSalaryDA;
@@ -1276,25 +1057,23 @@ export function computePeriodFinancialReport(params: {
       coachKey: key,
       coachId: identity.id,
       coachName: identity.name,
-      role,
       mode,
       activeGroupsCount,
       assignedSwimmersCount,
       estimatedSessionsCount,
       groupRevenueDA,
       baseSalaryDA,
-      fifthWeekBonusTotalDA,
       bonusDA,
       deductionDA,
       totalSalaryDA,
       isPaid,
       notes: savedCfg?.notes,
-      groupBreakdown,
     });
   }
 
   // Other custom expenses in period
   const otherExpensesByCategory: Record<ExpenseCategory, number> = {
+    coach: 0,
     pool_extra: 0,
     marketing: 0,
     equipment: 0,
@@ -1403,13 +1182,13 @@ export function computePeriodFinancialReport(params: {
   }
 
   // Break-Even Point (Seuil de Rentabilite) calculation
-  const avgRevenuePerSwimmerDA = arpuDA > 0 ? arpuDA : 21900;
+  const avgRevenuePerSwimmerDA = arpuDA;
   const avgVariablePoolCostPerSwimmerDA =
     assignedClientsCount > 0
       ? Math.round(appliedPoolExpenseDA / assignedClientsCount)
-      : 4000;
+      : 0;
   const contributionMarginPerSwimmerDA = Math.max(
-    1,
+    0,
     avgRevenuePerSwimmerDA - avgVariablePoolCostPerSwimmerDA
   );
   const contributionMarginRatioPct =
@@ -1418,7 +1197,9 @@ export function computePeriodFinancialReport(params: {
       : 0;
   const fixedCostsDA = coachSalaryTotalDA + otherExpensesTotalDA;
   const breakEvenSwimmersCount =
-    fixedCostsDA > 0 ? Math.ceil(fixedCostsDA / contributionMarginPerSwimmerDA) : 0;
+    fixedCostsDA > 0 && contributionMarginPerSwimmerDA > 0
+      ? Math.ceil(fixedCostsDA / contributionMarginPerSwimmerDA)
+      : 0;
   const breakEvenRevenueDA = breakEvenSwimmersCount * avgRevenuePerSwimmerDA;
   const safetyMarginSwimmers = assignedClientsCount - breakEvenSwimmersCount;
   const safetyMarginDA = grossClientRevenueDA - breakEvenRevenueDA;
@@ -1536,55 +1317,37 @@ export function extractRealActiveMonthKeys(params: {
   // Always include the current active calendar month
   set.add(currentMonthKey);
 
-  // 1. Members start dates & payment dates
+  // 1. Real payments. Member start dates never create a month: only recorded money does.
   for (const m of params.members || []) {
-    if (m.dateOfStart) {
-      const match = m.dateOfStart.match(/^(\d{4}-\d{2})/);
-      if (match) set.add(match[1]);
-    }
-    if (m.createdAt) {
-      const match = m.createdAt.match(/^(\d{4}-\d{2})/);
-      if (match) set.add(match[1]);
-    }
     if (Array.isArray(m.payments)) {
       for (const p of m.payments) {
-        if (p.paidAt) {
-          const match = p.paidAt.match(/^(\d{4}-\d{2})/);
-          if (match) set.add(match[1]);
-        }
+        const k = cashMonthKey(p.paidAt);
+        if (k) set.add(k);
       }
     }
   }
 
   // 2. Equipment sales
   for (const s of params.equipmentSales || []) {
-    if (s.soldAt) {
-      const match = s.soldAt.match(/^(\d{4}-\d{2})/);
-      if (match) set.add(match[1]);
-    }
+    const k = cashMonthKey(s.soldAt);
+    if (k) set.add(k);
   }
 
   // 3. Custom expenses
   const allExpenses = params.ledger?.customExpenses || params.customExpenses || [];
   for (const e of allExpenses) {
-    if (e.monthKey) set.add(e.monthKey);
-    else if (e.date) {
-      const match = e.date.match(/^(\d{4}-\d{2})/);
-      if (match) set.add(match[1]);
-    }
+    const k = e.monthKey || cashMonthKey(e.date);
+    if (k) set.add(k);
   }
 
-  // 4. Bordereaux
+  // 4. Bordereaux (month AND year of the bordereau itself)
   for (const b of params.bordereaux || []) {
-    if (b.month) {
-      const norm = normalizeMonth(b.month);
-      const mIdx = FRENCH_MONTHS.findIndex((fm) => normalizeMonth(fm) === norm);
-      if (mIdx !== -1) {
-        const y = now.getFullYear();
-        set.add(`${y}-${String(mIdx + 1).padStart(2, "0")}`);
-      }
-    }
+    const k = bordereauMonthKey(b);
+    if (k) set.add(k);
   }
+
+  // The first month with recorded money is the floor; nothing earlier is invented.
+  const floor = Array.from(set).sort()[0] ?? currentMonthKey;
 
   if (params.includeFutureProjections) {
     // Include future months covered by active member contracts
@@ -1594,19 +1357,19 @@ export function extractRealActiveMonthKeys(params: {
         const cursor = new Date(win.start.getTime());
         while (cursor <= win.end) {
           const k = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, "0")}`;
-          if (k >= "2026-08") set.add(k);
+          if (k >= floor) set.add(k);
           cursor.setUTCMonth(cursor.getUTCMonth() + 1);
         }
       }
     }
     return Array.from(set)
-      .filter((k) => /^\d{4}-\d{2}$/.test(k) && k >= "2026-08")
+      .filter((k) => /^\d{4}-\d{2}$/.test(k) && k >= floor)
       .sort();
   }
 
-  // Strict mode (Default): only real realized months up to the current active month
+  // Strict mode (Default): only real recorded months up to the current month
   return Array.from(set)
-    .filter((k) => /^\d{4}-\d{2}$/.test(k) && k >= "2026-08" && k <= currentMonthKey)
+    .filter((k) => /^\d{4}-\d{2}$/.test(k) && k >= floor && k <= currentMonthKey)
     .sort();
 }
 
@@ -1672,7 +1435,7 @@ export function runWhatIfSimulation(
   const baseSwimmers = baseReport.assignedClientsCount;
   const projectedSwimmers = Math.max(0, baseSwimmers + sim.extraSwimmers);
 
-  const baseArpu = baseReport.arpuDA > 0 ? baseReport.arpuDA : 21900;
+  const baseArpu = baseReport.arpuDA;
   const adjustedArpu = Math.round(baseArpu * (1 + sim.priceChangePct / 100));
 
   const projectedClientRevenueDA = projectedSwimmers * adjustedArpu;
@@ -1687,7 +1450,7 @@ export function runWhatIfSimulation(
   );
 
   const basePoolPerSwimmer =
-    baseSwimmers > 0 ? baseReport.appliedPoolExpenseDA / baseSwimmers : 4000;
+    baseSwimmers > 0 ? baseReport.appliedPoolExpenseDA / baseSwimmers : 0;
   const adjustedPoolPerSwimmer = basePoolPerSwimmer * (1 + sim.poolCostChangePct / 100);
   const projectedPoolExpenseDA = Math.round(projectedSwimmers * adjustedPoolPerSwimmer);
 

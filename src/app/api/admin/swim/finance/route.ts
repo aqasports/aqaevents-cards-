@@ -32,7 +32,7 @@ const coachSalaryConfigSchema = z.object({
 const customExpenseSchema = z.object({
   id: z.string(),
   label: z.string().min(1),
-  category: z.enum(["pool_extra", "marketing", "equipment", "admin", "tax_bank", "other"]),
+  category: z.enum(["coach", "pool_extra", "marketing", "equipment", "admin", "tax_bank", "other"]),
   amountDA: z.number().min(0),
   date: z.string(),
   monthKey: z.string(),
@@ -77,6 +77,22 @@ const saveFinanceLedgerSchema = z.object({
   includeEquipmentMargin: z.boolean().optional(),
 });
 
+const VALID_COACH_MODES = ["fixed_monthly", "per_group", "per_session", "revenue_share"];
+
+// Older saves may hold removed modes (auto_aqa, manual) and removed fields. Convert them to a
+// plain fixed_monthly entry so the whole ledger still validates when saved again.
+function normalizeLegacyCoachSalaries(raw: unknown): SwimFinanceLedgerState["coachSalaries"] {
+  if (!raw || typeof raw !== "object") return {};
+  const out: SwimFinanceLedgerState["coachSalaries"] = {};
+  for (const [key, value] of Object.entries(raw as Record<string, Record<string, unknown>>)) {
+    if (!value || typeof value !== "object") continue;
+    const mode = VALID_COACH_MODES.includes(String(value.mode)) ? value.mode : "fixed_monthly";
+    const parsed = coachSalaryConfigSchema.safeParse({ ...value, mode });
+    if (parsed.success) out[key] = parsed.data;
+  }
+  return out;
+}
+
 async function loadFinanceLedger(): Promise<SwimFinanceLedgerState> {
   try {
     const setting = await prisma.platformSetting.findUnique({
@@ -91,7 +107,7 @@ async function loadFinanceLedger(): Promise<SwimFinanceLedgerState> {
           ...DEFAULT_FINANCE_GOALS,
           ...(parsed.goals || {}),
         },
-        coachSalaries: parsed.coachSalaries || {},
+        coachSalaries: normalizeLegacyCoachSalaries(parsed.coachSalaries),
         customExpenses: Array.isArray(parsed.customExpenses) ? parsed.customExpenses : [],
         snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
       };
@@ -240,42 +256,6 @@ export async function POST(request: NextRequest) {
         value: JSON.stringify(updated),
       },
     });
-
-    // Sync defaultPayRate / commissionRate to matching Coach DB rows when coachSalaries are updated
-    if (parsed.data.coachSalaries) {
-      const dbCoaches = await prisma.coach.findMany({
-        where: { active: true },
-        select: { id: true, name: true },
-      });
-      for (const cfg of Object.values(parsed.data.coachSalaries)) {
-        const matched = dbCoaches.find(
-          (c) =>
-            c.id === cfg.coachId ||
-            c.name.trim().toLowerCase() === (cfg.coachName || "").trim().toLowerCase()
-        );
-        if (matched) {
-          const nextPayRate =
-            cfg.mode === "per_session"
-              ? Math.round(cfg.perSessionDA)
-              : cfg.mode === "per_group"
-              ? Math.round(cfg.perGroupDA)
-              : cfg.mode === "fixed_monthly"
-              ? Math.round(cfg.fixedMonthlyDA)
-              : 0;
-          const nextCommission =
-            cfg.mode === "revenue_share" ? Number((cfg.revenueSharePct / 100).toFixed(4)) : 0;
-          await prisma.coach
-            .update({
-              where: { id: matched.id },
-              data: {
-                defaultPayRate: nextPayRate,
-                commissionRate: nextCommission,
-              },
-            })
-            .catch(() => {});
-        }
-      }
-    }
 
     await logAdminAction(
       session.user.id,

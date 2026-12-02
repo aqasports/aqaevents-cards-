@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { PageHeader, Button } from "@/components/admin/ui";
+import { Button } from "@/components/admin/ui";
 import { SwimFinanceDesk } from "@/components/admin/swim/finance/SwimFinanceDesk";
 import { useTranslations } from "@/lib/i18n";
 
@@ -27,6 +27,9 @@ function SwimFinancePageInner() {
             <span className="font-extrabold text-[var(--accent)]">{t("tabTitle")}</span>
           </div>
           <div className="flex items-center gap-2">
+            <Button onClick={() => router.push("/admin/swim")} variant="secondary">
+              Back to Swim Manager
+            </Button>
             <Link
               href="/admin/swim?tab=confirmed"
               className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 transition-colors"
@@ -43,17 +46,6 @@ function SwimFinancePageInner() {
           </div>
         </div>
 
-        <PageHeader
-          title={t("tabTitle") + " - AQA Swim"}
-          description={t("subtitle")}
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => router.push("/admin/swim")} variant="secondary">
-                Back to Swim Manager
-              </Button>
-            </div>
-          }
-        />
       </div>
 
       <SwimFinanceDesk />
