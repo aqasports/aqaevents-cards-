@@ -433,17 +433,8 @@ export function isMemberNextMonthPaid(
     }
   }
 
-  // 2. Look in member.notes for [NEXT_MONTH_PAID:YYYY-MM]
-  const memberNotes = member.notes || "";
-  const match = memberNotes.match(/\[NEXT_MONTH_PAID:([0-9]{4}-[0-9]{2})\]/);
-  if (match && match[1] === expectedMonthKey && partialTaggedAmount === 0) {
-    return {
-      isPaid: true,
-      amount: 0,
-      monthKey: expectedMonthKey,
-      monthLabel,
-    };
-  }
+  // 2. The [NEXT_MONTH_PAID:YYYY-MM] member-notes tag is informational only and never
+  //    counts as a payment. A month is paid only by recorded SwimPayment amounts.
 
   // 3. Look in chronological billing cycle calculation for Starter subscribers
   const mAny = member as { duration?: string | null; formula?: string | null } | null | undefined;
@@ -757,10 +748,6 @@ export function getStarterBillingCycles(
     const m = notesStr.match(/\[(?:NEXT_MONTH|MONTH):([0-9]{4}-[0-9]{2})\]/);
     if (m && m[1]) allFutureMonthKeys.add(m[1]);
   }
-  const memberNotesStr = member?.notes || "";
-  const notesMatch = memberNotesStr.match(/\[NEXT_MONTH_PAID:([0-9]{4}-[0-9]{2})\]/);
-  if (notesMatch && notesMatch[1]) allFutureMonthKeys.add(notesMatch[1]);
-
   let endMonthDate = new Date(maxDueMonthDate.getTime());
   for (const fKey of allFutureMonthKeys) {
     const d = new Date(`${fKey}-01T00:00:00.000Z`);
@@ -862,16 +849,8 @@ export function getStarterBillingCycles(
     }
   }
 
-  // Pass 2: Note tag [NEXT_MONTH_PAID:YYYY-MM]
-  if (notesMatch && notesMatch[1]) {
-    const targetK = notesMatch[1];
-    if ((allocatedPerMonth[targetK] || 0) < monthlyTariff) {
-      const needed = monthlyTariff - (allocatedPerMonth[targetK] || 0);
-      const grant = unallocatedPool >= needed ? needed : needed;
-      allocatedPerMonth[targetK] = (allocatedPerMonth[targetK] || 0) + grant;
-      unallocatedPool = Math.max(0, unallocatedPool - grant);
-    }
-  }
+  // Pass 2 (removed): the [NEXT_MONTH_PAID:YYYY-MM] notes tag used to grant a full month
+  // without any recorded money. Months are only covered by real SwimPayment amounts.
 
   // Pass 3: Chronological allocation across cycles
   for (const cycle of cycles) {
@@ -987,13 +966,9 @@ export function getEffectiveSubscriptionEnd(
 
   let end = getLastDayOfSameMonth(subStart);
 
-  // Check if any [NEXT_MONTH:YYYY-MM], [MONTH:YYYY-MM], [NEXT_MONTH_PAID:YYYY-MM],
-  // or paid billing cycle extends the Starter end date
+  // Only fully paid [NEXT_MONTH:YYYY-MM] / [MONTH:YYYY-MM] payments or paid billing cycles
+  // (real recorded money) extend the Starter end date.
   const monthKeys: string[] = [];
-  const notesMatch = (member?.notes || "").match(/\[NEXT_MONTH_PAID:([0-9]{4}-[0-9]{2})\]/);
-  if (notesMatch && notesMatch[1]) {
-    monthKeys.push(notesMatch[1]);
-  }
 
   const paymentsList = Array.isArray(member?.payments) ? member.payments : [];
   if (paymentsList.length > 0) {
@@ -1027,15 +1002,6 @@ export function getEffectiveSubscriptionEnd(
           monthKeys.push(cycle.monthKey);
         }
       }
-    }
-  } else if (member?.subscriptionEnd && (member?.paymentStatus || "").toLowerCase().trim() === "paid") {
-    const parsedSubEnd = toUTCMidnight(new Date(member.subscriptionEnd));
-    if (
-      !isNaN(parsedSubEnd.getTime()) &&
-      parsedSubEnd.getTime() === getLastDayOfSameMonth(parsedSubEnd).getTime() &&
-      parsedSubEnd.getTime() > end.getTime()
-    ) {
-      end = parsedSubEnd;
     }
   }
 
@@ -1305,75 +1271,13 @@ export function getEffectiveMemberPaymentStatus(
 
   // 1. Check explicit next-month tags
   const nextMonthCheck = isMemberNextMonthPaid(member, nextMonthKey, locale);
-  let isNextMonthPaid = nextMonthCheck.isPaid;
-  let nextMonthAmount = nextMonthCheck.amount;
-  let isRenewalPartial = !isNextMonthPaid && nextMonthAmount > 0;
+  const isNextMonthPaid = nextMonthCheck.isPaid;
+  const nextMonthAmount = nextMonthCheck.amount;
+  const isRenewalPartial = !isNextMonthPaid && nextMonthAmount > 0;
 
-  // 2. Also recognize payments recorded on/after the 25th cutoff preceding targetMonthDate or multi-month totals
-  if (!isNextMonthPaid && Array.isArray(member?.payments) && member.payments.length > 0) {
-    const renewalCutoffDate = new Date(
-      Date.UTC(targetMonthDate.getUTCFullYear(), targetMonthDate.getUTCMonth() - 1, 25)
-    );
-    const validPayments = member.payments.filter(
-      (p) => !/\[SIDE_POCKET_DEPOSIT:[0-9]+\]/.test(p?.notes || "")
-    );
-    const getPaymentEffectiveAmt = (p?: { amount?: number; notes?: string | null }) => {
-      const pNotes = p?.notes || "";
-      const usedMatch = pNotes.match(/\[USED_SIDE_POCKET:([0-9]+)\]/);
-      const usedPocket = usedMatch && usedMatch[1] ? parseInt(usedMatch[1], 10) || 0 : 0;
-      return (p?.amount || 0) + usedPocket;
-    };
-    const paymentsAfterCutoff = validPayments.filter((p) => {
-      if (!p?.paidAt) return false;
-      const pd = new Date(p.paidAt);
-      return !isNaN(pd.getTime()) && toUTCMidnight(pd).getTime() >= renewalCutoffDate.getTime();
-    });
-    const paymentsBeforeCutoff = validPayments.filter((p) => {
-      if (!p?.paidAt) return true;
-      const pd = new Date(p.paidAt);
-      return isNaN(pd.getTime()) || toUTCMidnight(pd).getTime() < renewalCutoffDate.getTime();
-    });
-
-    const expectedPrice = member?.priceDA && member.priceDA > 0 ? member.priceDA : 7800;
-    const totalAllPayments = validPayments.reduce((s, p) => s + getPaymentEffectiveAmt(p), 0);
-    const hasPaidInNewMonthAfterPriorStart = paymentsAfterCutoff.some((p) => {
-      if (!p?.paidAt) return false;
-      const pd = toUTCMidnight(new Date(p.paidAt));
-      return pd.getTime() >= targetMonthDate.getTime() && baseMonthEnd.getTime() < targetMonthDate.getTime();
-    });
-
-    const effStart = getEffectiveSubscriptionStart(member?.subscriptionStart ?? member?.dateOfStart);
-    const startMonthDate = new Date(Date.UTC(effStart.getUTCFullYear(), effStart.getUTCMonth(), 1));
-    const monthsDiff =
-      (targetMonthDate.getUTCFullYear() - startMonthDate.getUTCFullYear()) * 12 +
-      (targetMonthDate.getUTCMonth() - startMonthDate.getUTCMonth()) + 1;
-    const monthsNeeded = Math.max(1, monthsDiff);
-
-    if (
-      paymentsAfterCutoff.length > 0 &&
-      (paymentsBeforeCutoff.length > 0 ||
-        hasPaidInNewMonthAfterPriorStart ||
-        (expectedPrice > 0 && totalAllPayments >= expectedPrice * monthsNeeded))
-    ) {
-      const renewalSum = paymentsAfterCutoff.reduce((s, p) => s + getPaymentEffectiveAmt(p), 0);
-      nextMonthAmount = Math.max(nextMonthAmount, renewalSum);
-      if (expectedPrice > 0) {
-        if (nextMonthAmount >= expectedPrice) {
-          isNextMonthPaid = true;
-          isRenewalPartial = false;
-        } else if (nextMonthAmount > 0) {
-          isRenewalPartial = true;
-        }
-      } else if (nextMonthAmount > 0) {
-        isNextMonthPaid = true;
-        isRenewalPartial = false;
-      }
-    } else if (expectedPrice > 0 && totalAllPayments >= expectedPrice * monthsNeeded) {
-      isNextMonthPaid = true;
-      isRenewalPartial = false;
-      nextMonthAmount = expectedPrice;
-    }
-  }
+  // 2. (removed) Next month is NOT inferred from payment dates or multi-month totals.
+  //    isMemberNextMonthPaid already accounts for explicitly tagged payments and real money
+  //    allocated through the chronological Starter billing cycles.
 
   let effectiveStatus: EffectivePaymentStatus;
   if (isAfterCutoff) {

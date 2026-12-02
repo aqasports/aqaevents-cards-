@@ -9,6 +9,7 @@ import { parseSwimLeadNotes } from "@/lib/swim-lead-details";
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     swimLead: {
+      findMany: vi.fn(),
       create: vi.fn(),
     },
   },
@@ -31,6 +32,7 @@ describe("Public Formations Leads API (/api/public/formations/leads)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(checkAndIncrement).mockResolvedValue({ limited: false });
+    vi.mocked(prisma.swimLead.findMany).mockResolvedValue([]);
   });
 
   it("returns CORS headers on OPTIONS", async () => {
@@ -118,5 +120,29 @@ describe("Public Formations Leads API (/api/public/formations/leads)", () => {
     expect(parsedDetails.demographics.city).toBe("Alger");
     expect(parsedDetails.demographics.age).toBe(27);
     expect(parsedDetails.userNotes).toBe("Interesse par la session de week-end.");
+  });
+
+  it("deduplicates recent identical submissions within 10 minutes without creating a second lead", async () => {
+    vi.mocked(prisma.swimLead.findMany).mockResolvedValueOnce([
+      { id: "existing-lead-1", phone: "0550123456" },
+    ] as any);
+
+    const req = new NextRequest("http://localhost:3000/api/public/formations/leads", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: "Yacine Mansouri",
+        phone: "0550 12 34 56",
+        formationSlug: "chasse-sous-marine",
+        formationTitle: "Formation Chasse Sous-marine",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+
+    const body = await res.json();
+    expect(body).toEqual({ success: true, leadId: "existing-lead-1", duplicate: true });
+    expect(prisma.swimLead.create).not.toHaveBeenCalled();
   });
 });

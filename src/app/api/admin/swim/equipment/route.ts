@@ -4,10 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { aggregateSalesStats } from "@/lib/swim-equipment";
 import { prepareSaleWrite, type PreparedSaleWrite } from "@/lib/swim-equipment-server";
-import {
-  formatArticleDescription,
-  parseArticleDescription,
-} from "@/lib/swim-equipment-utils";
+import { decrementArticleStocks } from "@/lib/swim-equipment-stock";
 import {
   BatchSaleInputSchema,
   firstValidationMessage,
@@ -15,40 +12,6 @@ import {
 } from "@/lib/swim-equipment-validation";
 
 export const dynamic = "force-dynamic";
-
-async function decrementArticleStocks(
-  tx: Pick<typeof prisma, "swimEquipmentArticle">,
-  items: Array<{ article: string; quantity: number }>
-) {
-  const qtyByCode = new Map<string, number>();
-  for (const item of items) {
-    qtyByCode.set(item.article, (qtyByCode.get(item.article) || 0) + item.quantity);
-  }
-  const codes = Array.from(qtyByCode.keys());
-  if (codes.length === 0) return;
-
-  const articles = await tx.swimEquipmentArticle.findMany({
-    where: { code: { in: codes } },
-    select: { id: true, code: true, description: true },
-  });
-
-  for (const art of articles) {
-    const soldQty = qtyByCode.get(art.code) || 0;
-    if (soldQty <= 0) continue;
-    const parsed = parseArticleDescription(art.description, art.code);
-    if (parsed.meta.stockQty === null || parsed.meta.stockQty === undefined) continue;
-
-    const nextStock = Math.max(0, parsed.meta.stockQty - soldQty);
-    const nextDesc = formatArticleDescription(
-      { ...parsed.meta, stockQty: nextStock },
-      parsed.cleanDescription
-    );
-    await tx.swimEquipmentArticle.update({
-      where: { id: art.id },
-      data: { description: nextDesc },
-    });
-  }
-}
 
 const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 

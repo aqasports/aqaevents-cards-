@@ -19,7 +19,7 @@
   /* Text */
   --foreground: #f8fafc;      /* Slate-50 */
   --muted: #94a3b8;           /* Slate-400 */
-  --muted-light: #64748b;     /* Slate-500 */
+  --muted-light: #8392a8;     /* 4.6:1 on surface-2, meets WCAG AA */
 
   /* Status */
   --success: #10b981;

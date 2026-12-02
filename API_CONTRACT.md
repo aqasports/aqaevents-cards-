@@ -15,6 +15,7 @@ Bump this value in `src/middleware.ts` (`API_CONTRACT_VERSION`) when a breaking 
 | **flutter-app** | Flutter mobile app | NextAuth session cookie (set via `/api/auth/callback/credentials`) | Explicit endpoint list in `flutter-app/lib/core/api/endpoints.dart` |
 | **electron-admin** | Electron desktop shell | Injects `X-Admin-App-Token` header via `webRequest.onBeforeSendHeaders` | Chromium shell over `https://aqasports.com/admin` — no independent `fetch()` calls; inherits all admin routes from next-admin |
 | **admin-app** | Capacitor (WebView) shell | Injects `X-Admin-App-Token` header via `capacitor.config.js` | WebView over `https://aqasports.com/admin` — same as electron-admin, not an independent API client |
+| **aqa-store** | Medusa v2 server (AQA Store e-commerce) | HMAC signature with `STORE_WEBHOOK_SECRET` (`X-AQA-Timestamp`, `X-AQA-Signature`) | Server-to-server only. Pushes order events and reads swim catalog stock every 30 minutes |
 
 > **Note on electron-admin and admin-app:** Both are thin shell wrappers that load the Next.js web admin in an embedded browser. They do not make independent `fetch()` calls to the API. Their only unique behaviour is injecting the `X-Admin-App-Token` header (enforced by middleware when `ENFORCE_ADMIN_APP=true`). Every API route they hit is the same route the next-admin web app hits.
 
@@ -29,6 +30,7 @@ Bump this value in `src/middleware.ts` (`API_CONTRACT_VERSION`) when a breaking 
 | `super_admin` | Must have `role = "super_admin"` |
 | `client_session` | Client magic-link session (separate from AdminUser) |
 | `club_terminal` | Club terminal token (`X-Terminal-Token` header) |
+| `store_hmac` | AQA Store server signature: `X-AQA-Timestamp` (unix seconds) and `X-AQA-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">` with `STORE_WEBHOOK_SECRET`; requests more than 300 s off are rejected |
 
 ---
 
@@ -343,6 +345,19 @@ Authenticated with a 15-minute `Bearer` JWT issued by `/api/coach/auth/login` or
 | `/api/coach/absences` | GET / POST | coach_jwt | POST: `{ startsAt, endsAt, reason, details?, substituteCoachId?, sessionId? }` | GET: `{ absences }`; POST: `{ success: true, absence, replacementsCreated }` | coach-mobile, coach-app |
 | `/api/coach/replacements/[id]/respond` | POST | coach_jwt | `{ accept: boolean }` | `{ success: true, status: "accepted" \| "declined" }` | coach-mobile, coach-app |
 | `/api/coach/sync` | POST | coach_jwt | `{ attendances?, reviews?, mutations? }` | `{ attendances: SyncItemAck[], reviews: SyncItemAck[], mutations: SyncItemAck[] }` | coach-mobile, coach-app |
+
+---
+
+## Integration Routes (`/api/integrations`)
+
+Server-to-server routes for other AQA systems. Not covered by `middleware.ts`; each route verifies its own signature.
+
+| Path | Method | Auth | Request | Response | Callers |
+|---|---|---|---|---|---|
+| `/api/integrations/store/events` | POST | store_hmac | `{ id, type: "order.placed" \| "order.shipped" \| "order.completed" \| "order.canceled", resource_id, created_at, data: { order_id, number, payment: { method: "cod" \| "chargily" }, customer: { first_name, last_name, phone, email }, delivery: { wilaya: { name, number }, commune }, items: [{ sku, title, variant, quantity, unit_price }] } }` | `{ ok, duplicate, salesCreated, salesUpdated, unmatchedSkus, clientId }`; `{ ignored: true }` for other types; 401 bad signature; 503 not configured | aqa-store |
+| `/api/integrations/store/stock` | GET | store_hmac (signed over an empty body) | — | `{ items: [{ sku, code, quantity }] }` (active swim articles with tracked stock; `sku` is the article SKU or its code, lowercased) | aqa-store |
+
+Store events are applied in one transaction and recorded once in `AuditLog` (`action = "STORE_EVENT"`, `target = event id`), so redelivered events change nothing. `order.placed` creates one `SwimEquipmentSale` per item whose SKU matches a catalog article (the store may append `/<size>`), with `bundleId = "store:<order_id>"`, payment `cash` / status `reserved` for cash on delivery or `card` / `paid_pending` for Chargily, lowers stock, and finds or creates the CRM `Client` by phone (`leadSource = "aqa_store"`). `order.completed` sets those sales to `paid_delivered`; `order.canceled` flags them `ANNULE` and restocks; `order.shipped` is recorded only.
 
 ---
 

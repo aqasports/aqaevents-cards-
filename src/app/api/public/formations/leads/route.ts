@@ -125,6 +125,28 @@ export async function POST(request: NextRequest) {
   const data = parsed.data;
 
   try {
+    const normalizedDigits = data.phone.replace(/\D/g, "");
+    const dedupeSince = new Date(Date.now() - 10 * 60 * 1000);
+    const recentLeads = await prisma.swimLead.findMany({
+      where: {
+        category: "formation",
+        duration: data.formationSlug,
+        createdAt: { gte: dedupeSince },
+      },
+      select: { id: true, phone: true },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    });
+    const duplicateLead = recentLeads.find(
+      (l) => l.phone.replace(/\D/g, "") === normalizedDigits
+    );
+    if (duplicateLead) {
+      return NextResponse.json(
+        { success: true, leadId: duplicateLead.id, duplicate: true },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
     const formattedNotes = formatSwimLeadNotes({
       demographics: {
         city: data.city,

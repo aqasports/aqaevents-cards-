@@ -41,3 +41,20 @@ This repository is the **AQA Events Card System**, an independent, live producti
 ### RULE 6: COST & QUOTA PROTECTION (NO UNAPPROVED POLLING LOOPS)
 - **NEVER** add `setInterval`, recursive `setTimeout`, `refetchInterval`, or background polling loops that call API routes, serverless functions, or databases without explicit user approval.
 - **NEVER** fire multiple separate API requests on page or nav mount for badge counts or notifications; always consolidate into a single batched endpoint and gate behind `document.visibilityState === "visible"` (>= 120s).
+
+---
+
+### RULE 7: WORK ON MAIN ONLY
+- Work on the `main` branch in the `C:\Users\dell\Desktop\aqa event` folder.
+- NEVER create, switch to, or delete branches, worktrees or pull requests unless the user explicitly asks.
+- Pushing to `main` deploys to production and runs database migrations, so Rule 3 still applies: push only when the user explicitly says so in the current turn.
+- `staging` is the only other branch. Use it only when the user asks for a test deploy.
+- Pull request previews use the production database. Do not open pull requests.
+
+---
+
+### RULE 8: NO FAKE OR INVENTED BUSINESS DATA
+- NEVER put fake, demo, sample or placeholder business data (members, payments, coaches, sales, expenses, prices) in production source, seeds that can reach a hosted database, or the live database.
+- NEVER hardcode a money amount, rate, tariff or fallback price in accounting code. Amounts come from recorded data (payments, bordereaux, payouts, expenses) or from settings an admin typed. If the data is missing, show 0 and a visible warning, never a guess.
+- Fixtures belong in `*.test.ts` files only. `src/lib/no-fake-data.guard.test.ts` fails the test run if this is broken.
+- Swim profit is cash based and lives in `src/lib/swim-finance-cash.ts`. Do not add estimates or contract smoothing to it.

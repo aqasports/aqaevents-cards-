@@ -310,7 +310,7 @@ describe("Next Month Subscription Utilities (Starter Formula)", () => {
     expect(res.monthKey).toBe("2026-11");
   });
 
-  it("isMemberNextMonthPaid identifies tag in member notes", () => {
+  it("isMemberNextMonthPaid ignores a [NEXT_MONTH_PAID] notes tag with no recorded payment", () => {
     const member = {
       subscriptionEnd: "2026-10-31T00:00:00.000Z",
       notes: "VIP Member | [NEXT_MONTH_PAID:2026-11]",
@@ -318,7 +318,8 @@ describe("Next Month Subscription Utilities (Starter Formula)", () => {
     };
 
     const res = isMemberNextMonthPaid(member, "2026-11");
-    expect(res.isPaid).toBe(true);
+    expect(res.isPaid).toBe(false);
+    expect(res.amount).toBe(0);
     expect(res.monthKey).toBe("2026-11");
   });
 
@@ -455,7 +456,7 @@ describe("getEffectiveMemberPaymentStatus (25th Cut-off Rule)", () => {
     expect(res.effectiveStatus).toBe("paid");
   });
 
-  it("Starter client on/after day 25 with [NEXT_MONTH_PAID:YYYY-MM] notes tag remains 'paid'", () => {
+  it("Starter client on/after day 25 with only a [NEXT_MONTH_PAID] notes tag turns 'unpaid' (no automatic payment)", () => {
     const starterMember = {
       duration: "1m",
       formula: "Starter",
@@ -468,6 +469,44 @@ describe("getEffectiveMemberPaymentStatus (25th Cut-off Rule)", () => {
     const res = getEffectiveMemberPaymentStatus(starterMember, day28);
     expect(res.isStarter).toBe(true);
     expect(res.isAfterCutoff).toBe(true);
+    expect(res.isNextMonthPaid).toBe(false);
+    expect(res.effectiveStatus).toBe("unpaid");
+  });
+
+  it("Starter client: a late payment for the current month after the 25th does NOT mark next month paid", () => {
+    const starterMember = {
+      duration: "1m",
+      formula: "Starter",
+      priceDA: 7800,
+      paymentStatus: "paid",
+      subscriptionStart: "2026-10-01T00:00:00.000Z",
+      subscriptionEnd: "2026-10-31T00:00:00.000Z",
+      payments: [
+        { id: "p1", amount: 7800, notes: "[MONTH:2026-10] Octobre", paidAt: "2026-10-26T10:00:00.000Z" },
+      ],
+    };
+
+    const res = getEffectiveMemberPaymentStatus(starterMember, day28);
+    expect(res.nextMonthKey).toBe("2026-11");
+    expect(res.isNextMonthPaid).toBe(false);
+    expect(res.effectiveStatus).toBe("unpaid");
+  });
+
+  it("Starter client: a manually recorded [NEXT_MONTH] payment for the full tariff marks next month paid", () => {
+    const starterMember = {
+      duration: "1m",
+      formula: "Starter",
+      priceDA: 7800,
+      paymentStatus: "paid",
+      subscriptionStart: "2026-10-01T00:00:00.000Z",
+      subscriptionEnd: "2026-10-31T00:00:00.000Z",
+      payments: [
+        { id: "p1", amount: 7800, notes: "[MONTH:2026-10] Octobre", paidAt: "2026-10-02T10:00:00.000Z" },
+        { id: "p2", amount: 7800, notes: "[NEXT_MONTH:2026-11] Novembre", paidAt: "2026-10-27T10:00:00.000Z" },
+      ],
+    };
+
+    const res = getEffectiveMemberPaymentStatus(starterMember, day28);
     expect(res.isNextMonthPaid).toBe(true);
     expect(res.effectiveStatus).toBe("paid");
   });

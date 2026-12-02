@@ -12,6 +12,7 @@ This is a **real production business application**. Treat it with production-gra
 6. **Standard Western Arabic numerals only** (0-9) - even in Arabic text and translations. Never use Eastern Arabic-Indic or Indian numerals (e.g. ٠١٢٣٤٥٦٧٨٩, ۰۱۲۳۴۵۶۷۸۹).
 7. **All AQA projects are production businesses** (AQA Sports, AQA Events Card System, aqasports.com). Never treat them as demos, prototypes, or playgrounds.
 8. **No unapproved polling loops or free-tier quota waste.** NEVER add `setInterval`, recursive `setTimeout`, `refetchInterval`, or background polling loops that call serverless functions, API routes, or databases without explicit human approval. Consolidate related reads into a single batched endpoint and always gate periodic refreshes behind `document.visibilityState === "visible"` (>= 120s interval).
+9. **Work on `main` only.** Work on the `main` branch in the `aqa event` folder. Never create, switch to, or delete branches, worktrees or pull requests unless the user explicitly asks. Pushing to `main` deploys to production and migrates the live database, so push only when the user explicitly says so in the current turn. `staging` is the only other branch, used only when the user asks for a test deploy. Pull request previews use the production database, so never open pull requests.
 
 ## AQA Design Style
 

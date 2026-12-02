@@ -29,7 +29,7 @@ const recordSwimPaymentSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
   targetMonth: z.string().trim().regex(/^\d{4}-\d{2}$/).optional(),
   isNextMonth: z.boolean().optional().default(false),
-  extendSubscription: z.boolean().optional().default(true),
+  extendSubscription: z.boolean().optional().default(false),
   action: z.enum([
     "settle",
     "cover_month",
@@ -177,17 +177,42 @@ export async function POST(request: NextRequest) {
           finalPaymentNotes = `${tag} Paiement abonnement mois prochain (${monthLabel}) ${finalPaymentNotes}`.trim();
         }
 
+        // Only a fully paid month (real recorded money for that month, including this
+        // payment) may extend the Starter period or write the [NEXT_MONTH_PAID] marker.
+        // A partial advance never marks the month as paid.
         if (extendSubscription && isStarter) {
-          const nextEnd = getLastDayOfSameMonth(targetDate);
-          if (!member.subscriptionEnd || nextEnd > new Date(member.subscriptionEnd)) {
-            newSubscriptionEnd = nextEnd;
+          const monthTariff = member.priceDA > 0 ? member.priceDA : 0;
+          const alreadyTaggedForMonth = member.payments.reduce((sum, p) => {
+            const pNotes = p.notes || "";
+            if (
+              !pNotes.includes(`[NEXT_MONTH:${targetMonthKey}]`) &&
+              !pNotes.includes(`[MONTH:${targetMonthKey}]`)
+            ) {
+              return sum;
+            }
+            const usedMatch = pNotes.match(/\[USED_SIDE_POCKET:([0-9]+)\]/);
+            const usedPocket = usedMatch && usedMatch[1] ? parseInt(usedMatch[1], 10) || 0 : 0;
+            return sum + p.amount + usedPocket;
+          }, 0);
+          const monthTotal = alreadyTaggedForMonth + paymentAmount;
+          const isMonthFullyPaid = monthTariff > 0 ? monthTotal >= monthTariff : monthTotal > 0;
+
+          if (isMonthFullyPaid) {
+            const nextEnd = getLastDayOfSameMonth(targetDate);
+            if (!member.subscriptionEnd || nextEnd > new Date(member.subscriptionEnd)) {
+              newSubscriptionEnd = nextEnd;
+            }
+            updatedMemberNotes = encodeNextMonthPaidTag(updatedMemberNotes, targetMonthKey);
           }
-          updatedMemberNotes = encodeNextMonthPaidTag(updatedMemberNotes, targetMonthKey);
         }
       } else {
         // Standard settlement (action === "settle" or "use_side_pocket")
-        if (isStarter && billing) {
-          const dueKey = targetMonth || billing.currentDueMonthKey;
+        // Without an explicit targetMonth, settle the OLDEST active month that still has
+        // debt. Never silently attribute a payment to next month while an earlier month
+        // is unpaid. If nothing is owed, leave the payment untagged (it becomes credit).
+        const oldestOwedCycle = billing?.activeCycles.find((c) => c.debtDA > 0);
+        const dueKey = targetMonth || oldestOwedCycle?.monthKey;
+        if (isStarter && billing && dueKey) {
           const dueDate = new Date(`${dueKey}-01T00:00:00.000Z`);
           const dueLabel = !isNaN(dueDate.getTime())
             ? formatMonthLabel(dueDate, "fr")

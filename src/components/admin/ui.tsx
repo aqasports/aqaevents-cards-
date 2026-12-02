@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useLocale } from "@/lib/i18n";
 import { AnimatedCounter } from "@/components/ui/animated-counter";
 import { Sparkline } from "@/components/ui/sparkline";
 import { playSensorySound } from "@/lib/sensory";
+import { useDialogFocus } from "@/components/admin/dialog-focus";
 
 // ─── StatCard ────────────────────────────────────────────────────────────────
 export function StatCard({
@@ -27,13 +28,10 @@ export function StatCard({
   const isNumeric = typeof value === "number";
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-md p-3.5 sm:p-5 shadow-[var(--shadow-sm)] hover:shadow-[var(--shadow-glow)] hover:border-[var(--primary)]/40 transition-all duration-300 active:scale-[0.99] group">
-      {/* Dynamic ambient highlight on hover */}
-      <div className="pointer-events-none absolute -inset-px opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-gradient-to-r from-transparent via-[var(--primary)]/5 to-transparent -translate-x-full group-hover:translate-x-full duration-1000" />
-      
+    <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-md p-3.5 sm:p-5 shadow-[var(--shadow-sm)]">
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)] group-hover:text-[var(--primary)] transition-colors">
+          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
             {label}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-bold text-[var(--foreground)] tabular-nums">
@@ -54,7 +52,7 @@ export function StatCard({
         </div>
         <div className="flex flex-col items-end gap-2 shrink-0">
           {icon ? (
-            <div className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-[var(--primary-light)] text-[var(--primary)] group-hover:bg-[var(--primary)] group-hover:text-white group-hover:shadow-[0_0_15px_rgba(14,165,233,0.5)] transition-all duration-300">
+            <div className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-[var(--primary-light)] text-[var(--primary)]">
               {icon}
             </div>
           ) : null}
@@ -120,9 +118,9 @@ export function Button({
   };
 
   const variants = {
-    primary: "bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] hover:shadow-[var(--shadow-glow)] active:scale-[0.97] shadow-sm",
+    primary: "bg-[var(--primary)] text-[var(--background)] font-semibold hover:bg-[var(--primary-hover)] hover:shadow-[var(--shadow-glow)] active:scale-[0.97] shadow-sm",
     secondary: "border border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-sm text-[var(--foreground)] hover:bg-[var(--surface-2)] hover:shadow-[var(--shadow-glow)] hover:border-[var(--border-strong)] active:scale-[0.97] shadow-[var(--shadow-sm)]",
-    danger: "bg-[var(--danger)] text-white hover:bg-red-700 active:scale-[0.97] shadow-sm",
+    danger: "bg-red-700 text-white hover:bg-red-800 active:scale-[0.97] shadow-sm",
     ghost: "text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-2)] rounded-lg active:scale-[0.97]",
   };
 
@@ -162,6 +160,7 @@ export const Input = React.forwardRef<
     error?: string;
   }
 >(({ label, hint, error, ...props }, ref) => {
+  const messageId = useId();
   let locale: string | undefined = undefined;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -182,6 +181,8 @@ export const Input = React.forwardRef<
       <input
         ref={ref}
         lang={derivedLang}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || hint ? messageId : undefined}
         className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-all duration-150 placeholder:text-[var(--muted-light)] focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)] focus:shadow-[0_0_12px_rgba(14,165,233,0.2)] text-[var(--foreground)] ${
           error
             ? "border-[var(--danger)] bg-[var(--danger-bg)]"
@@ -190,10 +191,10 @@ export const Input = React.forwardRef<
         {...props}
       />
       {hint && !error ? (
-        <p className="mt-1 text-xs text-[var(--muted)]">{hint}</p>
+        <p id={messageId} className="mt-1 text-xs text-[var(--muted)]">{hint}</p>
       ) : null}
       {error ? (
-        <p className="mt-1 text-xs text-[var(--danger)]">{error}</p>
+        <p id={messageId} className="mt-1 text-xs text-[var(--danger-text)]">{error}</p>
       ) : null}
     </label>
   );
@@ -205,25 +206,37 @@ Input.displayName = "Input";
 export function Select({
   label,
   hint,
+  error,
   children,
   ...props
 }: React.SelectHTMLAttributes<HTMLSelectElement> & {
   label?: string;
   hint?: string;
+  error?: string;
 }) {
+  const messageId = useId();
   return (
     <label className="block text-sm">
       {label ? (
         <span className="mb-1.5 block font-medium text-[var(--foreground)]">{label}</span>
       ) : null}
       <select
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none transition-all duration-150 hover:border-[var(--border-strong)] focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)] focus:shadow-[0_0_12px_rgba(14,165,233,0.2)] text-[var(--foreground)] cursor-pointer"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || hint ? messageId : undefined}
+        className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-all duration-150 focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)] focus:shadow-[0_0_12px_rgba(14,165,233,0.2)] text-[var(--foreground)] cursor-pointer ${
+          error
+            ? "border-[var(--danger)] bg-[var(--danger-bg)]"
+            : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]"
+        }`}
         {...props}
       >
         {children}
       </select>
-      {hint ? (
-        <p className="mt-1 text-xs text-[var(--muted)]">{hint}</p>
+      {hint && !error ? (
+        <p id={messageId} className="mt-1 text-xs text-[var(--muted)]">{hint}</p>
+      ) : null}
+      {error ? (
+        <p id={messageId} className="mt-1 text-xs text-[var(--danger-text)]">{error}</p>
       ) : null}
     </label>
   );
@@ -267,7 +280,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-md shadow-[var(--shadow-sm)] hover:shadow-[var(--shadow-glow)] transition-all duration-300 ${padding ? "p-3.5 sm:p-5" : ""} ${className}`}
+      className={`rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-md shadow-[var(--shadow-sm)] ${padding ? "p-3.5 sm:p-5" : ""} ${className}`}
     >
       {children}
     </div>
@@ -303,7 +316,7 @@ export function Badge({
   };
 
   const sizes = {
-    sm: "px-2 py-0.5 text-[10px]",
+    sm: "px-2 py-0.5 text-[11px]",
     md: "px-2.5 py-1 text-xs",
   };
 
@@ -463,6 +476,8 @@ export function ConfirmModal({
   onCancel: () => void;
   isDanger?: boolean;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, isOpen);
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -476,10 +491,12 @@ export function ConfirmModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in"
+      className="outline-none fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in"
     >
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-md overflow-hidden animate-slide-up sm:animate-fade-in">
         {/* Header */}
@@ -530,6 +547,89 @@ export function ConfirmModal({
             {confirmLabel}
           </Button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── ModalShell ──────────────────────────────────────────────────────────────
+interface ModalShellProps {
+  title: string;
+  closeLabel: string;
+  onClose: () => void;
+  /** Disables Escape and the close button while a request is in flight. */
+  busy?: boolean;
+  maxWidth?: string;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+/**
+ * Accessible dialog frame: role="dialog", Escape to close, focus moved in, trapped and
+ * returned on close, locked page scroll,
+ * sticky header and footer with a scrollable body. The backdrop deliberately does not
+ * close the dialog, so a half-filled financial form is never lost by a stray click.
+ */
+export function ModalShell({
+  title,
+  closeLabel,
+  onClose,
+  busy = false,
+  maxWidth = "max-w-lg",
+  footer,
+  children,
+}: ModalShellProps) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef);
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy) onClose();
+    }
+    document.addEventListener("keydown", handleKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [busy, onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={`outline-none w-full ${maxWidth} max-h-[94vh] flex flex-col rounded-t-[20px] sm:rounded-[20px] bg-[var(--surface)] border border-[var(--border)] shadow-2xl overflow-hidden`}
+      >
+        <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between gap-3 bg-[var(--surface-2)]/40">
+          <h3 id={titleId} className="font-bold text-base text-[var(--foreground)]">
+            {title}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label={closeLabel}
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-2)] transition-colors disabled:opacity-50"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+
+        {footer ? (
+          <div className="px-5 py-4 border-t border-[var(--border)] bg-[var(--surface-2)]/40 space-y-3">
+            {footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );

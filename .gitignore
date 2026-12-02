@@ -65,3 +65,5 @@ next-env.d.ts
 /coach-app/build/
 
 
+# graphify knowledge graph output
+graphify-out/
