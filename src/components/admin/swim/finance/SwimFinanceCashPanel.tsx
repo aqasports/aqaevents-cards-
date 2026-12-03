@@ -15,7 +15,6 @@ export interface SwimFinanceCashPanelProps {
   locale: string;
   inputs: DeptInputs;
   selected: readonly DeptKey[];
-  receivablesDA: number | null; // null when Sports Academy is not ticked
 }
 
 export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
@@ -25,7 +24,8 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
 
   const season = useMemo(() => cashReportFor(inputs, { kind: "all" }, selected), [inputs, selected]);
   // A month picked for another selection may not exist in this one: fall back to the season.
-  const activeKey = season.months.some((m) => m.monthKey === periodKey) ? periodKey : "all";
+  const monthKeys = [...season.months.map((m) => m.monthKey), ...season.futureMonths];
+  const activeKey = monthKeys.includes(periodKey) ? periodKey : "all";
   const period = useMemo(
     () => (activeKey === "all" ? { kind: "all" as const } : { kind: "month" as const, monthKey: activeKey }),
     [activeKey]
@@ -76,9 +76,9 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
                 className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
               >
                 <option value="all">{t("season")}</option>
-                {season.months.map((m) => (
-                  <option key={m.monthKey} value={m.monthKey}>
-                    {m.monthKey}
+                {monthKeys.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
                   </option>
                 ))}
               </select>
@@ -107,6 +107,12 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="p-3 rounded-xl bg-slate-950/60 border border-white/5 divide-y divide-white/5">
               {row(t("subscriptions"), report.subscriptionsDA)}
+              {selected.includes("sports") && (
+                <div className="ps-4">
+                  {row(t("received"), report.subscriptionsDA - report.waitingDA)}
+                  {row(t("waiting"), report.waitingDA)}
+                </div>
+              )}
               {row(t("eventsIncome"), report.eventsDA)}
               {row(t("equipmentSales"), report.equipmentSalesDA)}
               {row(t("income"), report.totalIncomeDA, true)}
@@ -121,12 +127,6 @@ export function SwimFinanceCashPanel(props: SwimFinanceCashPanelProps) {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {props.receivablesDA !== null && (
-              <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
-                <div className="text-slate-400">{t("receivables")}</div>
-                <div className="font-mono font-bold text-amber-300">{fmt(props.receivablesDA)}</div>
-              </div>
-            )}
             <div className="p-3 rounded-xl border border-white/10 bg-slate-900/60">
               <div className="text-slate-400">{t("pending")}</div>
               <div className="font-mono font-bold text-amber-300">{fmt(report.pendingBillsDA)}</div>

@@ -2,8 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
-import { type CashReport } from "@/lib/swim-finance-cash";
-import { cashReportFor, type DeptInputs, type DeptKey } from "@/lib/aqa-departments";
+import { cashReportFor, type DeptInputs, type DeptKey, type DeptReport } from "@/lib/aqa-departments";
 import { compareCashReports, periodFromKey } from "@/lib/swim-finance-views";
 import { CompareBars } from "./SwimFinanceCashCharts";
 import { makeFinanceT } from "./swim-finance-labels";
@@ -12,12 +11,13 @@ function fmt(n: number): string {
   return `${Math.round(n).toLocaleString("fr-DZ")} DA`;
 }
 
-export function SwimFinanceCompareTab(props: { locale: string; inputs: DeptInputs; selected: readonly DeptKey[]; season: CashReport }) {
+export function SwimFinanceCompareTab(props: { locale: string; inputs: DeptInputs; selected: readonly DeptKey[]; season: DeptReport }) {
   const t = makeFinanceT(props.locale);
-  const keys = props.season.months.map((m) => m.monthKey);
+  const past = props.season.months.map((m) => m.monthKey);
+  const keys = [...past, ...props.season.futureMonths];
   // Default: latest month against the one before it. Both stay empty-safe when there is no data.
-  const [pickedA, setA] = useState(keys[keys.length - 1] ?? "all");
-  const [pickedB, setB] = useState(keys[keys.length - 2] ?? "all");
+  const [pickedA, setA] = useState(past[past.length - 1] ?? "all");
+  const [pickedB, setB] = useState(past[past.length - 2] ?? "all");
   const a = keys.includes(pickedA) ? pickedA : "all";
   const b = keys.includes(pickedB) ? pickedB : "all";
   const rows = useMemo(() => {

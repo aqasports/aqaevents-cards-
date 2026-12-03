@@ -1,11 +1,12 @@
 // The AQA departments, and the cash result for any selection of them.
-// Sports Academy: swim subscriptions and pool bordereaux.
+// Sports Academy: the monthly swim rule (swim-finance-monthly.ts). The others are cash based.
 // Events: paid invoices (cards, packages, walk-ins, organizations) and session costs.
 // Store: till sales from the Products page and equipment sales.
 // Bills and coach costs carry a department. Bills saved before departments existed have none
 // and are reported as "unassigned", never guessed into a department.
 
-import type { SwimCustomExpense } from "./swim-finance";
+import type { FinanceMemberInput, SwimCustomExpense } from "./swim-finance";
+import { computeSwimMonthlyReport, type SwimMonthlyReport } from "./swim-finance-monthly";
 import {
   cashMonthKey,
   computeCashReport,
@@ -39,7 +40,7 @@ export interface SessionExpenseInput {
 }
 
 export interface DeptInputs {
-  payments: CashPaymentInput[]; // Sports Academy subscriptions
+  members: FinanceMemberInput[]; // Sports Academy swimmers and their payments
   invoices: InvoiceInput[]; // paid invoices, Events or Store depending on the category
   equipmentSales: DeptSaleInput[]; // Store
   bordereaux: PoolBordereau[]; // Sports Academy pool
@@ -48,6 +49,8 @@ export interface DeptInputs {
 }
 
 export interface DeptReport extends CashReport {
+  waitingDA: number; // swim money counted in income but not received yet
+  futureMonths: string[];
   reservedDA: number; // Store orders not paid yet, never part of income
   reservedCount: number;
   creditSalesCount: number; // sales paid with card credits, cash already counted when the credits were sold
@@ -74,7 +77,50 @@ export function saleState(notes: string | null | undefined): "cash" | "reserved"
   return meta.saleStatus === "reserved" ? "reserved" : "cash";
 }
 
-/** Cash result for the ticked departments together, over one period. */
+function mergeSwim(cash: CashReport, swim: SwimMonthlyReport | null): CashReport {
+  if (!swim) return cash;
+  const months = new Map<string, CashReport["months"][number]>();
+  for (const m of [...cash.months, ...swim.months]) {
+    const prev = months.get(m.monthKey);
+    months.set(m.monthKey, {
+      monthKey: m.monthKey,
+      incomeDA: m.incomeDA + (prev?.incomeDA ?? 0),
+      expensesDA: m.expensesDA + (prev?.expensesDA ?? 0),
+      profitDA: m.profitDA + (prev?.profitDA ?? 0),
+    });
+  }
+  const warnings = new Map<CashReport["warnings"][number]["code"], number>();
+  for (const w of [...cash.warnings, ...swim.warnings]) {
+    warnings.set(w.code, w.code === "NO_COACH_COST_RECORDED" ? 1 : (warnings.get(w.code) || 0) + w.count);
+  }
+  const billsByCategory = { ...cash.billsByCategory };
+  for (const [k, v] of Object.entries(swim.billsByCategory)) billsByCategory[k] = (billsByCategory[k] || 0) + v;
+  const totalIncomeDA = cash.totalIncomeDA + swim.totalIncomeDA;
+  const profitDA = cash.profitDA + swim.profitDA;
+  return {
+    periodKey: cash.periodKey,
+    subscriptionsDA: cash.subscriptionsDA + swim.subscriptionsDA,
+    eventsDA: cash.eventsDA + swim.eventsDA,
+    equipmentSalesDA: cash.equipmentSalesDA + swim.equipmentSalesDA,
+    totalIncomeDA,
+    poolDA: cash.poolDA + swim.poolDA,
+    coachDA: cash.coachDA + swim.coachDA,
+    billsDA: cash.billsDA + swim.billsDA,
+    billsByCategory,
+    equipmentCostDA: cash.equipmentCostDA + swim.equipmentCostDA,
+    totalExpensesDA: cash.totalExpensesDA + swim.totalExpensesDA,
+    profitDA,
+    marginPct: totalIncomeDA > 0 ? Math.round((profitDA / totalIncomeDA) * 1000) / 10 : 0,
+    pendingBillsDA: cash.pendingBillsDA + swim.pendingBillsDA,
+    poolLines: [...swim.poolLines, ...cash.poolLines],
+    coachLines: [...swim.coachLines, ...cash.coachLines],
+    billLines: [...swim.billLines, ...cash.billLines],
+    months: Array.from(months.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey)),
+    warnings: Array.from(warnings, ([code, count]) => ({ code, count })),
+  };
+}
+
+/** Result for the ticked departments together, over one period. */
 export function cashReportFor(
   inputs: DeptInputs,
   period: CashPeriod,
@@ -109,7 +155,16 @@ export function cashReportFor(
     }
   }
 
-  const expenses = inputs.expenses.filter((e) => has(e.department ?? "unassigned"));
+  const swim = has("sports")
+    ? computeSwimMonthlyReport({
+        members: inputs.members,
+        bordereaux: inputs.bordereaux,
+        expenses: inputs.expenses.filter((e) => e.department === "sports"),
+        period,
+        now,
+      })
+    : null;
+  const expenses = inputs.expenses.filter((e) => e.department !== "sports" && has(e.department ?? "unassigned"));
   if (has("events")) {
     for (const s of inputs.sessionExpenses) {
       const date = s.date || "";
@@ -128,15 +183,16 @@ export function cashReportFor(
     }
   }
 
-  const report = computeCashReport({
-    payments: has("sports") ? inputs.payments : [],
+  const cash = computeCashReport({
+    payments: [],
     invoices: has("events") ? inputs.invoices.filter((i) => invoiceBucket(i) === "events") : [],
     equipmentSales: sales,
-    bordereaux: has("sports") ? inputs.bordereaux : [],
+    bordereaux: [],
     expenses,
     period,
     now,
   });
+  const report = mergeSwim(cash, swim);
   const expectsCoaches = has("sports") || has("events");
 
   return {
@@ -145,6 +201,8 @@ export function cashReportFor(
     reservedDA,
     reservedCount,
     creditSalesCount,
+    waitingDA: swim?.waitingDA ?? 0,
+    futureMonths: (swim?.futureMonths ?? []).filter((k) => !report.months.some((m) => m.monthKey === k)),
   };
 }
 

@@ -145,6 +145,7 @@ export interface FinanceMemberInput extends SwimMemberReference {
     amount: number;
     method?: string;
     paidAt?: string;
+    notes?: string | null;
   }>;
 }
 

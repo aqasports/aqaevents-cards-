@@ -21,7 +21,23 @@ function bill(over: Partial<SwimCustomExpense>): SwimCustomExpense {
 }
 
 const inputs: DeptInputs = {
-  payments: [{ amount: 20000, paidAt: "2026-10-03T10:00:00.000Z" }],
+  members: [
+    {
+      id: "m1",
+      swimId: "SWM-1",
+      fullName: "A",
+      phone: "",
+      category: "homme",
+      level: "beginner",
+      duration: "1m",
+      priceDA: 20000,
+      paymentStatus: "paid",
+      notes: null,
+      groupId: "g1",
+      dateOfStart: "2026-10-03T10:00:00.000Z",
+      payments: [{ id: "p", amount: 20000, method: "cash", paidAt: "2026-10-03T10:00:00.000Z" }],
+    },
+  ],
   invoices: [{ amount: 50000, paidAt: "2026-10-12T10:00:00.000Z" }],
   equipmentSales: [{ sellPrice: 3000, costPrice: 2000, quantity: 1, soldAt: "2026-10-09T10:00:00.000Z" }],
   sessionExpenses: [],
@@ -104,7 +120,7 @@ describe("cashReportFor: only money received, in the right department", () => {
   const at = "2026-10-10T10:00:00.000Z";
   const now = new Date("2026-10-20T00:00:00.000Z");
   const empty: DeptInputs = {
-    payments: [],
+    members: [],
     invoices: [],
     equipmentSales: [],
     bordereaux: [],

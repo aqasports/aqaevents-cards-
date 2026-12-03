@@ -30,7 +30,11 @@ export type CashWarningCode =
   | "POOL_UNPAID_BORDEREAUX"
   | "NO_COACH_COST_RECORDED"
   | "BILLS_PENDING"
-  | "INVALID_DATE_SKIPPED";
+  | "INVALID_DATE_SKIPPED"
+  | "MEMBER_NO_PRICE"
+  | "MEMBER_UNKNOWN_FORMULA"
+  | "MEMBER_PAID_NO_RECORD"
+  | "MEMBER_RENEWAL_UNPAID";
 
 export interface CashWarning {
   code: CashWarningCode;
@@ -110,7 +114,7 @@ export function bordereauPaidAmountDA(b: PoolBordereau): { amountDA: number; has
   return { amountDA: Math.round(snapshot + custom), hasSnapshot };
 }
 
-function monthsInclusive(fromKey: string, toKey: string): string[] {
+export function monthsInclusive(fromKey: string, toKey: string): string[] {
   const out: string[] = [];
   let [y, m] = fromKey.split("-").map(Number);
   const [ty, tm] = toKey.split("-").map(Number);

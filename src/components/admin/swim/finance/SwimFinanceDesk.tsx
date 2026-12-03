@@ -19,7 +19,6 @@ import {
   type SessionExpenseInput,
 } from "@/lib/aqa-departments";
 import { buildMemberLedger } from "@/lib/swim-finance-views";
-import { getMemberPaymentSituation } from "@/lib/swim-groups";
 import type { PoolBordereau, SwimGroupReference } from "@/lib/swim-pool-dispatch";
 import { SwimFinanceBillsTab } from "./SwimFinanceBillsTab";
 import { SwimFinanceCashPanel } from "./SwimFinanceCashPanel";
@@ -124,7 +123,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
 
   const inputs: DeptInputs = useMemo(
     () => ({
-      payments: members.flatMap((m) => (Array.isArray(m.payments) ? m.payments : [])),
+      members,
       invoices,
       equipmentSales,
       sessionExpenses,
@@ -138,16 +137,6 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
   const toggle = (k: DeptKey) =>
     setSelected((prev) => DEPT_KEYS.filter((x) => (x === k ? !prev.includes(x) : prev.includes(x))));
 
-  // Indicative only: the existing per-member debt rule, summed. Never part of profit. Sports Academy members.
-  const receivablesDA = useMemo(
-    () =>
-      members.reduce((sum, m) => {
-        const sit = getMemberPaymentSituation(m);
-        return sit.isLinkedToPayment ? sum + Math.max(0, sit.debt) : sum;
-      }, 0),
-    [members]
-  );
-
   const exportCsv = () => {
     const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
     const lines: string[] = [];
@@ -158,6 +147,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
     lines.push([q(t("season")), q(t("amount"))].join(","));
     const summary: Array<[string, number]> = [
       [t("subscriptions"), season.subscriptionsDA],
+      [t("waiting"), season.waitingDA],
       [t("eventsIncome"), season.eventsDA],
       [t("equipmentSales"), season.equipmentSalesDA],
       [t("pool"), season.poolDA],
@@ -270,7 +260,6 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
             locale={props.locale}
             inputs={inputs}
             selected={selected}
-            receivablesDA={hasSports ? receivablesDA : null}
           />
         )}
         {activeTab === "statement" && (
@@ -310,6 +299,7 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
           <tbody>
             {[
               [t("subscriptions"), season.subscriptionsDA],
+              [t("waiting"), season.waitingDA],
               [t("eventsIncome"), season.eventsDA],
               [t("equipmentSales"), season.equipmentSalesDA],
               [t("income"), season.totalIncomeDA],

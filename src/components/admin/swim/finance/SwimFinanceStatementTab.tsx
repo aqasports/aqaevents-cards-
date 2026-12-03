@@ -2,8 +2,8 @@
 
 import React, { useMemo, useState } from "react";
 import { Card } from "@/components/admin/ui";
-import { type CashLine, type CashReport } from "@/lib/swim-finance-cash";
-import { cashReportFor, type DeptInputs, type DeptKey } from "@/lib/aqa-departments";
+import { type CashLine } from "@/lib/swim-finance-cash";
+import { cashReportFor, type DeptInputs, type DeptKey, type DeptReport } from "@/lib/aqa-departments";
 import { periodFromKey } from "@/lib/swim-finance-views";
 import { CostSplitBar } from "./SwimFinanceCashCharts";
 import { categoryLabel, makeFinanceT } from "./swim-finance-labels";
@@ -59,10 +59,11 @@ function totalRow(label: string, value: number, tone: string) {
   );
 }
 
-export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInputs; selected: readonly DeptKey[]; season: CashReport }) {
+export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInputs; selected: readonly DeptKey[]; season: DeptReport }) {
   const t = makeFinanceT(props.locale);
   const [periodKey, setPeriodKey] = useState("all");
-  const activeKey = props.season.months.some((m) => m.monthKey === periodKey) ? periodKey : "all";
+  const monthKeys = [...props.season.months.map((m) => m.monthKey), ...props.season.futureMonths];
+  const activeKey = monthKeys.includes(periodKey) ? periodKey : "all";
   const report = useMemo(
     () =>
       activeKey === "all"
@@ -90,9 +91,9 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
             >
               <option value="all">{t("season")}</option>
-              {props.season.months.map((m) => (
-                <option key={m.monthKey} value={m.monthKey}>
-                  {m.monthKey}
+              {monthKeys.map((k) => (
+                <option key={k} value={k}>
+                  {k}
                 </option>
               ))}
             </select>
@@ -105,6 +106,11 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
             <span className="text-slate-200">{t("subscriptions")}</span>
             <span className="font-mono font-bold text-sky-300">+{fmt(report.subscriptionsDA)}</span>
           </div>
+          {report.waitingDA > 0 && (
+            <p className="px-3 text-[11px] text-slate-400">
+              {t("received")}: {fmt(report.subscriptionsDA - report.waitingDA)} · {t("waiting")}: {fmt(report.waitingDA)}
+            </p>
+          )}
           <div className="flex items-center justify-between rounded-xl bg-slate-950/60 border border-white/5 p-3 text-xs">
             <span className="text-slate-200">{t("eventsIncome")}</span>
             <span className="font-mono font-bold text-sky-300">+{fmt(report.eventsDA)}</span>

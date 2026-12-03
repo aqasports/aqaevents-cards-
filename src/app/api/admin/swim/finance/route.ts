@@ -188,6 +188,7 @@ export async function GET(request: NextRequest) {
                     amount: true,
                     method: true,
                     paidAt: true,
+                    notes: true, // month tags used to place Starter payments
                   },
                 },
               },

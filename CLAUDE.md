@@ -57,4 +57,4 @@ This repository is the **AQA Events Card System**, an independent, live producti
 - NEVER put fake, demo, sample or placeholder business data (members, payments, coaches, sales, expenses, prices) in production source, seeds that can reach a hosted database, or the live database.
 - NEVER hardcode a money amount, rate, tariff or fallback price in accounting code. Amounts come from recorded data (payments, bordereaux, payouts, expenses) or from settings an admin typed. If the data is missing, show 0 and a visible warning, never a guess.
 - Fixtures belong in `*.test.ts` files only. `src/lib/no-fake-data.guard.test.ts` fails the test run if this is broken.
-- Swim profit is cash based and lives in `src/lib/swim-finance-cash.ts`. Do not add estimates or contract smoothing to it.
+- Swim monthly benefit counts each month's share of a subscription, received or waiting, in `src/lib/swim-finance-monthly.ts`. Events and Store stay cash based, in `src/lib/swim-finance-cash.ts`.
