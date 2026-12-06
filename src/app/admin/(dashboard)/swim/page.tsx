@@ -280,6 +280,26 @@ function SwimOverviewPageInner() {
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [leadStatusFilter, setLeadStatusFilter] = useState<string>("pending");
 
+  // Wait list "stopped here" bookmark: lead id kept in this browser only (no DB, no polling).
+  const LEAD_BOOKMARK_KEY = "aqa-swim-waitlist-bookmark";
+  const [leadBookmarkId, setLeadBookmarkIdState] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setLeadBookmarkIdState(window.localStorage.getItem(LEAD_BOOKMARK_KEY));
+    } catch {
+      /* storage blocked: bookmark just stays in memory */
+    }
+  }, []);
+  function setLeadBookmarkId(id: string | null) {
+    setLeadBookmarkIdState(id);
+    try {
+      if (id) window.localStorage.setItem(LEAD_BOOKMARK_KEY, id);
+      else window.localStorage.removeItem(LEAD_BOOKMARK_KEY);
+    } catch {
+      /* storage blocked */
+    }
+  }
+
   // Groups Tab Category Filter
   const [groupsCategoryFilter, setGroupsCategoryFilter] = useState("all");
 
@@ -1726,9 +1746,35 @@ function SwimOverviewPageInner() {
               ))}
             </div>
 
-            <Button onClick={() => setShowAddLeadModal(true)} variant="primary" size="sm">
-              + New Lead
-            </Button>
+            <div className="flex items-center gap-2">
+              {leadBookmarkId && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!filteredLeads.some((l) => l.id === leadBookmarkId)}
+                    title={
+                      filteredLeads.some((l) => l.id === leadBookmarkId)
+                        ? "Scroll to the lead you stopped at"
+                        : "Bookmarked lead is not in the current filter or search"
+                    }
+                    onClick={() =>
+                      document
+                        .getElementById(`lead-row-${leadBookmarkId}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                    }
+                  >
+                    Go to bookmark
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setLeadBookmarkId(null)}>
+                    Clear
+                  </Button>
+                </>
+              )}
+              <Button onClick={() => setShowAddLeadModal(true)} variant="primary" size="sm">
+                + New Lead
+              </Button>
+            </div>
           </div>
 
           <Card>
@@ -1774,14 +1820,22 @@ function SwimOverviewPageInner() {
                       return (
                         <tr
                           key={lead.id}
+                          id={`lead-row-${lead.id}`}
                           onClick={() => openLeadInspector(lead)}
-                          className="hover:bg-cyan-500/[0.04] transition-colors cursor-pointer group"
+                          className={`hover:bg-cyan-500/[0.04] transition-colors cursor-pointer group ${
+                            lead.id === leadBookmarkId ? "bg-amber-500/10 shadow-[inset_4px_0_0_#f59e0b]" : ""
+                          }`}
                         >
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2">
                               <span className="font-bold text-white group-hover:text-cyan-300 transition-colors">
                                 {lead.fullName}
                               </span>
+                              {lead.id === leadBookmarkId && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-950/80 text-amber-300 border border-amber-500/40">
+                                  Stopped here
+                                </span>
+                              )}
                               {demo?.memberType === "old" && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-purple-950/80 text-purple-300 border border-purple-500/30">
                                   Ancien {demo.personalId ? `#${demo.personalId}` : ""}
@@ -1874,6 +1928,15 @@ function SwimOverviewPageInner() {
                             <Button
                               size="sm"
                               variant="secondary"
+                              onClick={() => setLeadBookmarkId(lead.id === leadBookmarkId ? null : lead.id)}
+                              title="Bookmark: I stopped calling here"
+                            >
+                              {lead.id === leadBookmarkId ? "Unpin" : "Pin"}
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="secondary"
                               onClick={() => openLeadInspector(lead)}
                             >
                               Details
@@ -1894,7 +1957,12 @@ function SwimOverviewPageInner() {
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => handleUpdateLeadStatus(lead.id, "called")}
+                                onClick={() => {
+                                  // Calling someone moves the bookmark to the next lead in the list.
+                                  const i = filteredLeads.findIndex((l) => l.id === lead.id);
+                                  setLeadBookmarkId(filteredLeads[i + 1]?.id ?? null);
+                                  handleUpdateLeadStatus(lead.id, "called");
+                                }}
                               >
                                 Called
                               </Button>
