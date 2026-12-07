@@ -16,6 +16,10 @@ function formatDA(amount: number): string {
   return `${amount.toLocaleString("fr-DZ")} DA`;
 }
 
+function unfinishedMessage(fullName: string): string {
+  return `Salam ${fullName}, vous avez commence votre inscription AQA Swim sur notre site. Pouvons-nous vous aider a la terminer ?`;
+}
+
 interface SwimLead {
   id: string;
   fullName: string;
@@ -29,7 +33,7 @@ interface SwimLead {
   duration: string;
   preferredDays: string | null;
   notes: string | null;
-  status: "pending" | "called" | "confirmed" | "rejected";
+  status: "pending" | "called" | "confirmed" | "rejected" | "incomplete";
   createdAt: string;
   utmSource?: string | null;
   utmMedium?: string | null;
@@ -441,7 +445,7 @@ export default function SwimLeadsPage() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Status Tabs */}
           <div className="flex bg-[var(--surface)] p-1 rounded-xl border border-[var(--border)] gap-1">
-            {["pending", "called", "confirmed", "rejected", "all"].map((tab) => {
+            {["pending", "incomplete", "called", "confirmed", "rejected", "all"].map((tab) => {
               const count =
                 tab === "all"
                   ? leads.length
@@ -622,7 +626,9 @@ export default function SwimLeadsPage() {
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-200 flex items-center gap-1.5 flex-wrap">
                           <span>
-                            {lead.formula} · {lead.frequency}
+                            {lead.status === "incomplete"
+                              ? "Etape 1 seulement"
+                              : `${lead.formula} · ${lead.frequency}`}
                           </span>
                           {demo?.priceDA ? (
                             <span className="px-1.5 py-0.2 rounded bg-cyan-950/80 border border-cyan-500/30 text-cyan-300 font-mono text-[10px]">
@@ -696,6 +702,7 @@ export default function SwimLeadsPage() {
                         {lead.status === "called" && <Badge tone="info">Called</Badge>}
                         {lead.status === "confirmed" && <Badge tone="success">Confirmed</Badge>}
                         {lead.status === "rejected" && <Badge tone="danger">Rejected</Badge>}
+                        {lead.status === "incomplete" && <Badge tone="warning">Incomplete</Badge>}
                       </td>
 
                       {/* Date */}
@@ -728,11 +735,13 @@ export default function SwimLeadsPage() {
                                 ? "213" + lead.phone.replace(/[^0-9]/g, "").slice(1)
                                 : lead.phone.replace(/[^0-9]/g, "")
                             }?text=${encodeURIComponent(
-                              `Salam ${lead.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${lead.formula}, ${lead.frequency}). ${
-                                hasEquip
-                                  ? `Nous avons bien note vos articles d'equipement (${articles.map(getArticleShortLabel).join(", ") || "Pack"}). `
-                                  : ""
-                              }Avez-vous des questions sur les disponibilites de creneaux ?`
+                              lead.status === "incomplete"
+                                ? unfinishedMessage(lead.fullName)
+                                : `Salam ${lead.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${lead.formula}, ${lead.frequency}). ${
+                                    hasEquip
+                                      ? `Nous avons bien note vos articles d'equipement (${articles.map(getArticleShortLabel).join(", ") || "Pack"}). `
+                                      : ""
+                                  }Avez-vous des questions sur les disponibilites de creneaux ?`
                             )}`}
                             target="_blank"
                             rel="noopener noreferrer"
@@ -742,7 +751,7 @@ export default function SwimLeadsPage() {
                           </a>
                         )}
 
-                        {lead.status === "pending" && (
+                        {(lead.status === "pending" || lead.status === "incomplete") && (
                           <Button
                             size="sm"
                             variant="secondary"
@@ -876,7 +885,9 @@ export default function SwimLeadsPage() {
                     ? "213" + selectedLeadForInspection.phone.replace(/[^0-9]/g, "").slice(1)
                     : selectedLeadForInspection.phone.replace(/[^0-9]/g, "")
                 }?text=${encodeURIComponent(
-                  `Salam ${selectedLeadForInspection.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${selectedLeadForInspection.formula}, ${selectedLeadForInspection.frequency}). Avez-vous des questions pour finaliser votre groupe ?`
+                  selectedLeadForInspection.status === "incomplete"
+                    ? unfinishedMessage(selectedLeadForInspection.fullName)
+                    : `Salam ${selectedLeadForInspection.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${selectedLeadForInspection.formula}, ${selectedLeadForInspection.frequency}). Avez-vous des questions pour finaliser votre groupe ?`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -888,7 +899,8 @@ export default function SwimLeadsPage() {
                 <span>WhatsApp Prospect</span>
               </a>
 
-              {selectedLeadForInspection.status === "pending" && (
+              {(selectedLeadForInspection.status === "pending" ||
+                selectedLeadForInspection.status === "incomplete") && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1112,15 +1124,17 @@ export default function SwimLeadsPage() {
                   </h3>
                   <span className="text-xs font-mono font-bold text-cyan-400">
                     Tarif Estime:{" "}
-                    {formatDA(
-                      selectedLeadForInspection.details?.demographics.priceDA ??
-                        calculateSwimPrice(
-                          selectedLeadForInspection.category as SwimCategory,
-                          selectedLeadForInspection.formula,
-                          selectedLeadForInspection.duration as SwimDuration,
-                          selectedLeadForInspection.frequency as SwimFrequency
-                        )
-                    )}
+                    {selectedLeadForInspection.status === "incomplete"
+                      ? "Non choisi"
+                      : formatDA(
+                          selectedLeadForInspection.details?.demographics.priceDA ??
+                            calculateSwimPrice(
+                              selectedLeadForInspection.category as SwimCategory,
+                              selectedLeadForInspection.formula,
+                              selectedLeadForInspection.duration as SwimDuration,
+                              selectedLeadForInspection.frequency as SwimFrequency
+                            )
+                        )}
                   </span>
                 </div>
 

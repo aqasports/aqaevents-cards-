@@ -117,6 +117,19 @@ export function cleanLeadNotesDisplay(notes: string | null | undefined): string 
 }
 
 /**
+ * Maps the website's category values to the ones stored on swim leads.
+ */
+export function normalizeSwimCategory(cat?: string | null): string {
+  if (!cat) return "homme";
+  const lower = cat.toLowerCase().trim();
+  if (lower === "men" || lower === "homme") return "homme";
+  if (lower === "women" || lower === "femme") return "femme";
+  if (lower === "kids" || lower === "enfants") return "enfants";
+  if (lower === "apnea" || lower === "apnee") return "apnea";
+  return lower;
+}
+
+/**
  * Normalizes article strings from various sources (e.g. "goggles", "lunettes", "Bonnet", "cap", "swimsuit", "maillot")
  */
 export function normalizeArticleId(val: string): EquipmentArticleId | null {

@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { checkAndIncrement, getClientIp } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 
-import { formatSwimLeadNotes } from "@/lib/swim-lead-details";
+import {
+  formatSwimLeadNotes,
+  normalizeSwimCategory,
+  parseSwimLeadNotes,
+} from "@/lib/swim-lead-details";
 import { calculateSwimPrice, resolveMultiGroupFormula } from "@/lib/swim-pricing";
 
 export const dynamic = "force-dynamic";
@@ -16,16 +20,6 @@ const corsHeaders = {
 
 export async function OPTIONS() {
   return NextResponse.json({}, { headers: corsHeaders });
-}
-
-function normalizeCategory(cat?: string | null): string {
-  if (!cat) return "homme";
-  const lower = cat.toLowerCase().trim();
-  if (lower === "men" || lower === "homme") return "homme";
-  if (lower === "women" || lower === "femme") return "femme";
-  if (lower === "kids" || lower === "enfants") return "enfants";
-  if (lower === "apnea" || lower === "apnee") return "apnea";
-  return lower;
 }
 
 function normalizeFrequency(freq?: string | number | null): string {
@@ -69,7 +63,7 @@ export async function POST(request: NextRequest) {
     let phone = (body.phone || body.telephone || body.payload?.telephone || "").trim();
     const email = (body.email || body.payload?.email || "").trim() || null;
     const rawCategory = body.category || body.payload?.category;
-    let category = normalizeCategory(rawCategory);
+    let category = normalizeSwimCategory(rawCategory);
     let frequency = normalizeFrequency(body.frequency || body.payload?.frequency);
     const rawFormule = body.formule || body.formula || body.payload?.formule || "G10";
     let formula = String(rawFormule).trim();
@@ -137,7 +131,7 @@ export async function POST(request: NextRequest) {
         if (!fullName) fullName = existingMember.fullName;
         if (!phone) phone = existingMember.phone;
         if (!rawCategory && existingMember.category) {
-          category = normalizeCategory(existingMember.category);
+          category = normalizeSwimCategory(existingMember.category);
         }
       }
     }
@@ -230,6 +224,15 @@ export async function POST(request: NextRequest) {
           rawArticles.filter((a: string) => a !== "none").length > 0)
     );
 
+    // A visitor who finishes completes the lead saved at step 1 instead of adding a second one
+    const unfinished =
+      isNew && phone
+        ? await prisma.swimLead.findFirst({
+            where: { status: "incomplete", phone },
+            orderBy: { createdAt: "desc" },
+          })
+        : null;
+
     const formattedNotes = formatSwimLeadNotes({
       equipment: {
         hasPack: hasEquipment,
@@ -255,7 +258,10 @@ export async function POST(request: NextRequest) {
         selectedGroupNames,
         priceDA: resolvedPriceDA,
       },
-      userNotes: body.notes || body.payload?.notes || null,
+      userNotes:
+        body.notes ||
+        body.payload?.notes ||
+        (unfinished ? parseSwimLeadNotes(unfinished.notes).userNotes : null),
     });
 
     if (!fullName) {
@@ -273,8 +279,15 @@ export async function POST(request: NextRequest) {
         ? selectedGroupNames.join(" + ")
         : body.dayNight || body.payload?.timePref || null;
 
+    const attribution = {
+      marketingConsent: Boolean(body.marketingConsent),
+      utmSource: body.utmSource ? String(body.utmSource).trim() : null,
+      utmMedium: body.utmMedium ? String(body.utmMedium).trim() : null,
+      utmCampaign: body.utmCampaign ? String(body.utmCampaign).trim() : null,
+    };
+
     // If this is an old member who already has a pending/waiting lead, update it in place
-    let existingPendingLeadId: string | null = null;
+    let existingPendingLeadId: string | null = unfinished?.id ?? null;
     if (!isNew && resolvedPersonalId) {
       const existingPending = await prisma.swimLead.findFirst({
         where: {
@@ -303,6 +316,8 @@ export async function POST(request: NextRequest) {
             preferredDays: preferredDaysValue,
             notes: formattedNotes,
             status: "pending",
+            // Sort a just-completed lead as new, not at the date of its first step
+            ...(unfinished ? { ...attribution, createdAt: new Date() } : {}),
           },
         })
       : await prisma.swimLead.create({
@@ -317,10 +332,7 @@ export async function POST(request: NextRequest) {
             duration,
             preferredDays: preferredDaysValue,
             notes: formattedNotes,
-            marketingConsent: Boolean(body.marketingConsent),
-            utmSource: body.utmSource ? String(body.utmSource).trim() : null,
-            utmMedium: body.utmMedium ? String(body.utmMedium).trim() : null,
-            utmCampaign: body.utmCampaign ? String(body.utmCampaign).trim() : null,
+            ...attribution,
             status: "pending",
           },
         });

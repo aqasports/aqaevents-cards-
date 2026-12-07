@@ -56,6 +56,7 @@ export async function GET(request: NextRequest) {
 
       // 2. Swimmer leads
       prisma.swimLead.findMany({
+        where: { status: { not: "incomplete" } },
         orderBy: { createdAt: "desc" },
       }),
 

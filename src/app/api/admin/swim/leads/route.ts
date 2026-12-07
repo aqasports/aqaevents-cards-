@@ -16,9 +16,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const andFilters: Record<string, unknown>[] = [];
-    if (status !== "all") {
-      andFilters.push({ status });
-    }
+    // Unfinished (step 1 only) registrations show in their own tab, never in "all"
+    andFilters.push({ status: status === "all" ? { not: "incomplete" } : status });
     if (type === "formation") {
       andFilters.push({ category: "formation" });
     } else if (type === "swim") {

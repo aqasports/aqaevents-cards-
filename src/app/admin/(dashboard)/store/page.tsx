@@ -29,6 +29,7 @@ export default async function StoreHubPage() {
         },
       }),
       prisma.swimLead.findMany({
+        where: { status: { not: "incomplete" } },
         orderBy: { createdAt: "desc" },
         select: {
           id: true,
