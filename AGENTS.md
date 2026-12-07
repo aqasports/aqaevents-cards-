@@ -43,6 +43,11 @@ Follow the AQA "Dark Ocean" design language, matching aqasports.com and this app
 - **Quality bar**: Run `npm run lint` / `npm run typecheck` / `npm run test` (or the equivalent) after changes and fix everything before finishing. Do not claim completion without verification.
 - **Security**: Never log secrets. Respect rate limits, captcha, audit trails, and admin security rules already implemented. No emojis (rule 5).
 
+## AQA Media Location
+
+- Media related to AQA (photos, videos, posters, badges) is stored locally in a folder named `aqa gallerie hub`, usually at `E:\aqa gallerie hub`. It is outside this repository.
+- If it is not on `E:`, the drive letter may have changed: look for the folder by name on the other drives.
+
 ## Verification Checklist Before Done
 
 - [ ] Exactly the requested task, nothing more
