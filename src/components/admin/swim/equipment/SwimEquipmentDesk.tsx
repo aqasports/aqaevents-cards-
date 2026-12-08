@@ -11,6 +11,7 @@ import {
 } from "@/components/admin/ui";
 import { useTranslations } from "@/lib/i18n";
 import { isStoreOrderOver, isStoreOrderSale, saleMoney, saleMoneyDate } from "@/lib/sale-money";
+import type { StockSend } from "@/lib/store-stock";
 import { aggregateSalesStats } from "@/lib/swim-equipment";
 import {
   buildCsv,
@@ -33,6 +34,8 @@ import {
   saleDateKey,
   type SaleFulfillmentStatus,
   type SalePaymentMethod,
+  sizeLevels,
+  type StockLevel,
   toDateInputValue,
 } from "@/lib/swim-equipment-utils";
 import { getArticleShortLabel, type EquipmentArticleId } from "@/lib/swim-lead-details";
@@ -46,6 +49,7 @@ import type {
   SaleModalState,
   SwimLeadItem,
   SwimMemberForStore,
+  TranslateFn,
 } from "./types";
 
 interface SwimEquipmentDeskProps {
@@ -124,6 +128,49 @@ function EmptyRow({ colSpan, children }: { colSpan: number; children: React.Reac
   );
 }
 
+/** An article the online shop counts: one line per size, and no plus or minus buttons. */
+function ShopStockCell({
+  sizes,
+  reachable,
+  alertAt,
+  t,
+}: {
+  sizes: ReturnType<typeof sizeLevels>;
+  reachable: boolean;
+  alertAt: number;
+  t: TranslateFn;
+}) {
+  return (
+    <div className="inline-flex flex-col items-start gap-1 text-start">
+      <span className="text-[10px] text-[var(--muted)]">{t("shopCounted")}</span>
+      {!reachable ? (
+        <span className="text-[11px] text-[var(--warning-text)]">{t("shopUnreachable")}</span>
+      ) : (
+        sizes.map(({ size, level }) => (
+          <div key={size} className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-mono text-[var(--muted)]" dir="ltr">{size}</span>
+            {level ? (
+              <Badge
+                tone={level.available <= 0 ? "danger" : level.available <= alertAt ? "warning" : "success"}
+                size="sm"
+              >
+                {level.stocked}
+              </Badge>
+            ) : (
+              <span className="text-[10px] text-slate-500">{t("shopSizeMissing")}</span>
+            )}
+            {level && level.reserved > 0 ? (
+              <span className="text-[10px] text-[var(--warning-text)]">
+                {t("shopPromised", { count: level.reserved })}
+              </span>
+            ) : null}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
 export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProps) {
   const { t, locale } = useTranslations("swimEquipment");
   const uiLocale = (locale as EquipmentLocale) || "fr";
@@ -136,6 +183,12 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadErrorDetail, setLoadErrorDetail] = useState<string | null>(null);
+
+  // The online shop. storeStock: undefined when not connected, null when it cannot be reached.
+  const [storeStock, setStoreStock] = useState<StockLevel[] | null | undefined>(undefined);
+  const [stockPending, setStockPending] = useState(0);
+  const [stockWarnings, setStockWarnings] = useState<string[]>([]);
+  const [sendingStock, setSendingStock] = useState(false);
 
   // Feedback
   const [notice, setNotice] = useState<NoticeState>(null);
@@ -187,6 +240,8 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
       const data = await res.json();
       setSales(Array.isArray(data.sales) ? data.sales : []);
       setArticles(Array.isArray(data.articles) ? data.articles : []);
+      setStoreStock(data.storeStock);
+      setStockPending(data.stockPending ?? 0);
       setLoadFailed(false);
       setLoadErrorDetail(null);
     } catch (err: unknown) {
@@ -296,6 +351,38 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
     return { paidRevenue, reservedRevenue, ordersCount, avgBasket };
   }, [periodSales, stats.totalSalesRevenue]);
 
+  /** The articles the connected shop counts, with its count of each size. */
+  const shopArticles = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof sizeLevels>>();
+    if (storeStock === undefined) return map;
+    for (const art of articles) {
+      const meta = parsedArticlesMap.get(art.code)?.meta;
+      if (meta?.inStore) map.set(art.code, sizeLevels(art.code, meta.sizes || [], storeStock || []));
+    }
+    return map;
+  }, [articles, parsedArticlesMap, storeStock]);
+
+  /** Units and low flag per article. Absent: not tracked, or the shop cannot be reached. */
+  const stockByCode = useMemo(() => {
+    const map = new Map<string, { qty: number; low: boolean }>();
+    for (const art of articles) {
+      const meta = parsedArticlesMap.get(art.code)?.meta;
+      const alertAt = meta?.minStockAlert ?? 5;
+      const sizes = shopArticles.get(art.code);
+      if (sizes) {
+        if (!storeStock) continue;
+        const levels = sizes.flatMap((s) => s.level ?? []);
+        map.set(art.code, {
+          qty: levels.reduce((sum, level) => sum + level.stocked, 0),
+          low: levels.some((level) => level.available <= alertAt),
+        });
+      } else if (meta?.stockQty !== null && meta?.stockQty !== undefined) {
+        map.set(art.code, { qty: meta.stockQty, low: meta.stockQty <= alertAt });
+      }
+    }
+    return map;
+  }, [articles, parsedArticlesMap, shopArticles, storeStock]);
+
   const inventorySummary = useMemo(() => {
     let trackedCount = 0;
     let lowStockCount = 0;
@@ -303,19 +390,15 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
     let stockCostValue = 0;
 
     for (const art of articles) {
-      const parsed = parsedArticlesMap.get(art.code);
-      const qty = parsed?.meta.stockQty;
-      if (qty !== null && qty !== undefined) {
-        trackedCount += 1;
-        totalStockUnits += qty;
-        stockCostValue += qty * art.defaultCostPrice;
-        if (qty <= (parsed?.meta.minStockAlert ?? 5)) {
-          lowStockCount += 1;
-        }
-      }
+      const stock = stockByCode.get(art.code);
+      if (!stock) continue;
+      trackedCount += 1;
+      totalStockUnits += stock.qty;
+      stockCostValue += stock.qty * art.defaultCostPrice;
+      if (stock.low) lowStockCount += 1;
     }
     return { trackedCount, lowStockCount, totalStockUnits, stockCostValue };
-  }, [articles, parsedArticlesMap]);
+  }, [articles, stockByCode]);
 
   const articleStatCards = useMemo(
     () => Object.entries(stats.byArticle).sort((a, b) => b[1].revenue - a[1].revenue),
@@ -481,27 +564,51 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
       }
       if (catalogStatusFilter === "active" && !art.active) return false;
       if (catalogStatusFilter === "inactive" && art.active) return false;
-      if (catalogStatusFilter === "low_stock") {
-        const stock = parsed?.meta.stockQty;
-        if (stock === null || stock === undefined || stock > (parsed?.meta.minStockAlert ?? 5)) {
-          return false;
-        }
-      }
+      if (catalogStatusFilter === "low_stock" && !stockByCode.get(art.code)?.low) return false;
       if (q) {
         const hay = `${art.name} ${art.code} ${parsed?.cleanDescription || ""} ${parsed?.meta.sku || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [articles, parsedArticlesMap, catalogSearch, catalogCategoryFilter, catalogStatusFilter]);
+  }, [articles, parsedArticlesMap, stockByCode, catalogSearch, catalogCategoryFilter, catalogStatusFilter]);
 
   const activeArticleCount = articles.filter((a) => a.active).length;
   const periodActive = Boolean(periodFrom || periodTo);
 
   // Actions
-  async function afterMutation(message: string) {
+  async function afterMutation(message: string, send?: StockSend) {
+    if (send) setStockWarnings(send.warnings);
     setNotice({ tone: "success", text: message });
     await loadAll();
+  }
+
+  async function sendStockAgain() {
+    if (sendingStock) return;
+    setSendingStock(true);
+    try {
+      const res = await fetch("/api/admin/store/stock/send", { method: "POST" });
+      if (!res.ok) throw new Error(t("errorGeneric"));
+      const send: StockSend = await res.json();
+      setStockWarnings(send.warnings);
+      setNotice(
+        send.pending > 0
+          ? { tone: "danger", text: t("stockStillNotSent") }
+          : { tone: "success", text: t("stockSent") }
+      );
+      await loadAll();
+    } catch (err: unknown) {
+      setNotice({ tone: "danger", text: err instanceof Error ? err.message : t("errorGeneric") });
+    } finally {
+      setSendingStock(false);
+    }
+  }
+
+  function stockWarningText(warning: string): string {
+    const [kind, ...rest] = warning.split(":");
+    // Isolated, so a code like "jammer/M" reads left to right inside Arabic text.
+    const sku = `\u2066${rest.join(":")}\u2069`;
+    return t(kind === "unknown" ? "stockWarnUnknown" : "stockWarnShort", { sku });
   }
 
   async function confirmDeleteSale() {
@@ -511,12 +618,12 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
       const res = await fetch(`/api/admin/swim/equipment/${deleteSaleTarget.id}`, {
         method: "DELETE",
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         throw new Error(typeof data.error === "string" && data.error ? data.error : t("errorGeneric"));
       }
       setDeleteSaleTarget(null);
-      await afterMutation(t("deletedSuccess"));
+      await afterMutation(t("deletedSuccess"), data.storeSend);
     } catch (err: unknown) {
       setDeleteSaleTarget(null);
       setNotice({ tone: "danger", text: err instanceof Error ? err.message : t("errorGeneric") });
@@ -853,6 +960,39 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
         </div>
       ) : null}
 
+      {stockPending > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex-1">
+            <Alert tone="warning">{t("stockNotSent", { count: stockPending })}</Alert>
+          </div>
+          <Button variant="secondary" size="sm" disabled={sendingStock} onClick={sendStockAgain}>
+            {t("stockSendAgain")}
+          </Button>
+        </div>
+      ) : null}
+
+      {stockWarnings.length > 0 ? (
+        <div className="flex items-start gap-3">
+          <div className="flex-1">
+            <Alert tone="danger">
+              {stockWarnings.map((warning) => (
+                <div key={warning}>{stockWarningText(warning)}</div>
+              ))}
+            </Alert>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStockWarnings([])}
+            aria-label={t("closeLabel")}
+            className="mt-2 h-7 w-7 inline-flex items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-2)]"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      ) : null}
+
       {/* Period filter */}
       <div className="flex flex-wrap items-end gap-3 p-3 rounded-[14px] border border-[var(--border)] bg-[var(--surface)]/80">
         <div>
@@ -988,8 +1128,7 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
               stats.totalSalesRevenue > 0
                 ? Math.round((stat.revenue / stats.totalSalesRevenue) * 100)
                 : 0;
-            const stock = parsedArt?.meta.stockQty;
-            const alertAt = parsedArt?.meta.minStockAlert ?? 5;
+            const stock = stockByCode.get(code);
 
             return (
               <div
@@ -1048,17 +1187,17 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                 <div className="pt-1 flex items-center justify-between text-[11px] text-[var(--muted)]">
                   <span>{t("marginLabel", { pct: stat.marginPercent })} | {sharePct}%</span>
                   <span>
-                    {stock !== null && stock !== undefined ? (
+                    {stock ? (
                       <span
                         className={
-                          stock === 0
+                          stock.qty === 0
                             ? "text-red-400 font-semibold"
-                            : stock <= alertAt
+                            : stock.low
                             ? "text-amber-400 font-semibold"
                             : ""
                         }
                       >
-                        {t("stockBadgeShort", { count: stock })}
+                        {t("stockBadgeShort", { count: stock.qty })}
                       </span>
                     ) : (
                       t("costLabel", { amount: formatDA(stat.cost) })
@@ -1698,6 +1837,7 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                     const stock = parsed?.meta.stockQty;
                     const alertAt = parsed?.meta.minStockAlert ?? 5;
                     const sizes = parsed?.meta.sizes || [];
+                    const shopSizes = shopArticles.get(article.code);
                     const margin =
                       article.defaultSellPrice > 0
                         ? Math.round(
@@ -1747,7 +1887,14 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                           ) : null}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          {stock !== null && stock !== undefined ? (
+                          {shopSizes ? (
+                            <ShopStockCell
+                              sizes={shopSizes}
+                              reachable={storeStock !== null}
+                              alertAt={alertAt}
+                              t={t}
+                            />
+                          ) : stock !== null && stock !== undefined ? (
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
@@ -1840,6 +1987,7 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
       {articleModal ? (
         <ArticleFormModal
           existing={articleModal.article}
+          storeOn={storeStock !== undefined}
           onClose={() => setArticleModal(null)}
           onSaved={async (message) => {
             setArticleModal(null);
@@ -1856,10 +2004,11 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
           members={members}
           existing={saleModal.mode === "edit" ? saleModal.sale : null}
           prefill={saleModal.mode === "create" ? saleModal.prefill : null}
+          storeStock={storeStock}
           onClose={() => setSaleModal(null)}
-          onSaved={async (message) => {
+          onSaved={async (message, send) => {
             setSaleModal(null);
-            await afterMutation(message);
+            await afterMutation(message, send);
           }}
           t={t}
         />

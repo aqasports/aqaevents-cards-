@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { formatArticleDescription, parseArticleDescription } from "@/lib/swim-equipment-utils";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -47,13 +48,22 @@ export async function PATCH(
     }
 
     const data = parsed.data;
+
+    // The online shop link is not a field of the article form: a text that does not mention it
+    // keeps it, or the shop and the ERP would each count this article's stock.
+    let description = data.description?.trim() || null;
+    if (parseArticleDescription(existing.description, existing.code).meta.inStore) {
+      const sent = parseArticleDescription(description, existing.code);
+      if (sent.meta.inStore === undefined) {
+        description = formatArticleDescription({ ...sent.meta, inStore: true }, sent.cleanDescription);
+      }
+    }
+
     const article = await prisma.swimEquipmentArticle.update({
       where: { id: articleId },
       data: {
         ...(data.name !== undefined && { name: data.name.trim() }),
-        ...(data.description !== undefined && {
-          description: data.description?.trim() || null,
-        }),
+        ...(data.description !== undefined && { description }),
         ...(data.defaultSellPrice !== undefined && {
           defaultSellPrice: data.defaultSellPrice,
         }),

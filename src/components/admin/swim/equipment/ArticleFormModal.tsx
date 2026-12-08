@@ -20,12 +20,14 @@ import type { CatalogArticle, TranslateFn } from "./types";
 
 interface ArticleFormModalProps {
   existing?: CatalogArticle | null;
+  /** The online shop is connected: it counts the stock of the articles sold there. */
+  storeOn?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
   t: TranslateFn;
 }
 
-export function ArticleFormModal({ existing, onClose, onSaved, t }: ArticleFormModalProps) {
+export function ArticleFormModal({ existing, storeOn, onClose, onSaved, t }: ArticleFormModalProps) {
   const formId = useId();
   const isEdit = Boolean(existing);
 
@@ -63,6 +65,8 @@ export function ArticleFormModal({ existing, onClose, onSaved, t }: ArticleFormM
   const [active, setActive] = useState(existing?.active ?? true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const countedByShop = Boolean(storeOn && parsedExisting?.meta.inStore);
 
   const sellValue = parseIntegerInput(sellPrice);
   const costValue = parseIntegerInput(costPrice);
@@ -119,6 +123,7 @@ export function ArticleFormModal({ existing, onClose, onSaved, t }: ArticleFormM
         minStockAlert: minAlertValue,
         sizes: selectedSizes,
         sku: sku.trim() || null,
+        inStore: parsedExisting?.meta.inStore,
       },
       description
     );
@@ -378,34 +383,41 @@ export function ArticleFormModal({ existing, onClose, onSaved, t }: ArticleFormM
 
         {/* Inventory & Stock Section */}
         <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)]/40 space-y-3">
-          <label className="flex items-center gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={trackStock}
-              onChange={(e) => setTrackStock(e.target.checked)}
-              className="w-4 h-4 rounded accent-sky-500"
-            />
-            <span className="text-xs font-semibold text-[var(--foreground)]">
-              {t("trackStockToggle")}
-            </span>
-          </label>
+          {countedByShop ? (
+            <p className="text-xs font-semibold text-[var(--foreground)]">{t("shopCounted")}</p>
+          ) : (
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={trackStock}
+                onChange={(e) => setTrackStock(e.target.checked)}
+                className="w-4 h-4 rounded accent-sky-500"
+              />
+              <span className="text-xs font-semibold text-[var(--foreground)]">
+                {t("trackStockToggle")}
+              </span>
+            </label>
+          )}
 
-          {trackStock ? (
+          {/* The alert number stays for a shop article: the desk warns per size with it. */}
+          {countedByShop || trackStock ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor={`${formId}-stock`} className={LABEL_CLASS}>
-                  {t("inputStockQty")}
-                </label>
-                <input
-                  id={`${formId}-stock`}
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  value={stockQty}
-                  onChange={(e) => setStockQty(e.target.value.replace(/[^\d]/g, ""))}
-                  className={`${FIELD_CLASS} font-mono text-end`}
-                />
-              </div>
+              {countedByShop ? null : (
+                <div>
+                  <label htmlFor={`${formId}-stock`} className={LABEL_CLASS}>
+                    {t("inputStockQty")}
+                  </label>
+                  <input
+                    id={`${formId}-stock`}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={stockQty}
+                    onChange={(e) => setStockQty(e.target.value.replace(/[^\d]/g, ""))}
+                    className={`${FIELD_CLASS} font-mono text-end`}
+                  />
+                </div>
+              )}
               <div>
                 <label htmlFor={`${formId}-min-stock`} className={LABEL_CLASS}>
                   {t("inputMinStockAlert")}

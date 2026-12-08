@@ -45,3 +45,25 @@ describe("swim equipment stock", () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe("swim equipment stock of an item the online shop counts", () => {
+  const jammer = { id: "a3", code: "jammer", description: '[CAT_META_START]{"inStore":true,"stockQty":5}[CAT_META_END]' };
+
+  it("is left alone when the shop is connected", async () => {
+    vi.stubEnv("STORE_API_URL", "http://shop.test:9000");
+    vi.stubEnv("STORE_API_KEY", "sk_test");
+    const { tx, update } = makeTx([jammer]);
+    await decrementArticleStocks(tx, [{ article: "jammer", quantity: 2 }]);
+    expect(update).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it("is counted here as before when no shop is connected", async () => {
+    vi.stubEnv("STORE_API_URL", "");
+    const { tx, update } = makeTx([jammer]);
+    await decrementArticleStocks(tx, [{ article: "jammer", quantity: 2 }]);
+    const desc = update.mock.calls[0][0].data.description;
+    expect(parseArticleDescription(desc, "jammer").meta).toMatchObject({ stockQty: 3, inStore: true });
+    vi.unstubAllEnvs();
+  });
+});

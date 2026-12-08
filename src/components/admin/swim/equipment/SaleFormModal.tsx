@@ -16,6 +16,8 @@ import {
   type SaleFulfillmentStatus,
   type SalePaymentMethod,
   saleDateKey,
+  sizeLevels,
+  type StockLevel,
   toDateInputValue,
 } from "@/lib/swim-equipment-utils";
 import {
@@ -24,6 +26,7 @@ import {
   PHONE_REGEX,
 } from "@/lib/swim-equipment-validation";
 import { resolveFormulaTier } from "@/lib/swim-perks";
+import type { StockSend } from "@/lib/store-stock";
 import { FIELD_CLASS, LABEL_CLASS, ModalShell } from "./ModalShell";
 import type {
   CatalogArticle,
@@ -40,8 +43,10 @@ interface SaleFormModalProps {
   members?: SwimMemberForStore[];
   existing?: EquipmentSaleItem | null;
   prefill?: SalePrefill | null;
+  /** The online shop's counts: undefined when not connected, null when it cannot be reached. */
+  storeStock?: StockLevel[] | null;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, send?: StockSend) => void;
   t: TranslateFn;
 }
 
@@ -75,6 +80,7 @@ export function SaleFormModal({
   members = [],
   existing,
   prefill,
+  storeStock,
   onClose,
   onSaved,
   t,
@@ -124,14 +130,23 @@ export function SaleFormModal({
     return map;
   }, [selectableArticles]);
 
+  /** The sizes of an article the connected shop counts, or null for a pool-only one. */
+  function shopSizesOf(code: string): string[] | null {
+    const meta = parsedArticleMap.get(code)?.meta;
+    return storeStock !== undefined && meta?.inStore ? meta.sizes || [] : null;
+  }
+
+  /** Keeps a wanted size when the article allows it, else takes its only size, else none. */
+  function sizeFor(code: string, size?: string | null): string {
+    const wanted = size?.trim() || "";
+    const shopSizes = shopSizesOf(code);
+    if (wanted && (!shopSizes || shopSizes.includes(wanted))) return wanted;
+    const sizes = parsedArticleMap.get(code)?.meta.sizes;
+    return sizes && sizes.length === 1 ? sizes[0] : "";
+  }
+
   function createCartLine(article: CatalogArticle, size?: string | null): CartLine {
-    const parsedMeta = parsedArticleMap.get(article.code)?.meta;
-    const defaultSize =
-      size && size.trim()
-        ? size.trim()
-        : parsedMeta?.sizes && parsedMeta.sizes.length === 1
-        ? parsedMeta.sizes[0]
-        : "";
+    const defaultSize = sizeFor(article.code, size);
     return {
       key: makeLineKey(),
       articleCode: article.code,
@@ -293,12 +308,12 @@ export function SaleFormModal({
     });
   }, [selectableArticles, parsedArticleMap, catalogCategoryFilter, catalogSearch]);
 
-  const hasTrackedStockInCart = useMemo(() => {
-    return cartLines.some((line) => {
-      const meta = parsedArticleMap.get(line.articleCode)?.meta;
-      return meta?.stockQty !== null && meta?.stockQty !== undefined;
-    });
-  }, [cartLines, parsedArticleMap]);
+  // The tick box is about the ERP's own numbers. The shop's stock is lowered either way.
+  const hasTrackedStockInCart = cartLines.some((line) => {
+    const meta = parsedArticleMap.get(line.articleCode)?.meta;
+    return !shopSizesOf(line.articleCode) && meta?.stockQty !== null && meta?.stockQty !== undefined;
+  });
+  const hasShopItemInCart = cartLines.some((line) => shopSizesOf(line.articleCode));
 
   // Financial live calculations
   const totals = useMemo(() => {
@@ -381,6 +396,8 @@ export function SaleFormModal({
             ? {
                 ...line,
                 articleCode: article.code,
+                ...(article.code !== line.articleCode &&
+                  shopSizesOf(article.code) && { size: sizeFor(article.code, line.size) }),
                 sellPrice: String(article.defaultSellPrice),
                 costPrice: String(article.defaultCostPrice),
               }
@@ -420,6 +437,7 @@ export function SaleFormModal({
         if (line.key !== key) return line;
         const updated = { ...line, ...patch };
         if (patch.articleCode && patch.articleCode !== line.articleCode) {
+          if (shopSizesOf(patch.articleCode)) updated.size = sizeFor(patch.articleCode, line.size);
           const art = articleByCode.get(patch.articleCode);
           if (art) {
             updated.sellPrice =
@@ -543,6 +561,16 @@ export function SaleFormModal({
         setError(t("errQuantityInvalid", { max: MAX_SALE_QUANTITY }));
         return;
       }
+      // The server rules this too; here it is said in the person's language. An edited sale keeps
+      // its article's size as it was, or any size if it was sold before the article joined the shop.
+      const shopSizes = shopSizesOf(line.articleCode);
+      const asBefore =
+        existing?.article === line.articleCode &&
+        (!parsedExisting?.meta.storeStock || line.size === (parsedExisting.meta.size || ""));
+      if (shopSizes && !asBefore && !shopSizes.includes(line.size)) {
+        setError(t("errShopSize"));
+        return;
+      }
 
       validatedLines.push({
         articleCode: line.articleCode,
@@ -588,6 +616,7 @@ export function SaleFormModal({
 
       const encodedNotes = formatSaleNotes(
         {
+          ...parsedExisting?.meta,
           size: line.size || null,
           paymentMethod,
           saleStatus,
@@ -634,19 +663,19 @@ export function SaleFormModal({
         }
       );
 
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         throw new Error(
           typeof data.error === "string" && data.error ? data.error : t("errorGeneric")
         );
       }
 
       if (isEdit) {
-        onSaved(t("saleUpdatedSuccess"));
+        onSaved(t("saleUpdatedSuccess"), data.storeSend);
       } else if (isBatch) {
-        onSaved(t("batchCreatedSuccess", { count: payloads.length }));
+        onSaved(t("batchCreatedSuccess", { count: payloads.length }), data.storeSend);
       } else {
-        onSaved(t("createdSuccess"));
+        onSaved(t("createdSuccess"), data.storeSend);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : t("errorGeneric"));
@@ -993,7 +1022,15 @@ export function SaleFormModal({
                   .reduce((s, l) => s + (parseIntegerInput(l.quantity) ?? 0), 0);
                 const selected = selectedQty > 0;
                 const parsed = parsedArticleMap.get(article.code);
-                const stock = parsed?.meta.stockQty;
+                const shopSizes = shopSizesOf(article.code);
+                const stock = !shopSizes
+                  ? parsed?.meta.stockQty
+                  : storeStock
+                  ? sizeLevels(article.code, shopSizes, storeStock).reduce(
+                      (sum, s) => sum + (s.level?.stocked ?? 0),
+                      0
+                    )
+                  : null;
                 const alertAt = parsed?.meta.minStockAlert ?? 5;
 
                 return (
@@ -1061,7 +1098,12 @@ export function SaleFormModal({
                 const parsedArt = parsedArticleMap.get(line.articleCode);
                 const artSizes = parsedArt?.meta.sizes || [];
                 const sizeChoices = Array.from(
-                  new Set([...artSizes, ...EQUIPMENT_SIZES, ...(line.size ? [line.size] : [])])
+                  new Set([
+                    ...artSizes,
+                    // A shop item is sold in its own sizes only.
+                    ...(shopSizesOf(line.articleCode) ? [] : EQUIPMENT_SIZES),
+                    ...(line.size ? [line.size] : []),
+                  ])
                 );
                 const lineQty = parseIntegerInput(line.quantity) ?? 0;
                 const lineSell = parseIntegerInput(line.sellPrice) ?? 0;
@@ -1305,6 +1347,10 @@ export function SaleFormModal({
               className={FIELD_CLASS}
             />
           </div>
+
+          {hasShopItemInCart ? (
+            <p className="text-xs text-[var(--muted)]">{t("shopAlwaysLowered")}</p>
+          ) : null}
 
           {!isEdit && hasTrackedStockInCart ? (
             <label className="flex items-center gap-2 cursor-pointer">

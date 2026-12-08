@@ -315,3 +315,14 @@ describe("online order keys in the sale notes", () => {
     expect(filterSales(sales, { from: "2027-01-01" })).toHaveLength(0);
   });
 });
+
+describe("articles counted by the online shop", () => {
+  it("keeps the shop flag through parse and format, on or off", () => {
+    for (const inStore of [true, false]) {
+      const text = formatArticleDescription({ inStore }, "words");
+      expect(parseArticleDescription(text, "cap").meta.inStore).toBe(inStore);
+    }
+    expect(parseArticleDescription("words", "cap").meta.inStore).toBeUndefined();
+    expect(formatArticleDescription({}, "words")).toBe("words");
+  });
+});

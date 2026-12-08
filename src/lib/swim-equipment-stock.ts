@@ -1,4 +1,5 @@
 import type { prisma } from "@/lib/prisma";
+import { storeConfigured } from "@/lib/store-api";
 import {
   formatArticleDescription,
   parseArticleDescription,
@@ -10,6 +11,7 @@ type ArticleStockClient = Pick<typeof prisma, "swimEquipmentArticle">;
  * Applies stock movements to catalog articles that track stock (`stockQty` in the article
  * metadata). Articles without tracked stock are left untouched, and stock never goes below 0.
  * Used for pool sales. AQA Store orders do not move this stock: the store holds its own.
+ * An article the connected online shop counts is left untouched too (see store-stock.ts).
  */
 export async function adjustArticleStocks(
   tx: ArticleStockClient,
@@ -33,6 +35,7 @@ export async function adjustArticleStocks(
     if (movedQty <= 0) continue;
     const parsed = parseArticleDescription(art.description, art.code);
     if (parsed.meta.stockQty === null || parsed.meta.stockQty === undefined) continue;
+    if (parsed.meta.inStore && storeConfigured()) continue;
 
     const nextStock =
       direction === "decrement"

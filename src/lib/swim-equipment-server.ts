@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { storeConfigured } from "@/lib/store-api";
+import { saleStock, type HoldLine, type SaleRow } from "@/lib/store-stock";
 import { resolveSoldAtDate, type SaleInput } from "@/lib/swim-equipment-validation";
 
 export interface PreparedSaleWrite {
@@ -14,27 +16,31 @@ export interface PreparedSaleWrite {
 }
 
 export type PrepareSaleResult =
-  | { ok: true; data: PreparedSaleWrite }
+  | { ok: true; data: PreparedSaleWrite; lines: HoldLine[] | null }
   | { ok: false; status: number; error: string };
 
 /**
  * Validates the relations of a sale (article in the catalog, lead exists) and builds the
  * Prisma payload. Shared by the create and update routes.
+ * `lines` is what to tell the online shop once the sale is written, or null.
  *
- * `currentArticleCode` allows an existing sale to keep a legacy or since-deactivated article
- * code unchanged while it is edited.
+ * `before` is the sale being edited. It may keep a legacy or since-deactivated article code
+ * unchanged.
  */
 export async function prepareSaleWrite(
   input: SaleInput,
-  options: { currentArticleCode?: string } = {}
+  { before = null }: { before?: SaleRow | null } = {}
 ): Promise<PrepareSaleResult> {
-  const keepsCurrentArticle = options.currentArticleCode === input.article;
+  const keepsCurrentArticle = before?.article === input.article;
+  const article =
+    !keepsCurrentArticle || storeConfigured()
+      ? await prisma.swimEquipmentArticle.findUnique({
+          where: { code: input.article },
+          select: { code: true, active: true, description: true },
+        })
+      : null;
 
   if (!keepsCurrentArticle) {
-    const article = await prisma.swimEquipmentArticle.findUnique({
-      where: { code: input.article },
-      select: { active: true },
-    });
     if (!article) {
       return { ok: false, status: 400, error: "This article does not exist in the catalog" };
     }
@@ -53,18 +59,19 @@ export async function prepareSaleWrite(
     }
   }
 
-  return {
-    ok: true,
-    data: {
-      article: input.article,
-      clientName: input.clientName,
-      clientPhone: input.clientPhone ?? "",
-      leadId: input.leadId ?? null,
-      sellPrice: input.sellPrice,
-      costPrice: input.costPrice,
-      quantity: input.quantity,
-      notes: input.notes ?? null,
-      soldAt: resolveSoldAtDate(input.soldAt) ?? new Date(),
-    },
+  const data: PreparedSaleWrite = {
+    article: input.article,
+    clientName: input.clientName,
+    clientPhone: input.clientPhone ?? "",
+    leadId: input.leadId ?? null,
+    sellPrice: input.sellPrice,
+    costPrice: input.costPrice,
+    quantity: input.quantity,
+    notes: input.notes ?? null,
+    soldAt: resolveSoldAtDate(input.soldAt) ?? new Date(),
   };
+  const stock = saleStock(before, data, article);
+  if (!stock.ok) return { ok: false, status: 400, error: stock.error };
+
+  return { ok: true, data: { ...data, notes: stock.notes }, lines: stock.lines };
 }

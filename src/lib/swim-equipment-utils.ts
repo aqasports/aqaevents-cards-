@@ -97,6 +97,30 @@ export interface CatalogArticleMetadata {
   minStockAlert?: number;
   sizes?: string[];
   sku?: string | null;
+  /** The online shop counts this article's stock, per size, under `<code>/<size>`. */
+  inStore?: boolean;
+}
+
+/** The shop's count of one size. `reserved` is promised to online orders. */
+export interface StockLevel {
+  sku: string;
+  stocked: number;
+  reserved: number;
+  available: number;
+}
+
+/** An article's sizes with the shop's count of each. A size only the shop knows is listed too. */
+export function sizeLevels(
+  code: string,
+  sizes: string[],
+  stock: StockLevel[]
+): Array<{ size: string; level?: StockLevel }> {
+  const prefix = `${code}/`;
+  const inShop = stock.filter((l) => l.sku.startsWith(prefix)).map((l) => l.sku.slice(prefix.length));
+  return Array.from(new Set([...sizes, ...inShop])).map((size) => ({
+    size,
+    level: stock.find((l) => l.sku === prefix + size),
+  }));
 }
 
 export interface ParsedArticleDescription {
@@ -525,6 +549,7 @@ export function parseArticleDescription(
         minStockAlert,
         sizes,
         sku: typeof raw.sku === "string" && raw.sku.trim() ? raw.sku.trim() : null,
+        ...(typeof raw.inStore === "boolean" && { inStore: raw.inStore }),
       },
       cleanDescription,
     };
@@ -552,6 +577,7 @@ export function formatArticleDescription(
   if (meta.sku && meta.sku.trim()) {
     compact.sku = meta.sku.trim();
   }
+  if (typeof meta.inStore === "boolean") compact.inStore = meta.inStore;
 
   const cleanText = cleanDescription?.trim() || "";
   const hasMeta = Object.keys(compact).length > 0;

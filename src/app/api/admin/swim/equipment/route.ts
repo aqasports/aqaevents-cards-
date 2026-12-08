@@ -3,8 +3,10 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { saleMoneyDate } from "@/lib/sale-money";
+import { storeConfigured } from "@/lib/store-api";
+import { queueStockHold, sendAfterSave, shopStock } from "@/lib/store-stock";
 import { aggregateSalesStats } from "@/lib/swim-equipment";
-import { prepareSaleWrite, type PreparedSaleWrite } from "@/lib/swim-equipment-server";
+import { prepareSaleWrite, type PrepareSaleResult } from "@/lib/swim-equipment-server";
 import { decrementArticleStocks } from "@/lib/swim-equipment-stock";
 import {
   BatchSaleInputSchema,
@@ -30,7 +32,8 @@ function parseRangeBound(value: string | null, endOfDay: boolean): Date | null |
 /**
  * GET: list sales (newest first) with aggregated profit stats.
  * Pass `include=articles` to receive the catalog in the same response, so the desk loads
- * with a single request instead of two.
+ * with a single request instead of two. With the online shop connected it also carries the
+ * shop's counts (`storeStock`) and how many sales still wait to be sent (`stockPending`).
  */
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAdminSession();
@@ -78,6 +81,7 @@ export async function GET(request: NextRequest) {
       sales,
       stats,
       ...(articles ? { articles } : {}),
+      ...(articles && storeConfigured() ? await shopStock(articles) : {}),
     });
   } catch (err: unknown) {
     logger.error("GET swim equipment sales error:", err);
@@ -115,28 +119,31 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      const preparedItems: PreparedSaleWrite[] = [];
+      const preparedItems: Extract<PrepareSaleResult, { ok: true }>[] = [];
       for (const item of parsed.data.items) {
         const prepared = await prepareSaleWrite(item);
         if (!prepared.ok) {
           return NextResponse.json({ error: prepared.error }, { status: prepared.status });
         }
-        preparedItems.push(prepared.data);
+        preparedItems.push(prepared);
       }
 
       const createdSales = await prisma.$transaction(async (tx) => {
         const rows = [];
-        for (const data of preparedItems) {
-          rows.push(await tx.swimEquipmentSale.create({ data }));
+        for (const { data, lines } of preparedItems) {
+          const row = await tx.swimEquipmentSale.create({ data });
+          if (lines) await queueStockHold(tx, row.id, lines);
+          rows.push(row);
         }
         if (parsed.data.decrementStock) {
-          await decrementArticleStocks(tx, preparedItems);
+          await decrementArticleStocks(tx, preparedItems.map((item) => item.data));
         }
         return rows;
       });
 
+      const sent = await sendAfterSave(...preparedItems.map((item) => item.lines));
       return NextResponse.json(
-        { sales: createdSales, count: createdSales.length },
+        { sales: createdSales, count: createdSales.length, ...sent },
         { status: 201 }
       );
     } catch (err: unknown) {
@@ -167,15 +174,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: prepared.error }, { status: prepared.status });
     }
 
-    const sale = shouldDecrementStock
-      ? await prisma.$transaction(async (tx) => {
-          const created = await tx.swimEquipmentSale.create({ data: prepared.data });
-          await decrementArticleStocks(tx, [prepared.data]);
-          return created;
-        })
-      : await prisma.swimEquipmentSale.create({ data: prepared.data });
+    const { data, lines } = prepared;
+    const sale =
+      shouldDecrementStock || lines
+        ? await prisma.$transaction(async (tx) => {
+            const created = await tx.swimEquipmentSale.create({ data });
+            if (shouldDecrementStock) await decrementArticleStocks(tx, [data]);
+            if (lines) await queueStockHold(tx, created.id, lines);
+            return created;
+          })
+        : await prisma.swimEquipmentSale.create({ data });
 
-    return NextResponse.json(sale, { status: 201 });
+    return NextResponse.json({ ...sale, ...(await sendAfterSave(lines)) }, { status: 201 });
   } catch (err: unknown) {
     logger.error("POST swim equipment sale error:", err);
     return NextResponse.json(

@@ -3,6 +3,7 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { isStoreOrderSale } from "@/lib/sale-money";
+import { holdAfterSave, queueStockHold, sendAfterSave } from "@/lib/store-stock";
 import { prepareSaleWrite } from "@/lib/swim-equipment-server";
 import { firstValidationMessage, SaleInputSchema } from "@/lib/swim-equipment-validation";
 
@@ -43,7 +44,7 @@ export async function PATCH(
   try {
     const existing = await prisma.swimEquipmentSale.findUnique({
       where: { id },
-      select: { id: true, article: true, notes: true },
+      select: { id: true, article: true, quantity: true, notes: true },
     });
 
     if (!existing) {
@@ -53,19 +54,21 @@ export async function PATCH(
       return NextResponse.json({ error: STORE_ROW_ERROR }, { status: 409 });
     }
 
-    const prepared = await prepareSaleWrite(parsed.data, {
-      currentArticleCode: existing.article,
-    });
+    const prepared = await prepareSaleWrite(parsed.data, { before: existing });
     if (!prepared.ok) {
       return NextResponse.json({ error: prepared.error }, { status: prepared.status });
     }
 
-    const sale = await prisma.swimEquipmentSale.update({
-      where: { id },
-      data: prepared.data,
-    });
+    const { data, lines } = prepared;
+    const sale = lines
+      ? await prisma.$transaction(async (tx) => {
+          const updated = await tx.swimEquipmentSale.update({ where: { id }, data });
+          await queueStockHold(tx, id, lines);
+          return updated;
+        })
+      : await prisma.swimEquipmentSale.update({ where: { id }, data });
 
-    return NextResponse.json(sale);
+    return NextResponse.json({ ...sale, ...(await sendAfterSave(lines)) });
   } catch (err: unknown) {
     logger.error("PATCH swim equipment sale error:", err);
     return NextResponse.json(
@@ -100,9 +103,17 @@ export async function DELETE(
       return NextResponse.json({ error: STORE_ROW_ERROR }, { status: 409 });
     }
 
-    await prisma.swimEquipmentSale.delete({ where: { id } });
+    const lines = holdAfterSave(existing, null, null);
+    if (lines) {
+      await prisma.$transaction(async (tx) => {
+        await tx.swimEquipmentSale.delete({ where: { id } });
+        await queueStockHold(tx, id, lines);
+      });
+    } else {
+      await prisma.swimEquipmentSale.delete({ where: { id } });
+    }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, ...(await sendAfterSave(lines)) });
   } catch (err: unknown) {
     logger.error("DELETE swim equipment sale error:", err);
     return NextResponse.json(
