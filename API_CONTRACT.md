@@ -15,7 +15,7 @@ Bump this value in `src/middleware.ts` (`API_CONTRACT_VERSION`) when a breaking 
 | **flutter-app** | Flutter mobile app | NextAuth session cookie (set via `/api/auth/callback/credentials`) | Explicit endpoint list in `flutter-app/lib/core/api/endpoints.dart` |
 | **electron-admin** | Electron desktop shell | Injects `X-Admin-App-Token` header via `webRequest.onBeforeSendHeaders` | Chromium shell over `https://aqasports.com/admin` — no independent `fetch()` calls; inherits all admin routes from next-admin |
 | **admin-app** | Capacitor (WebView) shell | Injects `X-Admin-App-Token` header via `capacitor.config.js` | WebView over `https://aqasports.com/admin` — same as electron-admin, not an independent API client |
-| **aqa-store** | Medusa v2 server (AQA Store e-commerce) | HMAC signature with `STORE_WEBHOOK_SECRET` (`X-AQA-Timestamp`, `X-AQA-Signature`) | Server-to-server only. Pushes order events and reads swim catalog stock every 30 minutes |
+| **aqa-store** | Medusa v2 server (AQA Store e-commerce) | HMAC signature with `STORE_WEBHOOK_SECRET` (`X-AQA-Timestamp`, `X-AQA-Signature`) | Server-to-server only. Pushes order messages |
 
 > **Note on electron-admin and admin-app:** Both are thin shell wrappers that load the Next.js web admin in an embedded browser. They do not make independent `fetch()` calls to the API. Their only unique behaviour is injecting the `X-Admin-App-Token` header (enforced by middleware when `ENFORCE_ADMIN_APP=true`). Every API route they hit is the same route the next-admin web app hits.
 
@@ -354,10 +354,27 @@ Server-to-server routes for other AQA systems. Not covered by `middleware.ts`; e
 
 | Path | Method | Auth | Request | Response | Callers |
 |---|---|---|---|---|---|
-| `/api/integrations/store/events` | POST | store_hmac | `{ id, type: "order.placed" \| "order.shipped" \| "order.completed" \| "order.canceled", resource_id, created_at, data: { order_id, number, payment: { method: "cod" \| "chargily" }, customer: { first_name, last_name, phone, email }, delivery: { wilaya: { name, number }, commune }, items: [{ sku, title, variant, quantity, unit_price }] } }` | `{ ok, duplicate, salesCreated, salesUpdated, unmatchedSkus, clientId }`; `{ ignored: true }` for other types; 401 bad signature; 503 not configured | aqa-store |
-| `/api/integrations/store/stock` | GET | store_hmac (signed over an empty body) | — | `{ items: [{ sku, code, quantity }] }` (active swim articles with tracked stock; `sku` is the article SKU or its code, lowercased) | aqa-store |
+| `/api/integrations/store/events` | POST | store_hmac | `{ id: "<order_id>:<ms>", type: "order.placed" \| "order.confirmed" \| "order.shipped" \| "order.delivered" \| "order.paid" \| "order.returned" \| "order.canceled", created_at, data: OrderSnapshot }` | `{ ok, duplicate, salesCreated, salesUpdated, unmatchedSkus: string[], clientId }`; `{ ignored: true }` for other types; 400 invalid payload; 401 bad signature; 503 not configured | aqa-store |
 
-Store events are applied in one transaction and recorded once in `AuditLog` (`action = "STORE_EVENT"`, `target = event id`), so redelivered events change nothing. `order.placed` creates one `SwimEquipmentSale` per item whose SKU matches a catalog article (the store may append `/<size>`), with `bundleId = "store:<order_id>"`, payment `cash` / status `reserved` for cash on delivery or `card` / `paid_pending` for Chargily, lowers stock, and finds or creates the CRM `Client` by phone (`leadSource = "aqa_store"`). `order.completed` sets those sales to `paid_delivered`; `order.canceled` flags them `ANNULE` and restocks; `order.shipped` is recorded only.
+`OrderSnapshot` is the whole order at the moment the message was built:
+
+```
+{ order_id, number, state: "placed" | "confirmed" | "shipped" | "delivered" | "returned" | "canceled",
+  snapshot_at, placed_at, currency: "dzd", payment: { method: "cod" },
+  customer: { first_name, last_name, phone, email },
+  delivery: { method: "home" | "desk" | null, wilaya: { number, name } | null, commune, address },
+  note, tracking_number,
+  items: [{ id, sku, title, variant, quantity, unit_price, list_unit_price }],
+  totals: { items, delivery, total },
+  received: { amount, at } | null, returned: { at, fee } | null, member_discount,
+  history: { confirmed_at, shipped_at, delivered_at, canceled_at } }
+```
+
+`data.state` decides what is written, not `type`. `unit_price` is what the customer pays, `list_unit_price` the price before a member discount. Amounts are in dinars.
+
+Each message is applied in one serializable transaction and recorded in `AuditLog` (`action = "STORE_EVENT"`, `target = "<order_id>:<snapshot_at in ms>"`). A snapshot that is not newer than the last one recorded for that order answers `duplicate: true` and changes nothing. A newer one replaces the order's `SwimEquipmentSale` rows (`bundleId = "store:<order_id>"`), keeping each row's earlier cost price: one row per item whose SKU matches a catalog article, switched-off ones included (the store may append `/<size>`). Article stock is never changed. The CRM `Client` is found or created by phone (`leadSource = "aqa_store"`). An item with no matching article gets no row and is listed in `unmatchedSkus`: create the article, then send the order again from the store.
+
+An online order counts as money only once the courier has paid (`received`): until then its rows are `reserved`; after that they are `paid_delivered`, dated `received.at`, with the received amount split over the rows. A returned or canceled order counts nothing, and a return fee is counted as a store expense on `returned.at`. `PATCH` and `DELETE /api/admin/swim/equipment/[id]` answer 409 for these rows, and the `from` / `to` filter of `GET /api/admin/swim/equipment` uses the date the money was received.
 
 ---
 

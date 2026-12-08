@@ -275,3 +275,43 @@ describe("catalog description metadata helpers", () => {
     expect(parsed.cleanDescription).toBe("Tissu resistant au chlore");
   });
 });
+
+describe("online order keys in the sale notes", () => {
+  const meta = {
+    bundleId: "store:o1",
+    saleStatus: "reserved" as const,
+    storeState: "returned" as const,
+    storeItemId: "ordli_1",
+    receivedDA: 4700,
+    receivedAt: "2027-01-03T09:00:00Z",
+    returnFeeDA: 300,
+    returnedAt: "2027-01-05T09:00:00Z",
+    storeStock: true,
+  };
+
+  it("parse then format keeps every key, so the next save erases nothing", () => {
+    const parsed = parseSaleNotes(formatSaleNotes(meta, "AQA Store #9"));
+    expect(parsed.meta).toMatchObject(meta);
+    expect(parseSaleNotes(formatSaleNotes(parsed.meta, parsed.userNotes))).toEqual(parsed);
+  });
+
+  it("keeps 0 and false, which are answers, not gaps", () => {
+    const parsed = parseSaleNotes(formatSaleNotes({ receivedDA: 0, returnFeeDA: 0, storeStock: false }));
+    expect(parsed.meta).toMatchObject({ receivedDA: 0, returnFeeDA: 0, storeStock: false });
+  });
+
+  it("leaves the keys out of a pool sale and drops unreadable values", () => {
+    expect(parseSaleNotes(formatSaleNotes({ size: "M" })).meta.receivedDA).toBeUndefined();
+    const bad = parseSaleNotes('[SALE_META_START]{"storeState":"lost","receivedDA":"12","storeStock":"yes"}[SALE_META_END]');
+    expect(bad.meta.storeState).toBeUndefined();
+    expect(bad.meta.receivedDA).toBeUndefined();
+    expect(bad.meta.storeStock).toBeUndefined();
+  });
+
+  it("filters a period on the date the caller gives", () => {
+    const sales = [{ id: "1", article: "cap", clientName: "A", clientPhone: "", soldAt: "2026-12-01T10:00:00Z" }];
+    const dateOf = () => "2027-01-03T09:00:00Z";
+    expect(filterSales(sales, { from: "2027-01-01", dateOf })).toHaveLength(1);
+    expect(filterSales(sales, { from: "2027-01-01" })).toHaveLength(0);
+  });
+});

@@ -8,6 +8,10 @@ import { formatWhatsAppNumber, resolveSwimWhatsApp } from "./swim-whatsapp";
 /** Written into the notes of the gear sales of a canceled AQA Store order. */
 export const STORE_CANCELED_NOTE = "ANNULE (commande AQA Store annulee)";
 
+/** Where an AQA Store order stands, as the store sends it. */
+export const STORE_ORDER_STATES = ["placed", "confirmed", "shipped", "delivered", "returned", "canceled"] as const;
+export type OrderState = (typeof STORE_ORDER_STATES)[number];
+
 export type SalePaymentMethod =
   | "cash"
   | "ccp"
@@ -72,6 +76,14 @@ export interface SaleMetadata {
   swimId?: string | null;
   category?: string | null;
   bundleId?: string | null;
+  /** The keys below are written on AQA Store order rows (storeStock: on pool sales). */
+  storeState?: OrderState;
+  storeItemId?: string;
+  receivedDA?: number;
+  receivedAt?: string;
+  returnFeeDA?: number;
+  returnedAt?: string;
+  storeStock?: boolean;
 }
 
 export interface ParsedSaleNotes {
@@ -248,6 +260,8 @@ export interface SaleFilterOptions {
   saleStatus?: string;
   paymentMethod?: string;
   size?: string;
+  /** The date `from` and `to` apply to, when it is not the sale date. */
+  dateOf?: (sale: SaleFilterable) => string | Date;
 }
 
 export type EquipmentLocale = "en" | "fr" | "ar";
@@ -349,6 +363,11 @@ export function cleanSaleNotesDisplay(notes: string | null | undefined): string 
   return notes.replace(SALE_META_GLOBAL_REGEX, "").trim();
 }
 
+const textValue = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+/** A recorded amount. 0 is a real one. */
+const amountValue = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+
 /** Parses structured sale metadata and user notes from `SwimEquipmentSale.notes`. */
 export function parseSaleNotes(notes: string | null | undefined): ParsedSaleNotes {
   const defaults: SaleMetadata = {
@@ -397,6 +416,13 @@ export function parseSaleNotes(notes: string | null | undefined): ParsedSaleNote
         swimId: typeof raw.swimId === "string" && raw.swimId.trim() ? raw.swimId.trim() : null,
         category: typeof raw.category === "string" && raw.category.trim() ? raw.category.trim() : null,
         bundleId: typeof raw.bundleId === "string" && raw.bundleId.trim() ? raw.bundleId.trim() : null,
+        storeState: STORE_ORDER_STATES.find((state) => state === raw.storeState),
+        storeItemId: textValue(raw.storeItemId),
+        receivedDA: amountValue(raw.receivedDA),
+        receivedAt: textValue(raw.receivedAt),
+        returnFeeDA: amountValue(raw.returnFeeDA),
+        returnedAt: textValue(raw.returnedAt),
+        storeStock: typeof raw.storeStock === "boolean" ? raw.storeStock : undefined,
       },
       userNotes,
     };
@@ -428,6 +454,17 @@ export function formatSaleNotes(
   if (meta.swimId && meta.swimId.trim()) compact.swimId = meta.swimId.trim();
   if (meta.category && meta.category.trim()) compact.category = meta.category.trim();
   if (meta.bundleId && meta.bundleId.trim()) compact.bundleId = meta.bundleId.trim();
+  const store = {
+    storeState: meta.storeState,
+    storeItemId: textValue(meta.storeItemId),
+    receivedDA: amountValue(meta.receivedDA),
+    receivedAt: textValue(meta.receivedAt),
+    returnFeeDA: amountValue(meta.returnFeeDA),
+    returnedAt: textValue(meta.returnedAt),
+    storeStock: meta.storeStock,
+  };
+  // Only what was given: 0 and false are kept, an absent key adds no metadata block.
+  for (const [key, value] of Object.entries(store)) if (value !== undefined) compact[key] = value;
 
   const cleanUser = userNotes?.trim() || "";
   const hasMeta = Object.keys(compact).length > 0;
@@ -540,7 +577,7 @@ export function filterSales<T extends SaleFilterable>(sales: T[], options: SaleF
     if (article && sale.article !== article) return false;
 
     if (from || to) {
-      const key = saleDateKey(sale.soldAt);
+      const key = saleDateKey(options.dateOf ? options.dateOf(sale) : sale.soldAt);
       if (!key) return false;
       if (from && key < from) return false;
       if (to && key > to) return false;

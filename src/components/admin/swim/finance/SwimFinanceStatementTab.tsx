@@ -146,7 +146,10 @@ export function SwimFinanceStatementTab(props: { locale: string; inputs: DeptInp
               title={`${t("stBillLines")} / ${categoryLabel(props.locale, cat)}`}
               total={total}
               tone="text-orange-300"
-              lines={report.billLines.filter((l) => l.category === cat)}
+              // A return fee comes from a store order, whose label is only the order.
+              lines={report.billLines
+                .filter((l) => l.category === cat)
+                .map((l) => (l.id.startsWith("return_") ? { ...l, label: `${t("returnFee")} - ${l.label}` } : l))}
               noLines={t("stNoLines")}
               sign="-"
             />

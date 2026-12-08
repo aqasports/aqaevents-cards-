@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cashReportFor, DEPT_KEYS, setCoachMonth, type DeptInputs } from "./aqa-departments";
-import { formatSaleNotes, STORE_CANCELED_NOTE } from "./swim-equipment-utils";
+import { formatSaleNotes, STORE_CANCELED_NOTE, type SaleMetadata } from "./swim-equipment-utils";
 import type { SwimCustomExpense } from "./swim-finance";
 
 const oct = { kind: "month" as const, monthKey: "2026-10" };
@@ -213,5 +213,100 @@ describe("setCoachMonth", () => {
   it("removes the entry when the amount is set to zero", () => {
     const once = setCoachMonth(base, { ...cell, amountDA: 30000 });
     expect(setCoachMonth(once, { ...cell, amountDA: 0 })).toHaveLength(0);
+  });
+});
+
+describe("cashReportFor: pool sales are counted as before online orders", () => {
+  const row = (over: { quantity?: number; notes?: string | null }) => ({
+    sellPrice: 1000,
+    costPrice: 600,
+    quantity: 2,
+    soldAt: "2026-10-10T10:00:00.000Z",
+    notes: null,
+    ...over,
+  });
+  const none: DeptInputs = {
+    members: [],
+    invoices: [],
+    equipmentSales: [
+      row({}),
+      row({ notes: formatSaleNotes({ saleStatus: "paid_pending", bundleId: "bundle_1" }, "") }),
+      row({ quantity: 0 }), // counted as 1 here
+      row({ notes: formatSaleNotes({ saleStatus: "reserved" }, "") }),
+    ],
+    bordereaux: [],
+    sessionExpenses: [],
+    expenses: [],
+  };
+
+  it("paid rows are income on the sale date, reserved rows are pending", () => {
+    const r = cashReportFor(none, oct, ["store"]);
+    expect(r.equipmentSalesDA).toBe(5000);
+    expect(r.equipmentCostDA).toBe(3000);
+    expect(r.billsDA).toBe(0);
+    expect(r.reservedDA).toBe(2000);
+    expect(r.reservedCount).toBe(1);
+    expect(r.months).toEqual([{ monthKey: "2026-10", incomeDA: 5000, expensesDA: 3000, profitDA: 2000 }]);
+  });
+});
+
+describe("cashReportFor: an online order counts only when the courier has paid", () => {
+  const dec = { kind: "month" as const, monthKey: "2026-12" };
+  const jan = { kind: "month" as const, monthKey: "2027-01" };
+  const now = new Date("2027-01-20T00:00:00.000Z");
+  const online = (meta: Partial<SaleMetadata>, userNotes = "AQA Store #9") => ({
+    sellPrice: 2500,
+    costPrice: 1500,
+    quantity: 2,
+    soldAt: "2026-12-01T10:00:00.000Z",
+    notes: formatSaleNotes({ bundleId: "store:o1", ...meta }, userNotes),
+  });
+  const pool = { sellPrice: 1000, costPrice: 600, quantity: 1, soldAt: "2027-01-10T10:00:00.000Z", notes: null };
+  const of = (...equipmentSales: DeptInputs["equipmentSales"]): DeptInputs => ({
+    members: [],
+    invoices: [],
+    equipmentSales,
+    bordereaux: [],
+    sessionExpenses: [],
+    expenses: [],
+  });
+
+  it("puts the received money and its cost in the month it arrived", () => {
+    const paid = online({ storeState: "delivered", receivedDA: 4700, receivedAt: "2027-01-03T09:00:00Z" });
+    expect(cashReportFor(of(paid), jan, ["store"], now)).toMatchObject({ equipmentSalesDA: 4700, equipmentCostDA: 3000 });
+    expect(cashReportFor(of(paid), dec, ["store"], now)).toMatchObject({
+      equipmentSalesDA: 0,
+      equipmentCostDA: 0,
+      reservedDA: 0,
+    });
+    // The pool sale beside it is untouched.
+    expect(cashReportFor(of(paid, pool), jan, ["store"], now)).toMatchObject({
+      equipmentSalesDA: 5700,
+      equipmentCostDA: 3600,
+    });
+  });
+
+  it("keeps an unpaid order pending, delivered or not", () => {
+    for (const waiting of [online({ storeState: "delivered", saleStatus: "reserved" }), online({ storeState: "delivered" })]) {
+      const r = cashReportFor(of(waiting), dec, ["store"], now);
+      expect(r).toMatchObject({ equipmentSalesDA: 0, equipmentCostDA: 0, reservedDA: 5000, reservedCount: 1 });
+    }
+  });
+
+  it("counts a return fee as a Store bill in the month of the return, and nothing else", () => {
+    const back = online(
+      {
+        saleStatus: "reserved",
+        storeState: "returned",
+        returnFeeDA: 300,
+        returnedAt: "2027-01-05T09:00:00Z",
+      },
+      `${STORE_CANCELED_NOTE}\nAQA Store #9`
+    );
+    const r = cashReportFor(of(back), jan, ["store"], now);
+    expect(r).toMatchObject({ billsDA: 300, totalIncomeDA: 0, equipmentCostDA: 0, profitDA: -300 });
+    expect(r.billLines).toEqual([expect.objectContaining({ label: "AQA Store #9", amountDA: 300, monthKey: "2027-01" })]);
+    expect(cashReportFor(of(back), dec, ["store"], now)).toMatchObject({ billsDA: 0, reservedDA: 0 });
+    expect(cashReportFor(of(back), jan, ["events", "sports"], now).billsDA).toBe(0);
   });
 });

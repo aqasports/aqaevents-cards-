@@ -10,6 +10,7 @@ import {
   StatCard,
 } from "@/components/admin/ui";
 import { useTranslations } from "@/lib/i18n";
+import { isStoreOrderOver, isStoreOrderSale, saleMoney, saleMoneyDate } from "@/lib/sale-money";
 import { aggregateSalesStats } from "@/lib/swim-equipment";
 import {
   buildCsv,
@@ -25,6 +26,7 @@ import {
   formatSaleDate,
   formatSaleNotes,
   parseArticleDescription,
+  type ParsedSaleNotes,
   parseSaleNotes,
   SALE_FULFILLMENT_STATUSES,
   SALE_PAYMENT_METHODS,
@@ -235,6 +237,15 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
     return t("statusPaidDelivered");
   }
 
+  /** A returned or canceled online order says so, whatever the row's fulfillment status. */
+  function rowStatus(parsed: ParsedSaleNotes, online: boolean): { label: string; tone: BadgeTone } {
+    if (online && isStoreOrderOver(parsed)) {
+      const label = parsed.meta.storeState === "returned" ? t("statusReturned") : t("statusCanceled");
+      return { label, tone: "danger" };
+    }
+    return { label: saleStatusLabel(parsed.meta.saleStatus), tone: saleStatusTone(parsed.meta.saleStatus) };
+  }
+
   // Derived data
   const articleNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -255,7 +266,7 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
   }
 
   const periodSales = useMemo(
-    () => filterSales(sales, { from: periodFrom, to: periodTo }),
+    () => filterSales(sales, { from: periodFrom, to: periodTo, dateOf: saleMoneyDate }),
     [sales, periodFrom, periodTo]
   );
 
@@ -267,11 +278,16 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
     const bundleSet = new Set<string>();
     for (const s of periodSales) {
       const parsed = parseSaleNotes(s.notes);
-      const rev = s.sellPrice * s.quantity;
+      const money = saleMoney(s);
+      if (!money) {
+        // An online order still on its way is expected money; a returned or canceled one is none.
+        if (!isStoreOrderOver(parsed)) reservedRevenue += s.sellPrice * s.quantity;
+        continue;
+      }
       if (parsed.meta.saleStatus === "reserved") {
-        reservedRevenue += rev;
+        reservedRevenue += money.revenueDA;
       } else {
-        paidRevenue += rev;
+        paidRevenue += money.revenueDA;
       }
       bundleSet.add(parsed.meta.bundleId || s.id);
     }
@@ -315,20 +331,23 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
       articleNames: articleNameMap,
       saleStatus: saleStatusFilter,
       paymentMethod: salePaymentFilter,
+      dateOf: saleMoneyDate,
     });
+    const revenueOf = (sale: EquipmentSaleItem) => saleMoney(sale)?.revenueDA ?? 0;
+    const profitOf = (sale: EquipmentSaleItem) => {
+      const money = saleMoney(sale);
+      return money ? money.revenueDA - money.costDA : 0;
+    };
 
     return [...base].sort((a, b) => {
       if (saleSort === "date_asc") {
         return new Date(a.soldAt).getTime() - new Date(b.soldAt).getTime();
       }
       if (saleSort === "revenue_desc") {
-        return b.sellPrice * b.quantity - a.sellPrice * a.quantity;
+        return revenueOf(b) - revenueOf(a);
       }
       if (saleSort === "profit_desc") {
-        return (
-          (b.sellPrice - b.costPrice) * b.quantity -
-          (a.sellPrice - a.costPrice) * a.quantity
-        );
+        return profitOf(b) - profitOf(a);
       }
       if (saleSort === "qty_desc") {
         return b.quantity - a.quantity;
@@ -747,9 +766,12 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
         t("totalRevenue"),
         t("colProfit"),
         t("inputNotes"),
+        t("colMoneyDate"),
       ],
       filteredSales.map((sale) => {
         const parsed = parseSaleNotes(sale.notes);
+        const online = isStoreOrderSale(sale.notes);
+        const money = saleMoney(sale);
         return [
           formatSaleDate(sale.soldAt, uiLocale),
           articleLabel(sale.article),
@@ -757,13 +779,14 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
           sale.clientName,
           sale.clientPhone,
           paymentMethodLabel(parsed.meta.paymentMethod),
-          saleStatusLabel(parsed.meta.saleStatus),
+          rowStatus(parsed, online).label,
           sale.quantity,
           sale.sellPrice,
           sale.costPrice,
-          sale.sellPrice * sale.quantity,
-          (sale.sellPrice - sale.costPrice) * sale.quantity,
+          money ? money.revenueDA : 0,
+          money ? money.revenueDA - money.costDA : 0,
           parsed.userNotes || "",
+          online && money ? formatSaleDate(money.date, uiLocale) : "",
         ];
       })
     );
@@ -1417,8 +1440,12 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                 ) : (
                   filteredSales.map((sale) => {
                     const parsed = parseSaleNotes(sale.notes);
-                    const lineRevenue = sale.sellPrice * sale.quantity;
-                    const lineCost = sale.costPrice * sale.quantity;
+                    const online = isStoreOrderSale(sale.notes);
+                    // Null: an online order whose money is not (or no longer) there.
+                    const money = saleMoney(sale);
+                    const status = rowStatus(parsed, online);
+                    const lineRevenue = money?.revenueDA ?? 0;
+                    const lineCost = money?.costDA ?? 0;
                     const lineProfit = lineRevenue - lineCost;
                     const lineMargin =
                       lineRevenue > 0 ? Math.round((lineProfit / lineRevenue) * 100) : 0;
@@ -1428,6 +1455,11 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                       <tr key={sale.id} className="hover:bg-[var(--surface-2)]/40 transition-colors">
                         <td className="py-3 px-4 text-[var(--muted)] font-mono text-[11px]" dir="ltr">
                           {formatSaleDate(sale.soldAt, uiLocale)}
+                          {online && money ? (
+                            <div className="text-[10px] text-[var(--success)]" dir="auto">
+                              {t("moneyReceivedOn", { date: formatSaleDate(money.date, uiLocale) })}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="py-3 px-4 font-semibold text-[var(--foreground)]">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1448,6 +1480,9 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                             {parsed.meta.swimId ? (
                               <Badge tone="primary" size="sm">{parsed.meta.swimId}</Badge>
                             ) : null}
+                            {online ? (
+                              <Badge tone="primary" size="sm">{t("onlineOrderBadge")}</Badge>
+                            ) : null}
                           </div>
                           {sale.clientPhone ? (
                             <div className="font-mono text-[10px] text-[var(--muted)]" dir="ltr">
@@ -1465,8 +1500,8 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex flex-col items-start gap-1">
-                            <Badge tone={saleStatusTone(parsed.meta.saleStatus)} size="sm">
-                              {saleStatusLabel(parsed.meta.saleStatus)}
+                            <Badge tone={status.tone} size="sm">
+                              {status.label}
                             </Badge>
                             <span className="text-[10px] text-[var(--muted)]">
                               {paymentMethodLabel(parsed.meta.paymentMethod)}
@@ -1477,8 +1512,9 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                           {sale.quantity}
                         </td>
                         <td className="py-3 px-4 text-end font-mono text-[var(--foreground)]" dir="ltr">
-                          {formatDA(lineRevenue)}
-                          {sale.quantity > 1 ? (
+                          {money ? formatDA(lineRevenue) : "-"}
+                          {/* The received amount is a share of the order, not price x quantity. */}
+                          {!online && sale.quantity > 1 ? (
                             <div className="text-[10px] text-slate-500">
                               {formatDA(sale.sellPrice)} {t("perUnit")}
                             </div>
@@ -1490,8 +1526,8 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                           ) : null}
                         </td>
                         <td className="py-3 px-4 text-end font-mono text-[var(--muted)]" dir="ltr">
-                          {formatDA(lineCost)}
-                          {sale.quantity > 1 ? (
+                          {money ? formatDA(lineCost) : "-"}
+                          {money && sale.quantity > 1 ? (
                             <div className="text-[10px] text-slate-500">
                               {formatDA(sale.costPrice)} {t("perUnit")}
                             </div>
@@ -1503,45 +1539,52 @@ export function SwimEquipmentDesk({ leads, members = [] }: SwimEquipmentDeskProp
                           }`}
                           dir="ltr"
                         >
-                          {lineProfit >= 0 ? "+" : ""}
-                          {formatDA(lineProfit)}
+                          {money ? `${lineProfit >= 0 ? "+" : ""}${formatDA(lineProfit)}` : "-"}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <Badge tone={marginTone(lineMargin)} size="sm">{lineMargin}%</Badge>
+                          {money ? (
+                            <Badge tone={marginTone(lineMargin)} size="sm">{lineMargin}%</Badge>
+                          ) : (
+                            "-"
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center justify-end gap-1 flex-wrap">
-                            {isPendingDelivery ? (
-                              <button
-                                type="button"
-                                disabled={updatingSaleId === sale.id}
-                                onClick={() => markSaleDelivered(sale)}
-                                className="px-2 py-1 rounded bg-[var(--success-bg)] text-[var(--success-text)] hover:brightness-125 text-[11px] font-semibold transition-all disabled:opacity-50"
-                              >
-                                {t("markDeliveredBtn")}
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => setReceiptSale(sale)}
-                              className="px-2 py-1 rounded text-cyan-300 hover:bg-cyan-500/15 text-[11px] transition-colors"
-                            >
-                              {t("receiptBtn")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSaleModal({ mode: "edit", sale })}
-                              className="px-2 py-1 rounded text-[var(--primary)] hover:bg-[var(--primary-light)] text-[11px] transition-colors"
-                            >
-                              {t("editSaleBtn")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteSaleTarget(sale)}
-                              className="px-2 py-1 rounded text-[var(--danger)] hover:bg-[var(--danger-bg)] text-[11px] transition-colors"
-                            >
-                              {t("deleteBtn")}
-                            </button>
+                            {online ? null : (
+                              <>
+                                {isPendingDelivery ? (
+                                  <button
+                                    type="button"
+                                    disabled={updatingSaleId === sale.id}
+                                    onClick={() => markSaleDelivered(sale)}
+                                    className="px-2 py-1 rounded bg-[var(--success-bg)] text-[var(--success-text)] hover:brightness-125 text-[11px] font-semibold transition-all disabled:opacity-50"
+                                  >
+                                    {t("markDeliveredBtn")}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptSale(sale)}
+                                  className="px-2 py-1 rounded text-cyan-300 hover:bg-cyan-500/15 text-[11px] transition-colors"
+                                >
+                                  {t("receiptBtn")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSaleModal({ mode: "edit", sale })}
+                                  className="px-2 py-1 rounded text-[var(--primary)] hover:bg-[var(--primary-light)] text-[11px] transition-colors"
+                                >
+                                  {t("editSaleBtn")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteSaleTarget(sale)}
+                                  className="px-2 py-1 rounded text-[var(--danger)] hover:bg-[var(--danger-bg)] text-[11px] transition-colors"
+                                >
+                                  {t("deleteBtn")}
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>

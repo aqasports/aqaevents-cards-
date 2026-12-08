@@ -20,6 +20,7 @@ import {
   SwimMemberReference,
 } from "./swim-pool-dispatch";
 import { bordereauMonthKey, cashMonthKey } from "./swim-finance-cash";
+import { countedSale } from "./sale-money";
 import { computeSubscriptionEnd } from "./swim-subscription";
 
 export type AccountingBasis = "accrual" | "cash";
@@ -156,6 +157,7 @@ export interface FinanceEquipmentSaleInput {
   costPrice: number;
   quantity: number;
   soldAt: string;
+  notes?: string | null;
 }
 
 export interface FinanceCoachInput {
@@ -939,7 +941,9 @@ export function computePeriodFinancialReport(params: {
   // Equipment sales in period
   let equipmentRevenueDA = 0;
   let equipmentCostDA = 0;
-  for (const sale of equipmentSales) {
+  for (const recorded of equipmentSales) {
+    const sale = countedSale(recorded);
+    if (!sale) continue;
     if (start && end && sale.soldAt) {
       const sd = new Date(sale.soldAt);
       if (!isNaN(sd.getTime()) && (sd < start || sd > end)) {
@@ -1332,7 +1336,7 @@ export function extractRealActiveMonthKeys(params: {
 
   // 2. Equipment sales
   for (const s of params.equipmentSales || []) {
-    const k = cashMonthKey(s.soldAt);
+    const k = cashMonthKey(countedSale(s)?.soldAt);
     if (k) set.add(k);
   }
 

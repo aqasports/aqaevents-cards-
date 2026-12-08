@@ -6,6 +6,7 @@ import {
   EquipmentSaleRecord,
 } from "./swim-equipment";
 import { SwimLeadDetails } from "./swim-lead-details";
+import { formatSaleNotes } from "./swim-equipment-utils";
 
 describe("Swim Equipment Profit Calculations", () => {
   it("calculates revenue, cost, profit, and margin correctly for single item", () => {
@@ -175,5 +176,57 @@ describe("filterEquipmentDemands", () => {
     });
     expect(searchResult.length).toBe(1);
     expect(searchResult[0].fullName).toBe("Anis Benali");
+  });
+});
+
+describe("aggregateSalesStats: pool sales are counted as before online orders", () => {
+  const row = (over: Partial<EquipmentSaleRecord>): EquipmentSaleRecord => ({
+    id: "x",
+    article: "cap",
+    clientName: "A",
+    clientPhone: "",
+    sellPrice: 1000,
+    costPrice: 600,
+    quantity: 2,
+    soldAt: "2026-10-10T10:00:00.000Z",
+    notes: null,
+    ...over,
+  });
+
+  it("counts every pool row, reserved ones too, and never a negative price", () => {
+    const stats = aggregateSalesStats([
+      row({}),
+      row({ notes: formatSaleNotes({ saleStatus: "reserved" }, "") }),
+      row({ notes: formatSaleNotes({ bundleId: "bundle_1" }, "") }),
+      row({ sellPrice: -5, quantity: 1 }),
+    ]);
+    expect(stats).toMatchObject({ totalSalesRevenue: 6000, totalCost: 4200, totalProfit: 1800, totalUnitsSold: 7 });
+    expect(stats.byArticle.cap).toMatchObject({ revenue: 6000, units: 7 });
+  });
+});
+
+describe("aggregateSalesStats: online order rows", () => {
+  const row = (notes: string | null): EquipmentSaleRecord => ({
+    id: "x",
+    article: "cap",
+    clientName: "A",
+    clientPhone: "",
+    sellPrice: 2500,
+    costPrice: 1500,
+    quantity: 2,
+    soldAt: "2026-12-01T10:00:00Z",
+    notes,
+  });
+
+  it("counts nothing until paid, then what was received", () => {
+    const unpaid = formatSaleNotes({ bundleId: "store:o1", saleStatus: "reserved", storeState: "delivered" });
+    const paid = formatSaleNotes({ bundleId: "store:o2", receivedDA: 4700, receivedAt: "2027-01-03T09:00:00Z" });
+    expect(aggregateSalesStats([row(unpaid)])).toMatchObject({ totalSalesRevenue: 0, totalCost: 0, totalUnitsSold: 0, byArticle: {} });
+    expect(aggregateSalesStats([row(unpaid), row(paid)])).toMatchObject({
+      totalSalesRevenue: 4700,
+      totalCost: 3000,
+      totalProfit: 1700,
+      totalUnitsSold: 2,
+    });
   });
 });

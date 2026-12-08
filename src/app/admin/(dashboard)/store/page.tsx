@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { redirect } from "next/navigation";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
+import { aggregateSalesStats } from "@/lib/swim-equipment";
 import StoreClient from "./store-client";
 
 export default async function StoreHubPage() {
@@ -23,9 +24,12 @@ export default async function StoreHubPage() {
       prisma.swimEquipmentArticle.count({ where: { active: true } }),
       prisma.swimEquipmentSale.findMany({
         select: {
+          article: true,
           sellPrice: true,
           costPrice: true,
           quantity: true,
+          soldAt: true,
+          notes: true,
         },
       }),
       prisma.swimLead.findMany({
@@ -64,13 +68,8 @@ export default async function StoreHubPage() {
       }),
     ]);
 
-    let gearUnitsSold = 0;
-    let gearNetProfit = 0;
-    for (const sale of swimSales) {
-      const qty = sale.quantity ?? 1;
-      gearUnitsSold += qty;
-      gearNetProfit += (sale.sellPrice - sale.costPrice) * qty;
-    }
+    // Online orders count only once their money is received (sale-money.ts).
+    const { totalUnitsSold: gearUnitsSold, totalProfit: gearNetProfit } = aggregateSalesStats(swimSales);
 
     const serializedLeads = swimLeads.map((lead) => ({
       id: lead.id,

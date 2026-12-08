@@ -9,7 +9,7 @@ type ArticleStockClient = Pick<typeof prisma, "swimEquipmentArticle">;
 /**
  * Applies stock movements to catalog articles that track stock (`stockQty` in the article
  * metadata). Articles without tracked stock are left untouched, and stock never goes below 0.
- * Shared by the equipment desk and the AQA Store integration so both move stock the same way.
+ * Used for pool sales. AQA Store orders do not move this stock: the store holds its own.
  */
 export async function adjustArticleStocks(
   tx: ArticleStockClient,

@@ -1,7 +1,8 @@
 // The AQA departments, and the cash result for any selection of them.
 // Sports Academy: the monthly swim rule (swim-finance-monthly.ts). The others are cash based.
 // Events: paid invoices (cards, packages, walk-ins, organizations) and session costs.
-// Store: till sales from the Products page and equipment sales.
+// Store: till sales from the Products page and equipment sales. An AQA Store order counts only once
+// the courier has paid (sale-money.ts); the fee of a returned order is a Store bill.
 // Bills and coach costs carry a department. Bills saved before departments existed have none
 // and are reported as "unassigned", never guessed into a department.
 
@@ -15,6 +16,7 @@ import {
   type CashPeriod,
   type CashReport,
 } from "./swim-finance-cash";
+import { countedSale, isStoreOrderOver, isStoreOrderSale } from "./sale-money";
 import { parseSaleNotes, STORE_CANCELED_NOTE } from "./swim-equipment-utils";
 import type { PoolBordereau } from "./swim-pool-dispatch";
 
@@ -72,9 +74,9 @@ export function invoiceBucket(i: InvoiceInput): "events" | "store" | "credit" | 
 }
 
 export function saleState(notes: string | null | undefined): "cash" | "reserved" | "canceled" {
-  const { meta, userNotes } = parseSaleNotes(notes);
-  if (userNotes.startsWith(STORE_CANCELED_NOTE)) return "canceled";
-  return meta.saleStatus === "reserved" ? "reserved" : "cash";
+  const parsed = parseSaleNotes(notes);
+  if (isStoreOrderOver(parsed)) return "canceled";
+  return parsed.meta.saleStatus === "reserved" ? "reserved" : "cash";
 }
 
 function mergeSwim(cash: CashReport, swim: SwimMonthlyReport | null): CashReport {
@@ -137,14 +139,33 @@ export function cashReportFor(
   let reservedCount = 0;
   let creditSalesCount = 0;
   const sales: CashEquipmentSaleInput[] = [];
+  const returnFees: SwimCustomExpense[] = [];
   if (has("store")) {
     for (const s of inputs.equipmentSales) {
       const state = saleState(s.notes);
-      // shortcut: a sale paid later is counted on its order date, SwimEquipmentSale has no payment date.
-      if (state === "cash") sales.push(s);
-      else if (state === "reserved" && inPeriod(s.soldAt)) {
+      const online = isStoreOrderSale(s.notes);
+      const counted = countedSale({ ...s, soldAt: s.soldAt ?? "" });
+      // shortcut: a pool sale paid later is counted on its order date, SwimEquipmentSale has no payment date.
+      if (counted && (online || state === "cash")) sales.push(counted);
+      else if (state !== "canceled" && (online || state === "reserved") && inPeriod(s.soldAt)) {
         reservedCount += 1;
         reservedDA += (Number(s.sellPrice) || 0) * Math.max(1, s.quantity || 1);
+      }
+      if (online) {
+        const { meta, userNotes } = parseSaleNotes(s.notes);
+        if (meta.returnFeeDA) {
+          returnFees.push({
+            id: `return_${meta.bundleId}`,
+            label: userNotes.replace(STORE_CANCELED_NOTE, "").trim(),
+            category: "other",
+            department: "store",
+            amountDA: meta.returnFeeDA,
+            date: meta.returnedAt ?? "",
+            monthKey: cashMonthKey(meta.returnedAt) ?? "",
+            recurring: false,
+            status: "paid",
+          });
+        }
       }
     }
     for (const i of inputs.invoices) {
@@ -165,6 +186,7 @@ export function cashReportFor(
       })
     : null;
   const expenses = inputs.expenses.filter((e) => e.department !== "sports" && has(e.department ?? "unassigned"));
+  expenses.push(...returnFees);
   if (has("events")) {
     for (const s of inputs.sessionExpenses) {
       const date = s.date || "";

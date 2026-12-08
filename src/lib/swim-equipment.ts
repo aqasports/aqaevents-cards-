@@ -1,3 +1,4 @@
+import { countedSale, saleMoney } from "./sale-money";
 import { EquipmentArticleId, SwimLeadDetails } from "./swim-lead-details";
 
 export interface SaleCalculationInput {
@@ -67,9 +68,10 @@ export function calculateSaleProfit(
 
 /**
  * Aggregates a list of equipment sales into total financial metrics and per-article breakdowns.
+ * Online order rows are left out until their money is received (sale-money.ts).
  */
 export function aggregateSalesStats(
-  sales: EquipmentSaleRecord[]
+  sales: Pick<EquipmentSaleRecord, "article" | "sellPrice" | "costPrice" | "quantity" | "soldAt" | "notes">[]
 ): AggregateSalesResult {
   const result: AggregateSalesResult = {
     totalSalesRevenue: 0,
@@ -81,16 +83,15 @@ export function aggregateSalesStats(
   };
 
   for (const sale of sales) {
-    const calc = calculateSaleProfit({
-      sellPrice: sale.sellPrice,
-      costPrice: sale.costPrice,
-      quantity: sale.quantity,
-    });
+    const money = saleMoney(sale);
+    const counted = countedSale(sale);
+    if (!money || !counted) continue;
+    const calc = calculateSaleProfit(counted);
 
     result.totalSalesRevenue += calc.revenue;
     result.totalCost += calc.cost;
     result.totalProfit += calc.profit;
-    result.totalUnitsSold += sale.quantity;
+    result.totalUnitsSold += money.units;
 
     if (!result.byArticle[sale.article]) {
       result.byArticle[sale.article] = {
@@ -106,7 +107,7 @@ export function aggregateSalesStats(
     art.revenue += calc.revenue;
     art.cost += calc.cost;
     art.profit += calc.profit;
-    art.units += sale.quantity;
+    art.units += money.units;
     art.marginPercent =
       art.revenue > 0 ? Math.round((art.profit / art.revenue) * 100) : 0;
   }

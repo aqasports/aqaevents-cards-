@@ -6,15 +6,15 @@ import {
   isHandledStoreEventType,
   verifyStoreSignature,
 } from "@/lib/store-integration";
-import { processStoreEvent } from "@/lib/store-integration-server";
+import { applyStoreOrder } from "@/lib/store-integration-server";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/integrations/store/events
- * Order events pushed by AQA Store (order.placed, order.shipped, order.completed,
- * order.canceled), signed with STORE_WEBHOOK_SECRET. Answers 2xx once applied, so the store
- * stops retrying. A redelivered event id is acknowledged without changes.
+ * Order messages pushed by AQA Store, signed with STORE_WEBHOOK_SECRET. Each one carries the
+ * whole order as it is now, so its `data.state` is read, not its type. Answers 2xx once applied,
+ * so the store stops retrying. A message not newer than the last one applied changes nothing.
  */
 export async function POST(request: NextRequest) {
   const secret = process.env.STORE_WEBHOOK_SECRET || "";
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await processStoreEvent({ ...event, type: event.type }, ip);
+    const result = await applyStoreOrder(event.data, ip);
     if (result.unmatchedSkus.length > 0) {
       logger.warn(
         `Store order ${event.data.order_id}: SKUs not in the swim catalog: ${result.unmatchedSkus.join(", ")}`

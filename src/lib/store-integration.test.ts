@@ -6,11 +6,10 @@ import {
   signStoreRequest,
   storeBundleId,
   storeOrderLabel,
-  storePaymentToSale,
   verifyStoreSignature,
-  type StoreOrder,
+  type OrderSnapshot,
 } from "./store-integration";
-import { formatArticleDescription, parseSaleNotes } from "./swim-equipment-utils";
+import { formatArticleDescription, formatSaleNotes, parseSaleNotes } from "./swim-equipment-utils";
 
 const secret = "test-secret";
 const now = 1_800_000_000;
@@ -31,19 +30,29 @@ const articles = [
   { code: "old-cap", description: null, defaultCostPrice: 500, active: false },
 ];
 
-const order: StoreOrder = {
+const order: OrderSnapshot = {
   order_id: "order_01",
   number: 7,
+  state: "placed",
+  snapshot_at: "2026-11-30T10:05:00.000Z",
+  placed_at: "2026-11-30T10:00:00.000Z",
   currency: "dzd",
   payment: { method: "cod" },
-  customer: { first_name: "Sara", last_name: "Test", phone: "0661234567", email: null },
-  delivery: { method: "Stop-desk", wilaya: { name: "Constantine", number: 25 }, commune: "El Khroub" },
+  customer: { first_name: "Sara", last_name: null, phone: "0661234567", email: null },
+  delivery: { method: "desk", wilaya: { name: "Constantine", number: 25 }, commune: "El Khroub", address: "" },
+  note: "",
+  tracking_number: null,
   items: [
-    { id: "li_1", sku: "AQA-GOG", title: "Lunettes", variant: "Junior", quantity: 2, unit_price: 2500 },
-    { id: "li_2", sku: "swimsuit/M", title: "Maillot", variant: "Taille M", quantity: 1, unit_price: 4500 },
-    { id: "li_3", sku: "AQA-TEE-M", title: "T-shirt", variant: "M", quantity: 1, unit_price: 2500 },
-    { id: "li_4", sku: "old-cap", title: "Bonnet", variant: null, quantity: 1, unit_price: 1200 },
+    { id: "li_1", sku: "AQA-GOG", title: "Lunettes", variant: "Junior", quantity: 2, unit_price: 2500, list_unit_price: 2500 },
+    { id: "li_2", sku: "swimsuit/M", title: "Maillot", variant: "Taille M", quantity: 1, unit_price: 4500, list_unit_price: 4500 },
+    { id: "li_3", sku: "AQA-TEE-M", title: "T-shirt", variant: "M", quantity: 1, unit_price: 2500, list_unit_price: 2500 },
+    { id: "li_4", sku: "old-cap", title: "Bonnet", variant: "", quantity: 1, unit_price: 1200, list_unit_price: 1200 },
   ],
+  totals: { items: 13200, delivery: 600, total: 13800 },
+  received: null,
+  returned: null,
+  member_discount: null,
+  history: { confirmed_at: null, shipped_at: null, delivered_at: null, canceled_at: null },
 };
 
 describe("store signature", () => {
@@ -74,22 +83,20 @@ describe("catalog matching", () => {
 });
 
 describe("buildStoreSaleRows", () => {
-  it("creates one sale per catalog item with store metadata, and lists the rest as unmatched", () => {
-    const soldAt = new Date("2026-11-30T10:00:00Z");
-    const { rows, unmatched } = buildStoreSaleRows(order, articles, soldAt);
+  it("creates one sale per catalog item, switched-off articles included, and lists the rest as unmatched", () => {
+    const { rows, unmatched } = buildStoreSaleRows(order, articles);
 
-    expect(rows).toHaveLength(2);
-    expect(unmatched.map((u) => u.sku)).toEqual(["AQA-TEE-M", "old-cap"]);
+    expect(rows.map((r) => r.article)).toEqual(["goggles", "swimsuit", "old-cap"]);
+    expect(unmatched).toEqual(["AQA-TEE-M"]);
 
     const [goggles, suit] = rows;
     expect(goggles).toMatchObject({
-      article: "goggles",
-      clientName: "Sara Test",
+      clientName: "Sara",
       clientPhone: "0661234567",
       sellPrice: 2500,
       costPrice: 1200,
       quantity: 2,
-      soldAt,
+      soldAt: new Date(order.placed_at),
     });
     const meta = parseSaleNotes(goggles.notes);
     expect(meta.meta).toMatchObject({
@@ -98,15 +105,20 @@ describe("buildStoreSaleRows", () => {
       saleStatus: "reserved",
       bundleId: storeBundleId("order_01"),
       category: "goggles",
+      storeState: "placed",
+      storeItemId: "li_1",
     });
     expect(meta.userNotes).toBe("AQA Store #7 - Constantine (25) - El Khroub");
-    expect(suit.article).toBe("swimsuit");
     expect(parseSaleNotes(suit.notes).meta.size).toBe("M");
   });
+});
 
-  it("maps a Chargily order to a paid card sale awaiting delivery", () => {
-    expect(storePaymentToSale("chargily")).toEqual({ paymentMethod: "card", saleStatus: "paid_pending" });
-    expect(storePaymentToSale("cod")).toEqual({ paymentMethod: "cash", saleStatus: "reserved" });
+describe("buildStoreSaleRows with a deleted article", () => {
+  it("keeps the recorded row, even one without a category", () => {
+    const notes = formatSaleNotes({ bundleId: "store:o", storeItemId: order.items[0].id });
+    const { rows } = buildStoreSaleRows(order, [], [{ article: "gone", costPrice: 500, notes }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ article: "gone", costPrice: 500 });
   });
 });
 
@@ -118,6 +130,6 @@ describe("helpers", () => {
   });
 
   it("labels an order without a wilaya", () => {
-    expect(storeOrderLabel({ ...order, delivery: undefined })).toBe("AQA Store #7");
+    expect(storeOrderLabel({ ...order, delivery: { ...order.delivery, wilaya: null, commune: "" } })).toBe("AQA Store #7");
   });
 });

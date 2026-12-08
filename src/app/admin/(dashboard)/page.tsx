@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { getCreditRate } from "@/lib/settings";
+import { aggregateSalesStats } from "@/lib/swim-equipment";
 import DashboardClient from "./dashboard-client";
 
 export default async function AdminDashboardPage() {
@@ -94,7 +95,7 @@ export default async function AdminDashboardPage() {
       prisma.product.count({ where: { active: true } }),
       prisma.swimEquipmentArticle.count({ where: { active: true } }),
       prisma.swimEquipmentSale.findMany({
-        select: { sellPrice: true, quantity: true },
+        select: { article: true, sellPrice: true, costPrice: true, quantity: true, soldAt: true, notes: true },
       }),
     ]);
 
@@ -108,13 +109,9 @@ export default async function AdminDashboardPage() {
 
     const swimRevenueTotal = swimPaymentsAggregate._sum.amount ?? 0;
 
-    let swimGearUnitsSold = 0;
-    let swimGearRevenue = 0;
-    for (const sale of swimGearSales) {
-      const qty = sale.quantity ?? 1;
-      swimGearUnitsSold += qty;
-      swimGearRevenue += sale.sellPrice * qty;
-    }
+    // Online orders count only once their money is received (sale-money.ts).
+    const { totalUnitsSold: swimGearUnitsSold, totalSalesRevenue: swimGearRevenue } =
+      aggregateSalesStats(swimGearSales);
 
     // 2-4. These queries do not depend on each other, so they share one round trip
     //      (they used to run one after another). Only the activity name lookup needs

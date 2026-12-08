@@ -576,3 +576,58 @@ describe("AQA Swim Financial & Accounting Engine", () => {
     expect(report.breakEven.breakEvenSwimmersCount).toBe(0);
   });
 });
+
+describe("equipment sales in the period report", () => {
+  const pool = [
+    { id: "s1", article: "cap", sellPrice: 1000, costPrice: 600, quantity: 2, soldAt: "2026-10-10T10:00:00.000Z" },
+    { id: "s2", article: "cap", sellPrice: 1000, costPrice: 600, quantity: 0, soldAt: "2026-11-10T10:00:00.000Z" },
+  ];
+  const report = (monthKey: string, equipmentSales = pool) =>
+    computePeriodFinancialReport({
+      members: [],
+      groups: [],
+      ledger: DEFAULT_FINANCE_LEDGER_STATE,
+      filter: { mode: "month", monthKey },
+      equipmentSales,
+    });
+
+  it("counts pool sales on the sale date", () => {
+    expect(report("2026-10")).toMatchObject({ equipmentRevenueDA: 2000, equipmentCostDA: 1200 });
+    expect(report("2026-11")).toMatchObject({ equipmentRevenueDA: 1000, equipmentCostDA: 600 });
+    expect(extractRealActiveMonthKeys({ equipmentSales: pool, currentDate: new Date("2026-12-15T00:00:00Z") })).toEqual([
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+  });
+});
+
+describe("equipment sales in the period report: online order rows", () => {
+  const online = (meta: Record<string, unknown>) => ({
+    id: "o",
+    article: "cap",
+    sellPrice: 2500,
+    costPrice: 1500,
+    quantity: 2,
+    soldAt: "2026-12-01T10:00:00.000Z",
+    notes: `[SALE_META_START]${JSON.stringify({ bundleId: "store:o1", ...meta })}[SALE_META_END]`,
+  });
+  const paid = online({ receivedDA: 4700, receivedAt: "2027-01-03T09:00:00Z" });
+  const unpaid = online({ saleStatus: "reserved" });
+  const report = (monthKey: string) =>
+    computePeriodFinancialReport({
+      members: [],
+      groups: [],
+      ledger: DEFAULT_FINANCE_LEDGER_STATE,
+      filter: { mode: "month", monthKey },
+      equipmentSales: [paid, unpaid],
+    });
+
+  it("counts only received money, in the month it arrived", () => {
+    expect(report("2027-01")).toMatchObject({ equipmentRevenueDA: 4700, equipmentCostDA: 3000 });
+    expect(report("2026-12")).toMatchObject({ equipmentRevenueDA: 0, equipmentCostDA: 0 });
+    expect(
+      extractRealActiveMonthKeys({ equipmentSales: [paid, unpaid], currentDate: new Date("2027-02-15T00:00:00Z") })
+    ).toEqual(["2027-01", "2027-02"]);
+  });
+});

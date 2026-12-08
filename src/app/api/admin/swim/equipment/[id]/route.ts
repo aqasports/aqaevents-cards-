@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { isStoreOrderSale } from "@/lib/sale-money";
 import { prepareSaleWrite } from "@/lib/swim-equipment-server";
 import { firstValidationMessage, SaleInputSchema } from "@/lib/swim-equipment-validation";
 
 export const dynamic = "force-dynamic";
+
+// These rows are written again from each store message, so a change made here would not last.
+const STORE_ROW_ERROR = "This sale comes from an AQA Store order. It can only change in the store.";
 
 /** PATCH: edit a recorded sale (all editable fields are sent, same rules as creation). */
 export async function PATCH(
@@ -39,11 +43,14 @@ export async function PATCH(
   try {
     const existing = await prisma.swimEquipmentSale.findUnique({
       where: { id },
-      select: { id: true, article: true },
+      select: { id: true, article: true, notes: true },
     });
 
     if (!existing) {
       return NextResponse.json({ error: "Sale not found" }, { status: 404 });
+    }
+    if (isStoreOrderSale(existing.notes)) {
+      return NextResponse.json({ error: STORE_ROW_ERROR }, { status: 409 });
     }
 
     const prepared = await prepareSaleWrite(parsed.data, {
@@ -88,6 +95,9 @@ export async function DELETE(
 
     if (!existing) {
       return NextResponse.json({ error: "Sale not found" }, { status: 404 });
+    }
+    if (isStoreOrderSale(existing.notes)) {
+      return NextResponse.json({ error: STORE_ROW_ERROR }, { status: 409 });
     }
 
     await prisma.swimEquipmentSale.delete({ where: { id } });

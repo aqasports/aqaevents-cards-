@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { saleMoneyDate } from "@/lib/sale-money";
 import { aggregateSalesStats } from "@/lib/swim-equipment";
 import { prepareSaleWrite, type PreparedSaleWrite } from "@/lib/swim-equipment-server";
 import { decrementArticleStocks } from "@/lib/swim-equipment-stock";
@@ -50,14 +51,8 @@ export async function GET(request: NextRequest) {
     if (article && article !== "all") {
       where.article = article;
     }
-    if (from || to) {
-      where.soldAt = {
-        ...(from ? { gte: from } : {}),
-        ...(to ? { lte: to } : {}),
-      };
-    }
 
-    const [sales, articles] = await Promise.all([
+    const [recorded, articles] = await Promise.all([
       prisma.swimEquipmentSale.findMany({
         where,
         orderBy: [{ soldAt: "desc" }, { createdAt: "desc" }],
@@ -67,6 +62,16 @@ export async function GET(request: NextRequest) {
         : Promise.resolve(undefined),
     ]);
 
+    // A period holds the sales whose money falls in it. An online order is paid after it was
+    // placed, and that date sits in the notes, so the database cannot filter on it.
+    // shortcut: reads every sale, move the money date to a column if the table grows large.
+    const sales =
+      from || to
+        ? recorded.filter((sale) => {
+            const at = new Date(saleMoneyDate(sale)).getTime();
+            return (!from || at >= from.getTime()) && (!to || at <= to.getTime());
+          })
+        : recorded;
     const stats = aggregateSalesStats(sales);
 
     return NextResponse.json({

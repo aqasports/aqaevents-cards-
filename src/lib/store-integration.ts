@@ -3,11 +3,12 @@ import { z } from "zod";
 import {
   formatSaleNotes,
   parseArticleDescription,
+  parseSaleNotes,
   STORE_CANCELED_NOTE,
+  STORE_ORDER_STATES,
   type EquipmentCategory,
-  type SalePaymentMethod,
-  type SaleFulfillmentStatus,
 } from "@/lib/swim-equipment-utils";
+import { shareAmount } from "@/lib/sale-money";
 
 /**
  * AQA Store (Medusa e-commerce) integration: pure helpers.
@@ -43,73 +44,69 @@ export function verifyStoreSignature(
   return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 }
 
-const nullableString = z.string().nullable().optional();
+// The whole order as the store sees it. Strict where money or ordering depends on it; elsewhere
+// loose, because a refused message is not sent again.
+const instant = z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
+const amount = z.number().nonnegative();
+// JSON writes null for a number the store could not read.
+const unreadable = z.number().nullable();
+const text = z.string().nullable();
 
 export const StoreOrderSchema = z.object({
   order_id: z.string().min(1),
-  number: z.number().int().nullable().optional(),
-  currency: z.string().optional(),
-  totals: z
-    .object({ total: z.number().nullable().optional() })
-    .partial()
-    .optional(),
-  payment: z
-    .object({ method: z.string().nullable().optional() })
-    .partial()
-    .optional(),
-  customer: z
-    .object({
-      first_name: nullableString,
-      last_name: nullableString,
-      phone: nullableString,
-      email: nullableString,
+  number: unreadable,
+  state: z.enum(STORE_ORDER_STATES),
+  snapshot_at: instant,
+  placed_at: instant,
+  currency: z.string(),
+  payment: z.object({ method: z.string() }),
+  // The phone is passed on as staff typed it.
+  customer: z.object({ first_name: z.string(), last_name: text, phone: z.string(), email: text }),
+  delivery: z.object({
+    method: text,
+    wilaya: z.object({ number: z.number(), name: z.string() }).nullable(),
+    commune: z.string(),
+    address: z.string(),
+  }),
+  note: z.string(),
+  tracking_number: text,
+  items: z.array(
+    z.object({
+      id: z.string(),
+      sku: z.string(),
+      title: z.string(),
+      variant: z.string(),
+      quantity: z.number().int().nonnegative(),
+      unit_price: amount, // what the customer pays
+      list_unit_price: unreadable, // before any member discount
     })
-    .partial()
-    .optional(),
-  delivery: z
-    .object({
-      method: nullableString,
-      wilaya: z
-        .object({ name: z.string().optional(), number: z.number().optional() })
-        .nullable()
-        .optional(),
-      commune: nullableString,
-    })
-    .partial()
-    .optional(),
-  items: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        sku: nullableString,
-        title: z.string().optional(),
-        variant: nullableString,
-        quantity: z.number().int().positive(),
-        unit_price: z.number().nonnegative(),
-      })
-    )
-    .default([]),
+  ),
+  totals: z.object({ items: unreadable, delivery: unreadable, total: unreadable }),
+  received: z.object({ amount, at: instant }).nullable(),
+  returned: z.object({ at: instant, fee: amount }).nullable(),
+  member_discount: unreadable,
+  history: z.object({ confirmed_at: text, shipped_at: text, delivered_at: text, canceled_at: text }),
 });
-export type StoreOrder = z.infer<typeof StoreOrderSchema>;
+export type OrderSnapshot = z.infer<typeof StoreOrderSchema>;
 
 export const STORE_EVENT_TYPES = [
   "order.placed",
+  "order.confirmed",
   "order.shipped",
-  "order.completed",
+  "order.delivered",
+  "order.paid",
+  "order.returned",
   "order.canceled",
 ] as const;
-export type StoreEventType = (typeof STORE_EVENT_TYPES)[number];
 
 export const StoreEventSchema = z.object({
   id: z.string().min(1).max(100),
   type: z.string().min(1).max(60),
-  resource_id: z.string().optional(),
   created_at: z.string().optional(),
   data: StoreOrderSchema,
 });
-export type StoreEvent = z.infer<typeof StoreEventSchema>;
 
-export function isHandledStoreEventType(type: string): type is StoreEventType {
+export function isHandledStoreEventType(type: string): boolean {
   return (STORE_EVENT_TYPES as readonly string[]).includes(type);
 }
 
@@ -122,7 +119,6 @@ export interface CatalogArticleLite {
   code: string;
   description: string | null;
   defaultCostPrice: number;
-  active: boolean;
 }
 
 /** Store SKU key: the part before "/" (store variants per size use "<code>/<size>"). */
@@ -155,29 +151,21 @@ export function findArticleForSku<T extends CatalogArticleLite>(
   );
 }
 
-export function storePaymentToSale(method: string | null | undefined): {
-  paymentMethod: SalePaymentMethod;
-  saleStatus: SaleFulfillmentStatus;
-} {
-  if (method === "chargily") return { paymentMethod: "card", saleStatus: "paid_pending" };
-  return { paymentMethod: "cash", saleStatus: "reserved" };
-}
-
-export function storeCustomerName(order: StoreOrder): string {
-  const name = [order.customer?.first_name, order.customer?.last_name]
+export function storeCustomerName(order: OrderSnapshot): string {
+  const name = [order.customer.first_name, order.customer.last_name]
     .map((v) => (v || "").trim())
     .filter(Boolean)
     .join(" ");
   return name || "Client AQA Store";
 }
 
-export function storeOrderLabel(order: StoreOrder): string {
+export function storeOrderLabel(order: OrderSnapshot): string {
   const parts = [`AQA Store #${order.number ?? order.order_id}`];
-  const wilaya = order.delivery?.wilaya;
+  const { wilaya, commune } = order.delivery;
   if (wilaya?.name) {
     parts.push(wilaya.number ? `${wilaya.name} (${String(wilaya.number).padStart(2, "0")})` : wilaya.name);
   }
-  if (order.delivery?.commune) parts.push(order.delivery.commune);
+  if (commune) parts.push(commune);
   return parts.join(" - ");
 }
 
@@ -193,49 +181,79 @@ export interface StoreSaleRow {
   soldAt: Date;
 }
 
-/** Turns a store order into swim-shop sale rows. Items whose SKU is not in the catalog are returned apart. */
+/**
+ * Turns a store order, as it is now, into swim-shop sale rows. `earlier` are the order's rows
+ * already recorded: their cost stays. Items with no catalog article are returned apart.
+ * Switched-off articles count, or rewriting an order would erase what it sold.
+ */
 export function buildStoreSaleRows(
-  order: StoreOrder,
+  order: OrderSnapshot,
   articles: CatalogArticleLite[],
-  soldAt: Date
-): { rows: StoreSaleRow[]; unmatched: Array<{ sku: string | null; title: string | undefined }> } {
-  const rows: StoreSaleRow[] = [];
-  const unmatched: Array<{ sku: string | null; title: string | undefined }> = [];
-  const { paymentMethod, saleStatus } = storePaymentToSale(order.payment?.method);
+  earlier: Array<{ article: string; costPrice: number; notes: string | null }> = []
+): { rows: StoreSaleRow[]; unmatched: string[] } {
+  const over = order.state === "returned" || order.state === "canceled";
+  const received = over ? null : order.received;
+  const before = earlier.map((row) => ({ ...row, meta: parseSaleNotes(row.notes).meta }));
+  const unmatched: string[] = [];
+
+  const lines = order.items.flatMap((item) => {
+    if (item.quantity === 0) return [];
+    const article = findArticleForSku(articles, item.sku);
+    // The same order line first, so a deleted or renamed article keeps its row.
+    const kept =
+      before.find((row) => row.meta.storeItemId === item.id) ?? before.find((row) => row.article === article?.code);
+    const code = kept?.article ?? article?.code;
+    if (!code) {
+      unmatched.push(item.sku || item.title || "unknown");
+      return [];
+    }
+    return [
+      {
+        item,
+        code,
+        costPrice: kept?.costPrice ?? article!.defaultCostPrice,
+        category: (kept?.meta.category ??
+          (article && parseArticleDescription(article.description, code).meta.category)) as
+          | EquipmentCategory
+          | null
+          | undefined,
+      },
+    ];
+  });
+
+  const shares = shareAmount(
+    Math.round(received?.amount ?? 0),
+    lines.map(({ item }) => item.unit_price * item.quantity)
+  );
   const label = storeOrderLabel(order);
 
-  for (const item of order.items) {
-    const article = findArticleForSku(
-      articles.filter((a) => a.active),
-      item.sku
-    );
-    if (!article) {
-      unmatched.push({ sku: item.sku ?? null, title: item.title });
-      continue;
-    }
-    const category = parseArticleDescription(article.description, article.code).meta
-      .category as EquipmentCategory | undefined;
-    rows.push({
-      article: article.code,
-      clientName: storeCustomerName(order),
-      clientPhone: (order.customer?.phone || "").trim(),
-      leadId: null,
-      sellPrice: Math.round(item.unit_price),
-      costPrice: article.defaultCostPrice,
-      quantity: item.quantity,
-      notes: formatSaleNotes(
-        {
-          size: storeSkuSize(item.sku) || item.variant || null,
-          paymentMethod,
-          saleStatus,
-          category: category || null,
-          bundleId: storeBundleId(order.order_id),
-        },
-        label
-      ),
-      soldAt,
-    });
-  }
+  const rows = lines.map(({ item, code, costPrice, category }, i): StoreSaleRow => ({
+    article: code,
+    clientName: storeCustomerName(order),
+    clientPhone: order.customer.phone.trim(),
+    leadId: null,
+    sellPrice: Math.round(item.unit_price),
+    costPrice,
+    quantity: item.quantity,
+    notes: formatSaleNotes(
+      {
+        size: storeSkuSize(item.sku) || item.variant || null,
+        paymentMethod: "cash",
+        saleStatus: received ? "paid_delivered" : "reserved",
+        category: category || null,
+        bundleId: storeBundleId(order.order_id),
+        storeState: order.state,
+        storeItemId: item.id,
+        ...(received && { receivedDA: shares[i], receivedAt: received.at }),
+        // The fee is of the order, so it sits on one row only.
+        ...(i === 0 &&
+          order.state === "returned" &&
+          order.returned && { returnFeeDA: order.returned.fee, returnedAt: order.returned.at }),
+      },
+      over ? `${STORE_CANCELED_NOTE}\n${label}` : label
+    ),
+    soldAt: new Date(order.placed_at),
+  }));
   return { rows, unmatched };
 }
 
