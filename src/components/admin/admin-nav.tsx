@@ -13,7 +13,7 @@ type FiliereId = "all" | "academy" | "events" | "store";
 type NavItem = {
   key: string;
   href: string;
-  badgeType?: "invoices" | "demands" | "proposals" | "clubs" | "swim";
+  badgeType?: "invoices" | "demands" | "proposals" | "clubs" | "swim" | "store";
   icon: React.ReactNode;
 };
 
@@ -242,6 +242,7 @@ const NAV_GROUPS: NavGroup[] = [
     filiere: "store",
     items: [
       { key: "storeOverview", href: "/admin/store", icon: ICONS.hub },
+      { key: "storeOrders", href: "/admin/store/orders", badgeType: "store", icon: ICONS.packages },
       { key: "storePosCatalog", href: "/admin/products", icon: ICONS.store },
       { key: "storeSwimGear", href: "/admin/store?tab=swim-gear", icon: ICONS.academy },
     ],
@@ -321,6 +322,7 @@ function AdminNavInner() {
   const [pendingProposalsCount, setPendingProposalsCount] = useState(0);
   const [newCheckInsCount, setNewCheckInsCount] = useState(0);
   const [pendingSwimCount, setPendingSwimCount] = useState(0);
+  const [newStoreOrdersCount, setNewStoreOrdersCount] = useState(0);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -357,6 +359,7 @@ function AdminNavInner() {
           setPendingProposalsCount(data.proposals ?? 0);
           setNewCheckInsCount(data.checkIns ?? 0);
           setPendingSwimCount(data.swim ?? 0);
+          setNewStoreOrdersCount(data.store ?? 0);
         }
       } catch (err) {
         console.error("Failed to fetch navigation badge counts:", err);
@@ -461,7 +464,7 @@ function AdminNavInner() {
     { id: "all", label: t("filiereAll"), badge: 0, accent: "cyan" },
     { id: "academy", label: t("filiereAcademy"), badge: pendingSwimCount, accent: "sky" },
     { id: "events", label: t("filiereEvents"), badge: eventsTotalBadges, accent: "emerald" },
-    { id: "store", label: t("filiereStore"), badge: 0, accent: "purple" },
+    { id: "store", label: t("filiereStore"), badge: newStoreOrdersCount, accent: "purple" },
   ];
 
   // Groups visible based on selectedFiliere
@@ -502,6 +505,7 @@ function AdminNavInner() {
             filiere: "store" as FiliereId,
             items: [
               { key: "storeOverview", href: "/admin/store", icon: ICONS.hub },
+              { key: "storeOrders", href: "/admin/store/orders", badgeType: "store" as const, icon: ICONS.packages },
               { key: "storePosCatalog", href: "/admin/products", icon: ICONS.store },
               { key: "storeSwimGear", href: "/admin/store?tab=swim-gear", icon: ICONS.academy },
             ],
@@ -549,6 +553,13 @@ function AdminNavInner() {
       return (
         <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-orange-500 px-1 text-[9px] font-black text-white animate-pulse shadow-[0_0_8px_rgba(249,115,22,0.4)] leading-none">
           {newCheckInsCount}
+        </span>
+      );
+    }
+    if (badgeType === "store" && newStoreOrdersCount > 0) {
+      return (
+        <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-purple-500 px-1 text-[9px] font-black text-white animate-pulse shadow-[0_0_8px_rgba(168,85,247,0.5)] leading-none">
+          {newStoreOrdersCount}
         </span>
       );
     }
@@ -792,7 +803,7 @@ function AdminNavInner() {
             </svg>
           </button>
 
-          {(pendingSwimCount > 0 || eventsTotalBadges > 0) && (
+          {(pendingSwimCount > 0 || eventsTotalBadges > 0 || newStoreOrdersCount > 0) && (
             <div className="flex items-center gap-1 bg-[var(--surface-2)]/80 border border-[var(--border)] rounded-xl px-2 py-1">
               {pendingSwimCount > 0 && (
                 <span className="inline-flex h-5 min-w-[18px] items-center justify-center rounded-full bg-cyan-400 px-1 text-[9px] font-black text-slate-950 animate-pulse leading-none" title="Swim Leads & Demands">
@@ -803,6 +814,11 @@ function AdminNavInner() {
                 <span className="inline-flex h-5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-black text-white animate-pulse leading-none" title="Events & Invoices Pending">
                   {eventsTotalBadges}
                 </span>
+              )}
+              {newStoreOrdersCount > 0 && (
+                <Link prefetch={false} href="/admin/store/orders" aria-label={t("storeOrders")} className="inline-flex h-5 min-w-[18px] items-center justify-center rounded-full bg-purple-500 px-1 text-[9px] font-black text-white animate-pulse leading-none">
+                  {newStoreOrdersCount}
+                </Link>
               )}
             </div>
           )}

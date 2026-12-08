@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { GET as getNavCounts } from "./route";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +36,14 @@ describe("GET /api/admin/nav-counts", () => {
       session: { user: { id: "admin-1", role: "super_admin" } } as any,
       error: null,
     });
+    // Without the shop settings, whatever this PC's own settings are.
+    vi.stubEnv("STORE_API_URL", "");
+    vi.stubEnv("STORE_API_KEY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("returns 401 when admin session is missing", async () => {
@@ -75,6 +83,7 @@ describe("GET /api/admin/nav-counts", () => {
       proposals: 2,
       checkIns: 7,
       swim: 5,
+      store: 0,
     });
     expect(prisma.checkIn.count).toHaveBeenCalledWith({
       where: {
@@ -105,7 +114,48 @@ describe("GET /api/admin/nav-counts", () => {
       proposals: 0,
       checkIns: 0,
       swim: 1,
+      store: 0,
     });
     expect(prisma.checkIn.count).not.toHaveBeenCalled();
   });
+
+  /** One call of the menu with the shop connected and the given way of answering. */
+  async function countsWithShop(shop: (url: string, init: RequestInit) => Promise<Response>) {
+    vi.mocked(prisma.invoice.findMany).mockResolvedValue([] as any);
+    vi.mocked(prisma.cardDemand.count).mockResolvedValue(0);
+    vi.mocked(prisma.activityProposal.count).mockResolvedValue(0);
+    vi.mocked(prisma.swimLead.count).mockResolvedValue(1);
+    vi.stubEnv("STORE_API_URL", "http://shop.test:9000");
+    vi.stubEnv("STORE_API_KEY", "sk_test");
+    vi.stubGlobal("fetch", vi.fn(shop));
+    const res = await getNavCounts(new NextRequest("http://localhost:3000/api/admin/nav-counts"));
+    return [res.status, await res.json()] as const;
+  }
+
+  it("counts the new online orders", async () => {
+    const asked: string[] = [];
+    const [status, body] = await countsWithShop(async (url) => {
+      asked.push(url);
+      return Response.json({ count: 3 });
+    });
+    expect([status, body.store, body.swim]).toEqual([200, 3, 1]);
+    expect(asked).toEqual(["http://shop.test:9000/admin/aqa/orders/new-count"]);
+  });
+
+  it("still answers the other counts when the shop is down", async () => {
+    const [status, body] = await countsWithShop(async () => {
+      throw new TypeError("fetch failed");
+    });
+    expect([status, body.store, body.swim]).toEqual([200, 0, 1]);
+  });
+
+  it("does not wait more than 2 seconds for the shop", async () => {
+    const started = Date.now();
+    const [status, body] = await countsWithShop(
+      (_url, init) =>
+        new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)))
+    );
+    expect([status, body.store, body.swim]).toEqual([200, 0, 1]);
+    expect(Date.now() - started).toBeLessThan(4000);
+  }, 10_000);
 });

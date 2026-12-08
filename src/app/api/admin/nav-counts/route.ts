@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { storeFetch } from "@/lib/store-api";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export async function GET(request: NextRequest) {
       proposalsCount,
       checkInsCount,
       swimCount,
+      storeCount,
     ] = await Promise.all([
       prisma.invoice.findMany({
         where: {
@@ -59,6 +61,10 @@ export async function GET(request: NextRequest) {
       prisma.swimLead.count({
         where: { status: "pending" },
       }),
+      // New online orders. 0 when the shop is not connected, off or slow: the menu must not wait for it.
+      storeFetch<{ count: number }>("/admin/aqa/orders/new-count", { signal: AbortSignal.timeout(2000) })
+        .then(({ count }) => Number(count) || 0)
+        .catch(() => 0),
     ]);
 
     let pendingInvoicesCount = 0;
@@ -81,6 +87,7 @@ export async function GET(request: NextRequest) {
       proposals: proposalsCount,
       checkIns: checkInsCount,
       swim: swimCount,
+      store: storeCount,
     });
   } catch (err: unknown) {
     logger.error("GET admin nav-counts API error:", err);

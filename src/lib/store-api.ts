@@ -4,6 +4,9 @@
  * No emojis, Western Arabic numerals only.
  */
 
+import { NextResponse } from "next/server";
+import { logger } from "@/lib/logger";
+
 export const STORE_TIMEOUT_MS = 8000;
 
 /** The store did not answer: off, too slow, or broken. */
@@ -22,6 +25,23 @@ export class StoreRefused extends Error {
 export function storeConfigured(): boolean {
   return Boolean(process.env.STORE_API_URL && process.env.STORE_API_KEY);
 }
+
+export function storeNotConnected(): NextResponse {
+  return NextResponse.json({ error: "store not connected" }, { status: 503 });
+}
+
+/** What an ERP route answers when the store refused or did not answer. */
+export function storeFailure(err: unknown, label: string): NextResponse {
+  // A refused key is not the signed-in person's fault: 401 here would read as signed out.
+  if (err instanceof StoreRefused && err.status !== 401 && err.status !== 403) {
+    return NextResponse.json({ error: err.code }, { status: err.status });
+  }
+  logger.error(`${label} error:`, err);
+  return NextResponse.json({ error: "store unavailable" }, { status: 502 });
+}
+
+/** A store id. The key opens the whole store admin, so an id must never change the path it is put in. */
+export const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** `init.signal` lets several calls share one time limit. */
 export async function storeFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
