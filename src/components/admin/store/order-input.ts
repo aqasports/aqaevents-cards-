@@ -6,7 +6,7 @@
 import { parseIntegerInput } from "@/lib/swim-equipment-utils";
 
 /** Arabic and Persian digits as 0-9: phone keyboards type them. */
-const plainDigits = (text: string) =>
+export const plainDigits = (text: string) =>
   text
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));

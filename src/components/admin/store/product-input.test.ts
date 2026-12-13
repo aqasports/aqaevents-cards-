@@ -3,6 +3,7 @@ import {
   afterStale,
   afterUnrecorded,
   fitWithin,
+  joiningArticle,
   newColour,
   newDraft,
   photoProblem,
@@ -170,5 +171,16 @@ describe("photos", () => {
     expect(fitWithin(4000, 3000)).toEqual({ width: 1600, height: 1200 });
     expect(fitWithin(3000, 4000)).toEqual({ width: 1200, height: 1600 });
     expect(fitWithin(800, 600)).toEqual({ width: 800, height: 600 });
+  });
+});
+
+describe("an old article that joins the shop", () => {
+  const old = article("test-black", { inStore: false });
+
+  it("is named even when the shop already counts every size, and asks no count for them", () => {
+    const draft = toDraft(product);
+    expect(joiningArticle(draft.colours[0], [old])).toBe(old);
+    expect(joiningArticle(draft.colours[0], [article("test-black")])).toBeNull();
+    expect(toBody(draft, [old, article("test-blue")])).toHaveProperty("body");
   });
 });

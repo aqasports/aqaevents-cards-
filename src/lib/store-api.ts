@@ -18,7 +18,9 @@ export class StoreUnavailable extends Error {}
 export class StoreRefused extends Error {
   constructor(
     readonly code: string,
-    readonly status: number
+    readonly status: number,
+    /** The fields it names, as for a setting it cannot take. */
+    readonly keys?: string[]
   ) {
     super(code);
   }
@@ -36,7 +38,7 @@ export function storeNotConnected(): NextResponse {
 export function storeFailure(err: unknown, label: string): NextResponse {
   // A refused key is not the signed-in person's fault: 401 here would read as signed out.
   if (err instanceof StoreRefused && err.status !== 401 && err.status !== 403) {
-    return NextResponse.json({ error: err.code }, { status: err.status });
+    return NextResponse.json({ error: err.code, keys: err.keys }, { status: err.status });
   }
   logger.error(`${label} error:`, err);
   return NextResponse.json({ error: "store unavailable" }, { status: 502 });
@@ -68,6 +70,6 @@ export async function storeFetch<T>(path: string, init: RequestInit = {}): Promi
   }
 
   if (res.status >= 500) throw new StoreUnavailable(`store answered ${res.status}`);
-  const body = (await res.json().catch(() => null)) as { message?: string } | null;
-  throw new StoreRefused(body?.message || String(res.status), res.status);
+  const body = (await res.json().catch(() => null)) as { message?: string; keys?: string[] } | null;
+  throw new StoreRefused(body?.message || String(res.status), res.status, body?.keys);
 }

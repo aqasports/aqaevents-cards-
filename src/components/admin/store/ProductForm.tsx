@@ -10,10 +10,10 @@ import {
   trimSlugEdges,
   type EquipmentCategory,
 } from "@/lib/swim-equipment-utils";
+import { fitPhoto } from "./fit-photo";
 import {
   afterStale,
   afterUnrecorded,
-  fitWithin,
   joiningArticle,
   LANGS,
   newColour,
@@ -39,23 +39,6 @@ const FLAGS = [
   ["is_new", "fIsNew"],
   ["no_member_discount", "fNoDiscount"],
 ] as const;
-
-/** At most 1600 px and JPEG, so a phone photo goes through on a slow line. */
-async function shrink(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const { width, height } = fitWithin(bitmap.width, bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d")!;
-  // A see-through PNG would turn black as JPEG.
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, width, height);
-  context.drawImage(bitmap, 0, 0, width, height);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no photo"))), "image/jpeg", 0.85)
-  );
-}
 
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -137,7 +120,7 @@ export function ProductForm({
       setUploading((n) => n + 1);
       try {
         const data = new FormData();
-        data.append("file", await shrink(file), "photo.jpg");
+        data.append("file", await fitPhoto(file), "photo.jpg");
         const res = await fetch("/api/admin/store/uploads", { method: "POST", body: data });
         const answer = await res.json().catch(() => null);
         if (res.ok && answer?.url) patchColour(key, (c) => ({ photos: [...c.photos, answer.url] }));
@@ -265,7 +248,9 @@ function ColourFields({
   const [other, setOther] = useState("");
   const code = trimSlugEdges(colour.code);
   const article = articles.find((a) => a.code === code);
-  const joining = joiningArticle(draft, colour, articles);
+  const joining = joiningArticle(colour, articles);
+  // Sizes the shop counts already are not asked for again.
+  const toCount = colour.sizes.some(({ size }) => !draft.shopSkus.includes(`${code}/${size}`));
   const text = (field: "nameFr" | "nameAr" | "nameEn" | "price" | "cost") => (e: React.ChangeEvent<HTMLInputElement>) =>
     onChange(() => ({ [field]: e.target.value }));
   const has = (size: string) => colour.sizes.some((s) => s.size.toLowerCase() === size.toLowerCase());
@@ -428,7 +413,7 @@ function ColourFields({
 
       {joining && (
         <Alert tone="warning">
-          <p>{l("fJoins", { name: joining.name, n: joining.stockQty ?? "-" })}</p>
+          <p>{l(toCount ? "fJoins" : "fJoinsShop", { name: joining.name, n: joining.stockQty ?? "-" })}</p>
           {!joining.active && <p className="mt-1">{l("fJoinsOff")}</p>}
         </Alert>
       )}

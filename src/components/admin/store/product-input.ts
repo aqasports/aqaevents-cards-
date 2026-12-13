@@ -157,11 +157,10 @@ export function toDraft(product: ShopProduct): Draft {
 }
 
 /** The article an old ERP item becomes part of the shop with: its single number stops counting. */
-export function joiningArticle(draft: Draft, colour: DraftColour, articles: ArticleInfo[]): ArticleInfo | null {
+export function joiningArticle(colour: DraftColour, articles: ArticleInfo[]): ArticleInfo | null {
   const code = trimSlugEdges(colour.code);
   const article = articles.find((a) => a.code === code);
-  if (!article || article.inStore) return null;
-  return colour.sizes.some(({ size }) => !draft.shopSkus.includes(`${code}/${size}`)) ? article : null;
+  return article && !article.inStore && colour.sizes.length > 0 ? article : null;
 }
 
 export interface ProductBody {
@@ -214,7 +213,7 @@ export function toBody(draft: Draft, articles: ArticleInfo[]): Built {
     if (cost === null && !articles.some((a) => a.code === code)) return { error: "perr_cost_required", values };
 
     if (!colour.sizes.length) return { error: "perr_sizes", values };
-    const joining = joiningArticle(draft, colour, articles);
+    const joining = joiningArticle(colour, articles);
     const sizes: ProductBody["colours"][number]["sizes"] = [];
     for (const { size, stock } of colour.sizes) {
       if (draft.shopSkus.includes(`${code}/${size}`)) {
