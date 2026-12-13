@@ -8,6 +8,8 @@ import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 
 export const STORE_TIMEOUT_MS = 8000;
+/** A photo on a slow line, or a product with many sizes: give it longer. */
+export const STORE_SLOW_TIMEOUT_MS = 25_000;
 
 /** The store did not answer: off, too slow, or broken. */
 export class StoreUnavailable extends Error {}
@@ -55,7 +57,8 @@ export async function storeFetch<T>(path: string, init: RequestInit = {}): Promi
       signal: init.signal ?? AbortSignal.timeout(STORE_TIMEOUT_MS),
       headers: {
         Authorization: `Basic ${Buffer.from(`${process.env.STORE_API_KEY}:`).toString("base64")}`,
-        "Content-Type": "application/json",
+        // A file upload: fetch writes its own type, with the boundary.
+        ...(!(init.body instanceof FormData) && { "Content-Type": "application/json" }),
         ...init.headers,
       },
     });

@@ -126,18 +126,13 @@ export function storeSkuKey(sku: string | null | undefined): string {
   return (sku || "").split("/")[0].trim().toLowerCase();
 }
 
-/** Catalog key used by the store: the article SKU when set, otherwise its code. */
 /** Size or colour from a store SKU: "swimsuit/M" gives "M" (the ERP size label). */
 export function storeSkuSize(sku: string | null | undefined): string | null {
   const parts = (sku || "").split("/");
   return parts.length > 1 && parts[1].trim() ? parts.slice(1).join("/").trim() : null;
 }
 
-export function articleStoreKey(article: Pick<CatalogArticleLite, "code" | "description">): string {
-  const meta = parseArticleDescription(article.description, article.code).meta;
-  return (meta.sku || article.code).trim().toLowerCase();
-}
-
+/** The article with that code, else the one whose SKU field says it: the shop is linked by code. */
 export function findArticleForSku<T extends CatalogArticleLite>(
   articles: T[],
   sku: string | null | undefined
@@ -145,8 +140,8 @@ export function findArticleForSku<T extends CatalogArticleLite>(
   const key = storeSkuKey(sku);
   if (!key) return null;
   return (
-    articles.find((a) => articleStoreKey(a) === key) ||
     articles.find((a) => a.code.toLowerCase() === key) ||
+    articles.find((a) => parseArticleDescription(a.description, a.code).meta.sku?.toLowerCase() === key) ||
     null
   );
 }

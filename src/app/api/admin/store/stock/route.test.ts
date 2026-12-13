@@ -43,6 +43,18 @@ describe("POST /api/admin/store/stock", () => {
     expect(JSON.parse(init.body)).toEqual({ sku: "test-jammer/M", count: 7 });
   });
 
+  it("sends the waiting pool sales before the count, or they would come off the new number again", async () => {
+    vi.mocked(prisma.platformSetting.findMany).mockResolvedValue([
+      { key: "store_stock_pending:s1", value: JSON.stringify({ at: "2026-12-08T09:00:00.000Z", lines: [] }) },
+    ] as any);
+    shop.mockImplementation(async () => Response.json({ results: [{ ok: true, unknown_skus: [] }], stock: [] }));
+    await count({ sku: "test-jammer/M", count: 7 });
+    expect(shop.mock.calls.map(([url]) => url.replace("http://shop.test:9000", ""))).toEqual([
+      "/admin/aqa/stock/holds",
+      "/admin/aqa/stock/count",
+    ]);
+  });
+
   it("refuses anything but a whole number from 0", async () => {
     for (const body of [{ sku: "a/M", count: -1 }, { sku: "a/M", count: 1.5 }, { sku: "a/M", count: "7" }, { count: 1 }]) {
       expect((await count(body)).status).toBe(400);

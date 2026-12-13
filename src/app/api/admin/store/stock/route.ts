@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { logger } from "@/lib/logger";
 import { storeConfigured, storeFetch, StoreRefused } from "@/lib/store-api";
+import { sendPendingStock } from "@/lib/store-stock";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,9 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid count" }, { status: 400 });
   }
+
+  // Pool sales still waiting happened before this count: sent after it, they would come off twice.
+  await sendPendingStock();
 
   try {
     return NextResponse.json(

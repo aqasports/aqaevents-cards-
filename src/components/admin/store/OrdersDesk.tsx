@@ -8,6 +8,7 @@ import type { StoreAction, StoreOrderView } from "@/lib/store-orders";
 import { formatDA, STORE_ORDER_STATES, type OrderState } from "@/lib/swim-equipment-utils";
 import { dayInput, moneyAt, parseDinars, phoneLinks } from "./order-input";
 import { storeError, storeLabel, type StoreKey, type StoreLang } from "./store-labels";
+import { post } from "./store-post";
 
 // Online orders, phone first. The store says which buttons an order has; the ERP sends nothing by itself.
 
@@ -19,22 +20,6 @@ const LINK_BUTTON =
   "inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] hover:border-[var(--primary)]";
 
 const numbers = (orders: Array<{ number: number | null }>) => orders.map((o) => `#${o.number}`).join(", ");
-
-async function post(url: string, body: unknown): Promise<{ data: Record<string, unknown> } | { error: string }> {
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data) return { data };
-    // No readable answer: it may have been done all the same.
-    return { error: String(data?.error ?? "store unavailable") };
-  } catch {
-    return { error: "store unavailable" };
-  }
-}
 
 export function OrdersDesk() {
   const { locale: lang, dir } = useTranslations();

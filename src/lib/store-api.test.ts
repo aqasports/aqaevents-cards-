@@ -49,6 +49,14 @@ describe("storeFetch", () => {
     for (let i = 0; i < 4; i++) await expect(storeFetch("/x")).rejects.toBeInstanceOf(StoreUnavailable);
   });
 
+  it("leaves the content type of a file upload to fetch, which adds the boundary", async () => {
+    shop.mockResolvedValue(Response.json({}));
+    await storeFetch("/admin/uploads", { method: "POST", body: new FormData() });
+    const headers = new Headers(shop.mock.calls[0][1].headers);
+    expect(headers.get("content-type")).toBeNull();
+    expect(headers.get("authorization")).toBeTruthy();
+  });
+
   it("passes on the code of a refusal", async () => {
     shop.mockResolvedValue(Response.json({ type: "not_found", message: "unknown_sku" }, { status: 404 }));
     const refusal = await storeFetch("/x").catch((error) => error);

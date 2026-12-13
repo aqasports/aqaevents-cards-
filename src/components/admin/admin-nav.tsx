@@ -243,6 +243,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "storeOverview", href: "/admin/store", icon: ICONS.hub },
       { key: "storeOrders", href: "/admin/store/orders", badgeType: "store", icon: ICONS.packages },
+      { key: "storeProducts", href: "/admin/store/products", icon: ICONS.store },
       { key: "storePosCatalog", href: "/admin/products", icon: ICONS.store },
       { key: "storeSwimGear", href: "/admin/store?tab=swim-gear", icon: ICONS.academy },
     ],
@@ -506,6 +507,7 @@ function AdminNavInner() {
             items: [
               { key: "storeOverview", href: "/admin/store", icon: ICONS.hub },
               { key: "storeOrders", href: "/admin/store/orders", badgeType: "store" as const, icon: ICONS.packages },
+              { key: "storeProducts", href: "/admin/store/products", icon: ICONS.store },
               { key: "storePosCatalog", href: "/admin/products", icon: ICONS.store },
               { key: "storeSwimGear", href: "/admin/store?tab=swim-gear", icon: ICONS.academy },
             ],

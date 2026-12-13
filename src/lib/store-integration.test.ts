@@ -82,6 +82,19 @@ describe("catalog matching", () => {
   });
 });
 
+describe("an article code against another article's SKU field", () => {
+  it("gives the online sale and its money to the article with that code", () => {
+    const a = { code: "x", description: null, defaultCostPrice: 100 };
+    const b = { code: "y", description: formatArticleDescription({ sku: "x" }), defaultCostPrice: 900 };
+    const items = [{ id: "li_x", sku: "x/M", title: "TEST", variant: "M", quantity: 1, unit_price: 1000, list_unit_price: 1000 }];
+    for (const list of [[a, b], [b, a]]) {
+      const paid = { ...order, items, received: { amount: 1000, at: order.placed_at } };
+      const { rows } = buildStoreSaleRows(paid, list);
+      expect(rows.map((r) => [r.article, r.costPrice, parseSaleNotes(r.notes).meta.receivedDA])).toEqual([["x", 100, 1000]]);
+    }
+  });
+});
+
 describe("buildStoreSaleRows", () => {
   it("creates one sale per catalog item, switched-off articles included, and lists the rest as unmatched", () => {
     const { rows, unmatched } = buildStoreSaleRows(order, articles);
