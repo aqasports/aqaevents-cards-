@@ -4,7 +4,14 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { getClientIp } from "@/lib/rate-limit";
-import { STORE_ID, storeConfigured, storeFailure, storeFetch, storeNotConnected } from "@/lib/store-api";
+import {
+  STORE_ID,
+  STORE_SLOW_TIMEOUT_MS,
+  storeConfigured,
+  storeFailure,
+  storeFetch,
+  storeNotConnected,
+} from "@/lib/store-api";
 import { StoreOrderSchema } from "@/lib/store-integration";
 import { applyStoreOrder } from "@/lib/store-integration-server";
 
@@ -12,8 +19,10 @@ export const dynamic = "force-dynamic";
 
 const ActionSchema = z.object({
   // "record" is "send again": the order is read again and written in the ERP.
-  action: z.enum(["confirm", "cancel", "ship", "deliver", "return", "discount", "record"]),
+  action: z.enum(["confirm", "cancel", "ship", "deliver", "return", "discount", "track", "record"]),
   tracking_number: z.string().trim().max(100).optional(),
+  courier: z.enum(["zr", "yalidine"]).optional(),
+  commune: z.string().trim().max(100).optional(),
   fee: z.number().int().min(0).max(2_147_483_647).optional(),
 });
 
@@ -31,6 +40,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { action } = parsed.data;
   const tracking_number = action === "ship" ? parsed.data.tracking_number || undefined : undefined;
   const fee = action === "return" ? parsed.data.fee : undefined;
+  const courier = action === "ship" ? parsed.data.courier : undefined;
+  const commune = courier ? parsed.data.commune || undefined : undefined;
+  const sent = { tracking_number, fee, courier, commune };
 
   let order: { state?: string } | undefined;
   try {
@@ -40,7 +52,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         ? await storeFetch<{ order: { state?: string } }>(path)
         : await storeFetch<{ order: { state?: string } }>(`${path}/${action}`, {
             method: "POST",
-            body: JSON.stringify({ tracking_number, fee }),
+            body: JSON.stringify(sent),
+            // The store asks the courier before it answers.
+            ...((courier || action === "track") && { signal: AbortSignal.timeout(STORE_SLOW_TIMEOUT_MS) }),
           }));
   } catch (err: unknown) {
     return storeFailure(err, `POST store order ${action}`);
@@ -51,7 +65,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     session.user.id,
     `STORE_ORDER_${action.toUpperCase()}`,
     id,
-    JSON.stringify({ tracking_number, fee }),
+    JSON.stringify(sent),
     ip
   );
 

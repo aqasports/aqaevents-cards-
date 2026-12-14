@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, EmptyState, Input, ModalShell, PageHeader, SkeletonCard } from "@/components/admin/ui";
+import { Alert, Badge, Button, Card, EmptyState, Input, ModalShell, PageHeader, Select, SkeletonCard } from "@/components/admin/ui";
 import { formatDate, useTranslations } from "@/lib/i18n";
 import { shareAmount } from "@/lib/sale-money";
 import type { StoreAction, StoreOrderView } from "@/lib/store-orders";
 import { formatDA, STORE_ORDER_STATES, type OrderState } from "@/lib/swim-equipment-utils";
+import { COURIER_NAMES, useCouriers, type Couriers } from "./couriers";
 import { dayInput, moneyAt, parseDinars, phoneLinks } from "./order-input";
 import { storeError, storeLabel, type StoreKey, type StoreLang } from "./store-labels";
 import { post } from "./store-post";
@@ -34,6 +35,7 @@ export function OrdersDesk() {
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
+  const couriers = useCouriers();
   // A second tap can arrive before the buttons are greyed out.
   const working = useRef(false);
 
@@ -115,6 +117,17 @@ export function OrdersDesk() {
       );
     });
 
+  // Staff press it: nothing asks the couriers by itself. One order at a time, then the list is read once.
+  const trackAll = (list: StoreOrderView[]) =>
+    run(async () => {
+      let failed = 0;
+      for (const order of list) {
+        const result = await post(`/api/admin/store/orders/${order.order_id}`, { action: "track" });
+        if ("error" in result) failed += 1;
+      }
+      setNotice({ tone: failed ? "danger" : "success", text: l("trackAllDone", { n: list.length - failed, failed }) });
+    });
+
   const open = (next: Dialog) => {
     setDialogError(null);
     setDialog(next);
@@ -123,6 +136,7 @@ export function OrdersDesk() {
   // An order that can no longer take money drops out of the ticked ones.
   const picked = (orders ?? []).filter((o) => ticked.includes(o.order_id) && o.actions.includes("money"));
   const shown = (orders ?? []).filter((o) => o.state === tab);
+  const tracked = shown.filter((o) => o.actions.includes("track"));
 
   if (problem === "store not connected") {
     return <EmptyState title={l("notConnected")} description={l("notConnectedHint")} />;
@@ -167,6 +181,12 @@ export function OrdersDesk() {
               </button>
             ))}
           </div>
+
+          {tracked.length > 1 && (
+            <Button variant="secondary" className="mb-3 w-full" disabled={busy} onClick={() => void trackAll(tracked)}>
+              {l("trackAll")}
+            </Button>
+          )}
 
           {shown.length === 0 ? (
             <EmptyState title={l("empty")} />
@@ -241,6 +261,7 @@ export function OrdersDesk() {
           busy={busy}
           error={dialogError}
           onClose={() => open(null)}
+          couriers={couriers}
           onRun={(extra) => void act(dialog.order, dialog.action, extra)}
         />
       )}
@@ -307,6 +328,9 @@ function OrderCard({
           ))}
         </p>
         {delivery.address && <p className="text-[var(--muted)] break-words"><bdi>{delivery.address}</bdi></p>}
+        {delivery.office && (
+          <p className="text-[var(--muted)] break-words">{l("officeLine", { name: delivery.office.name })}</p>
+        )}
       </div>
 
       <div className="flex gap-2">
@@ -357,6 +381,22 @@ function OrderCard({
       )}
       {order.tracking_number && (
         <p className="break-all">{l("tracking")}: <bdi dir="ltr" className="font-mono">{order.tracking_number}</bdi></p>
+      )}
+      {order.courier && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p>
+            {l("courierStatus", {
+              courier: COURIER_NAMES[order.courier.id] ?? order.courier.id,
+              status: order.courier.status_text || "-",
+            })}
+          </p>
+          <a className={LINK_BUTTON} href={`/api/admin/store/orders/${order.order_id}/label`} target="_blank" rel="noreferrer">
+            {l("printLabel")}
+          </a>
+        </div>
+      )}
+      {order.state === "shipped" && order.courier?.status === "returning" && (
+        <Alert tone="warning">{l("comingBack")}</Alert>
       )}
       {received ? (
         <p className="font-semibold text-[var(--success-text)]">
@@ -425,6 +465,7 @@ function ActionDialog({
   error,
   onClose,
   onRun,
+  couriers,
 }: {
   order: StoreOrderView;
   action: StoreAction;
@@ -433,12 +474,18 @@ function ActionDialog({
   error: string | null;
   onClose: () => void;
   onRun: (extra: Record<string, unknown>) => void;
+  couriers: Couriers | null;
 }) {
   const [tracking, setTracking] = useState("");
+  // null: not chosen yet, so the main courier when it has keys. "": by hand.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [commune, setCommune] = useState("");
   // Starts empty: no fee is guessed. A returned order shows the fee already recorded.
   const [fee, setFee] = useState(order.returned ? String(order.returned.fee) : "");
   const feeValue = parseDinars(fee);
   const key = action === "return" && order.state === "returned" ? "returnFee" : action;
+  const ready = couriers?.couriers.filter((courier) => courier.ready) ?? [];
+  const courier = chosen ?? ready.find((found) => found.id === couriers?.main)?.id ?? "";
 
   return (
     <ModalShell
@@ -457,7 +504,15 @@ function ActionDialog({
               loading={busy}
               disabled={action === "return" && feeValue === null}
               onClick={() =>
-                onRun(action === "ship" ? { tracking_number: tracking } : action === "return" ? { fee: feeValue } : {})
+                onRun(
+                  action === "ship"
+                    ? courier
+                      ? { courier, commune }
+                      : { tracking_number: tracking }
+                    : action === "return"
+                      ? { fee: feeValue }
+                      : {}
+                )
               }
             >
               {l(`act_${key}`)}
@@ -469,8 +524,19 @@ function ActionDialog({
       <div className="space-y-3 text-sm">
         <p className="text-[var(--muted)]">{l(`ask_${key}`)}</p>
         {action === "discount" && !order.member && <Alert tone="warning">{l("notMember")}</Alert>}
-        {action === "ship" && (
+        {action === "ship" && ready.length > 0 && (
+          <Select label={l("courier")} value={courier} onChange={(e) => setChosen(e.target.value)}>
+            {ready.map((found) => (
+              <option key={found.id} value={found.id}>{COURIER_NAMES[found.id] ?? found.id}</option>
+            ))}
+            <option value="">{l("byHand")}</option>
+          </Select>
+        )}
+        {action === "ship" && !courier && (
           <Input label={l("trackingOptional")} dir="ltr" maxLength={100} value={tracking} onChange={(e) => setTracking(e.target.value)} />
+        )}
+        {action === "ship" && courier && (commune || error === l("err_courier_commune")) && (
+          <Input label={l("courierCommune")} maxLength={100} value={commune} onChange={(e) => setCommune(e.target.value)} />
         )}
         {action === "return" && (
           <Input label={l("returnFeeInput")} hint={l("returnFeeHint")} dir="ltr" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} />

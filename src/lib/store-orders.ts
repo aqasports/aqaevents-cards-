@@ -18,7 +18,7 @@ import {
   isStarterFormula,
 } from "./swim-subscription";
 
-export type StoreAction = "confirm" | "cancel" | "ship" | "deliver" | "return" | "discount";
+export type StoreAction = "confirm" | "cancel" | "ship" | "deliver" | "return" | "discount" | "track";
 
 /** An order as the store lists it: it says itself which buttons are allowed. */
 export type ListedStoreOrder = OrderSnapshot & {

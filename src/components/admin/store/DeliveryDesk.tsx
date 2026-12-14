@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, EmptyState, Input, PageHeader, SkeletonCard } from "@/components/admin/ui";
+import { Alert, Button, Card, EmptyState, Input, PageHeader, Select, SkeletonCard } from "@/components/admin/ui";
 import { useTranslations } from "@/lib/i18n";
+import { COURIER_NAMES, useCouriers, zrKeyWarning } from "./couriers";
 import { SaveBar, type Message } from "./SaveBar";
 import { ratesToSend, toRateDraft, type Rate, type RateDraft } from "./settings-input";
 import { storeError, storeLabel, type StoreKey } from "./store-labels";
@@ -22,6 +23,10 @@ export function DeliveryDesk({ canEdit }: { canEdit: boolean }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  const couriers = useCouriers();
+  // The main courier as last saved here; until then, what the shop said.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [courierNote, setCourierNote] = useState<Message | null>(null);
 
   const show = (rates: Rate[]) => {
     setSaved(byCode(rates));
@@ -74,6 +79,31 @@ export function DeliveryDesk({ canEdit }: { canEdit: boolean }) {
     setMessage({ tone: "success", text: l("dSaved") });
   };
 
+  const main = picked ?? couriers?.main ?? "";
+  const expiring = zrKeyWarning(couriers?.zr_key_expires ?? null, new Date());
+  const failed = (error: string): Message => ({ tone: "danger", text: storeError(lang, error) });
+
+  const chooseCourier = async (courier: string) => {
+    setBusy(true);
+    setCourierNote(null);
+    const answer = await post("/api/admin/store/settings", { settings: { courier } });
+    setBusy(false);
+    if ("error" in answer) setCourierNote(failed(answer.error));
+    else setPicked(courier);
+  };
+
+  const updateLists = async () => {
+    setBusy(true);
+    setCourierNote(null);
+    const answer = await post("/api/admin/store/couriers", {});
+    setBusy(false);
+    setCourierNote(
+      "error" in answer
+        ? failed(answer.error)
+        : { tone: "success", text: l("dListsDone", { n: Number(answer.data.wilayas) }) }
+    );
+  };
+
   return (
     <div dir={dir}>
       <PageHeader
@@ -92,6 +122,37 @@ export function DeliveryDesk({ canEdit }: { canEdit: boolean }) {
         )}
         {!canEdit && <p className="text-xs text-[var(--muted)]">{l("ownerOnly")}</p>}
       </div>
+
+      {couriers && (
+        <Card className="mb-3 space-y-3 text-sm">
+          <Select
+            label={l("dCourier")}
+            hint={l("dCourierHint")}
+            value={main}
+            disabled={!canEdit || busy}
+            onChange={(e) => void chooseCourier(e.target.value)}
+          >
+            {couriers.couriers.map((found) => (
+              <option key={found.id} value={found.id}>{COURIER_NAMES[found.id] ?? found.id}</option>
+            ))}
+          </Select>
+          {couriers.couriers.map(
+            (found) =>
+              !found.ready && (
+                <p key={found.id} className="text-xs text-[var(--muted)]">
+                  {l("dNoKeys", { courier: COURIER_NAMES[found.id] ?? found.id })}
+                </p>
+              )
+          )}
+          {expiring && <Alert tone="warning">{l("dZrExpires", { date: expiring })}</Alert>}
+          {courierNote && <Alert tone={courierNote.tone}>{courierNote.text}</Alert>}
+          {canEdit && (
+            <Button variant="secondary" className="w-full" loading={busy} onClick={() => void updateLists()}>
+              {l("dUpdateLists")}
+            </Button>
+          )}
+        </Card>
+      )}
 
       {saved === null && loading && <SkeletonCard rows={4} />}
       {saved && rows.length === 0 && <EmptyState title={l("dEmpty")} />}

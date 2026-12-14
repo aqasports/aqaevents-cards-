@@ -67,7 +67,11 @@ export const StoreOrderSchema = z.object({
     wilaya: z.object({ number: z.number(), name: z.string() }).nullable(),
     commune: z.string(),
     address: z.string(),
+    // The pickup office the customer chose. Optional here and below: an older store sends neither.
+    office: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   }),
+  // The courier's parcel: what it last said.
+  courier: z.object({ id: z.string(), status: text, status_text: z.string() }).nullable().optional(),
   note: z.string(),
   tracking_number: text,
   items: z.array(
