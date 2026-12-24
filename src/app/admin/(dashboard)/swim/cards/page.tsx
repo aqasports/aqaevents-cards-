@@ -26,6 +26,7 @@ interface SwimCardItem {
       name: string;
       coachName: string | null;
     } | null;
+    groups?: Array<{ name: string }>;
   } | null;
 }
 
@@ -366,7 +367,7 @@ export default function SwimCardsPage() {
                             {item.member.fullName}
                           </p>
                           <p className="text-[9px] text-cyan-400 print:text-slate-600 truncate">
-                            {item.member.group?.name || "No group"}
+                            {item.member.groups?.map((g) => g.name).join(" · ") || item.member.group?.name || "No group"}
                           </p>
                         </div>
                       ) : (

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import QRCode from "qrcode";
 import { useLocale } from "@/lib/i18n";
+import { escapeHtml } from "@/lib/swim-sticker-studio";
 
 export interface SwimPrintMemberInfo {
   fullName: string;
@@ -125,31 +126,10 @@ export function SwimPvcPrintDialog({
     return arr;
   }, [member.effectiveGroups, member.groups, member.effectiveGroup, member.group]);
 
-  // Unique coaches across all groups
-  const allCoaches = useMemo(() => {
-    const coaches = allGroups
-      .map((g) => g.coachName)
-      .filter((c): c is string => Boolean(c));
-    return [...new Set(coaches)];
-  }, [allGroups]);
-
-  // All schedules across all groups
-  const allSchedules = useMemo(() => {
-    return allGroups
-      .map((g) => g.schedule)
-      .filter((s): s is string => Boolean(s));
-  }, [allGroups]);
-
-  // Formula / group type display
-  const formulaDisplay = useMemo(() => {
-    const formulaText = member.formula || "Standard";
-    const durText = member.duration ? ` · ${member.duration}` : "";
-    return `${formulaText}${durText}`;
-  }, [member.formula, member.duration]);
-
   // Group type display (from first group level)
   const groupTypeDisplay = useMemo(() => {
-    const lvl = allGroups[0]?.level || member.level || "";
+    // One level cannot describe several groups, so the formula stands alone then.
+    const lvl = allGroups.length > 1 ? "" : allGroups[0]?.level || member.level || "";
     const formulaText = member.formula || "Standard";
     const durText = member.duration ? ` · ${member.duration}` : "";
     return lvl ? `${lvl} - ${formulaText}${durText}` : `${formulaText}${durText}`;
@@ -161,6 +141,10 @@ export function SwimPvcPrintDialog({
     const lvl = member.level ? ` (${member.level})` : "";
     return `${cat}${lvl}`;
   }, [member.category, member.level]);
+
+  const multiGroup = allGroups.length > 1;
+  // Three groups need smaller rows to stay inside the 54mm card.
+  const groupRowScale = allGroups.length > 2 ? 0.64 : 0.72;
 
   // Sticker color scheme
   const scheme = useMemo(() => {
@@ -196,51 +180,6 @@ export function SwimPvcPrintDialog({
   const renderSingleStickerHtml = () => {
     const qrSizeMm = Math.min(cardHeightMm * 0.60, 38);
     const paddingMm = 2.5;
-
-    const groupRowsHtml = allGroups.map((g) => `
-      <div style="
-        display: flex;
-        align-items: flex-start;
-        gap: 1.5mm;
-        margin-top: 0.8mm;
-        font-size: ${fontSize * 0.75}px;
-        color: ${scheme.textMuted};
-        line-height: 1.2;
-      ">
-        <span style="
-          display: inline-block;
-          width: 3.5mm;
-          height: 3.5mm;
-          background: ${scheme.accent};
-          border-radius: 0.5mm;
-          flex-shrink: 0;
-          margin-top: 0.3mm;
-        "></span>
-        <div>
-          ${g.schedule ? `<div style="font-weight:600; color:${scheme.text};">${g.schedule}</div>` : ""}
-          ${g.coachName ? `<div style="color:${scheme.textMuted};">Coach: ${g.coachName}</div>` : ""}
-        </div>
-      </div>
-    `).join("");
-
-    const coachLineHtml = allCoaches.length > 0
-      ? `<div style="
-          font-size: ${fontSize * 0.78}px;
-          font-weight: 700;
-          color: ${scheme.accent};
-          margin-top: 0.5mm;
-          line-height: 1.2;
-        ">Coach: ${allCoaches.join(" / ")}</div>`
-      : "";
-
-    const scheduleLinesHtml = showGroupDayHour
-      ? allSchedules.map((s) => `<div style="
-          font-size: ${fontSize * 0.75}px;
-          color: ${scheme.textMuted};
-          line-height: 1.2;
-          margin-top: 0.3mm;
-        ">${s}</div>`).join("")
-      : "";
 
     return `
       <div class="pvc-sticker" style="
@@ -307,7 +246,7 @@ export function SwimPvcPrintDialog({
               margin-top: 1mm;
               letter-spacing: 0.5px;
               text-align: center;
-            ">${member.card.cardCode}</div>
+            ">${escapeHtml(member.card.cardCode)}</div>
           ` : ""}
         </div>
 
@@ -335,7 +274,7 @@ export function SwimPvcPrintDialog({
               text-overflow: ellipsis;
               white-space: nowrap;
               letter-spacing: 0.5px;
-            ">${member.fullName}</div>
+            ">${escapeHtml(member.fullName)}</div>
           ` : ""}
 
           ${showId ? `
@@ -346,7 +285,7 @@ export function SwimPvcPrintDialog({
               color: ${scheme.mono};
               margin-top: 0.5mm;
               line-height: 1;
-            ">${member.swimId}</div>
+            ">${escapeHtml(member.swimId)}</div>
           ` : ""}
 
           ${showCategory ? `
@@ -356,7 +295,7 @@ export function SwimPvcPrintDialog({
               color: ${scheme.textMuted};
               margin-top: 0.5mm;
               line-height: 1.1;
-            ">${categoryDisplay}</div>
+            ">${escapeHtml(categoryDisplay)}</div>
           ` : ""}
 
           ${showGroupTypeFormula ? `
@@ -369,16 +308,16 @@ export function SwimPvcPrintDialog({
               overflow: hidden;
               text-overflow: ellipsis;
               white-space: nowrap;
-            ">${groupTypeDisplay}</div>
+            ">${escapeHtml(groupTypeDisplay)}</div>
           ` : ""}
 
-          ${showGroupDayHour || showCoach ? `
+          ${showGroupDayHour || showCoach || multiGroup ? `
             <div style="margin-top: 0.5mm;">
               ${allGroups.map((g) => `
                 <div style="
-                  font-size: ${fontSize * 0.72}px;
+                  font-size: ${fontSize * groupRowScale}px;
                   color: ${scheme.textMuted};
-                  line-height: 1.3;
+                  line-height: ${allGroups.length > 2 ? 1.15 : 1.3};
                   display: flex;
                   align-items: flex-start;
                   gap: 1mm;
@@ -393,10 +332,11 @@ export function SwimPvcPrintDialog({
                     flex-shrink:0;
                     margin-top:1mm;
                   "></span>
-                  <span>
-                    ${showGroupDayHour && g.schedule ? `<strong style="color:${scheme.text};">${g.schedule}</strong>` : ""}
-                    ${showCoach && g.coachName ? `${showGroupDayHour && g.schedule ? " · " : ""}Coach: ${g.coachName}` : ""}
-                  </span>
+                  <span>${[
+                    multiGroup && g.name ? `<strong style="color:${scheme.text};">${escapeHtml(g.name)}</strong>` : "",
+                    showGroupDayHour && g.schedule ? `<strong style="color:${scheme.text};">${escapeHtml(g.schedule)}</strong>` : "",
+                    showCoach && g.coachName ? `Coach: ${escapeHtml(g.coachName)}` : "",
+                  ].filter(Boolean).join(" · ")}</span>
                 </div>
               `).join("")}
             </div>
@@ -481,7 +421,7 @@ export function SwimPvcPrintDialog({
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>AQA Swim - PVC Sticker - ${member.fullName}</title>
+          <title>AQA Swim - PVC Sticker - ${escapeHtml(member.fullName)}</title>
           <style>
             @page { size: A4 portrait; margin: 0; }
             html, body {
@@ -826,10 +766,11 @@ export function SwimPvcPrintDialog({
                     )}
 
                     {/* All groups with schedules and coaches */}
-                    {(showGroupDayHour || showCoach) && allGroups.map((g, i) => (
-                      <div key={i} style={{ fontSize: `${fontSize * 0.72}px`, color: bgMode === "white" ? "#64748b" : "#94a3b8", lineHeight: 1.3, display: "flex", alignItems: "flex-start", gap: "3px" }}>
+                    {(showGroupDayHour || showCoach || multiGroup) && allGroups.map((g, i) => (
+                      <div key={i} style={{ fontSize: `${fontSize * groupRowScale}px`, color: bgMode === "white" ? "#64748b" : "#94a3b8", lineHeight: allGroups.length > 2 ? 1.15 : 1.3, display: "flex", alignItems: "flex-start", gap: "3px" }}>
                         <span style={{ display: "inline-block", width: "5px", height: "5px", background: bgMode === "white" ? "#0ea5e9" : "#00f2ff", borderRadius: "50%", flexShrink: 0, marginTop: "3px" }} />
                         <span>
+                          {multiGroup && g.name && <strong style={{ color: bgMode === "white" ? "#334155" : "#e2e8f0" }}>{g.name}{(showGroupDayHour && g.schedule) || (showCoach && g.coachName) ? " · " : ""}</strong>}
                           {showGroupDayHour && g.schedule && <strong style={{ color: bgMode === "white" ? "#334155" : "#e2e8f0" }}>{g.schedule}</strong>}
                           {showCoach && g.coachName && <span style={{ color: bgMode === "white" ? "#64748b" : "#94a3b8" }}>{showGroupDayHour && g.schedule ? " · " : ""}Coach: {g.coachName}</span>}
                         </span>

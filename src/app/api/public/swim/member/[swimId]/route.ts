@@ -4,12 +4,14 @@ import { logger } from "@/lib/logger";
 import {
   decodeSolidNotes,
   decodeMemberGroupIds,
+  visibleGroups,
   isOldSwimMember,
   extractFirstName,
   parseDebtFromNotes,
   getMemberPaymentSituation,
 } from "@/lib/swim-groups";
 import { calculateSwimPrice } from "@/lib/swim-pricing";
+import { termPaid } from "@/lib/swim-billing";
 import { checkAndIncrement, getClientIp } from "@/lib/rate-limit";
 import { generateSwimCardCode, generateSwimToken } from "@/lib/swim-id";
 
@@ -38,6 +40,13 @@ function maskPhone(phone: string | null | undefined): string {
   return `${trimmed.slice(0, 3)}****${trimmed.slice(-2)}`;
 }
 
+// Public responses carry no staff text and no internal ids of other swimmers.
+function publicPayments(payments: Array<{ id: string; amount: number; method: string; paidAt: Date }>) {
+  return payments
+    .filter((p) => p.amount > 0)
+    .map(({ id, amount, method, paidAt }) => ({ id, amount, method, paidAt }));
+}
+
 async function enrichMemberGroups(member: any) {
   const isOldMember = isOldSwimMember(member.level);
   const allGroupIds = decodeMemberGroupIds(member.notes, member.groupId);
@@ -47,7 +56,7 @@ async function enrichMemberGroups(member: any) {
 
   let allGroups: any[] = [];
   if (allGroupIds.length > 0) {
-    const dbGroups = await prisma.swimGroup.findMany({
+    const foundGroups = await prisma.swimGroup.findMany({
       where: { id: { in: allGroupIds } },
       include: {
         swimmers: {
@@ -61,6 +70,7 @@ async function enrichMemberGroups(member: any) {
       },
     });
 
+    const dbGroups = visibleGroups(foundGroups);
     // Sort dbGroups strictly according to allGroupIds order
     dbGroups.sort((a, b) => allGroupIds.indexOf(a.id) - allGroupIds.indexOf(b.id));
 
@@ -117,7 +127,6 @@ async function enrichMemberGroups(member: any) {
       const groupMembers = isOldMember
         ? combinedSwimmers.map((s, idx) => ({
             num: idx + 1,
-            id: s.id,
             swimId: s.swimId === member.swimId ? s.swimId : undefined,
             fullName: extractFirstName(s.fullName),
             groupStatus: s.groupStatus,
@@ -132,7 +141,7 @@ async function enrichMemberGroups(member: any) {
             .filter(Boolean)
         : [];
 
-      const { isSolid, cleanNotes: solidNotes } = decodeSolidNotes(g.notes);
+      const { isSolid } = decodeSolidNotes(g.notes);
       // Do not spread raw `swimmers` or `notes` onto the public group payload
       const { swimmers: _rawSwimmers, notes: _rawNotes, ...safeGroup } = g;
       void _rawSwimmers;
@@ -141,7 +150,6 @@ async function enrichMemberGroups(member: any) {
       allGroups.push({
         ...safeGroup,
         isSolid,
-        solidNotes,
         groupMembers,
         teammates,
       });
@@ -151,7 +159,6 @@ async function enrichMemberGroups(member: any) {
     const groupMembers = isOldMember
       ? primarySwimmers.map((s: any, idx: number) => ({
           num: idx + 1,
-          id: s.id,
           swimId: s.swimId === member.swimId ? s.swimId : undefined,
           fullName: extractFirstName(s.fullName),
           groupStatus: s.groupStatus,
@@ -164,7 +171,7 @@ async function enrichMemberGroups(member: any) {
           .map((s: any) => extractFirstName(s.fullName))
           .filter(Boolean)
       : [];
-    const { isSolid, cleanNotes: solidNotes } = decodeSolidNotes(member.group.notes);
+    const { isSolid } = decodeSolidNotes(member.group.notes);
     const { swimmers: _rawSwimmers, notes: _rawNotes, ...safeGroup } = member.group;
     void _rawSwimmers;
     void _rawNotes;
@@ -173,7 +180,6 @@ async function enrichMemberGroups(member: any) {
       {
         ...safeGroup,
         isSolid,
-        solidNotes,
         groupMembers,
         teammates,
       },
@@ -182,7 +188,6 @@ async function enrichMemberGroups(member: any) {
 
   const primaryGroup = allGroups[0] || member.group || null;
   const isSolid = primaryGroup?.isSolid ?? (primaryGroup ? decodeSolidNotes(primaryGroup.notes).isSolid : false);
-  const solidNotes = primaryGroup?.solidNotes ?? (primaryGroup ? decodeSolidNotes(primaryGroup.notes).cleanNotes : "");
   const rootGroupMembers = primaryGroup?.groupMembers || [];
   const rootTeammates = primaryGroup?.teammates || [];
 
@@ -215,13 +220,12 @@ async function enrichMemberGroups(member: any) {
     allGroups,
     isOldMember,
     isSolid,
-    solidNotes,
     groupMembers: rootGroupMembers,
     teammates: rootTeammates,
     effectivePriceDA,
     isAssigned,
     isDebtOnly: !isAssigned && debtDetails.hasDebt,
-    debtDetails,
+    debtDetails: { hasDebt: debtDetails.hasDebt, amount: debtDetails.amount },
   };
 }
 
@@ -386,6 +390,8 @@ export async function GET(
       phone: maskPhone(member.phone),
       email: null,
       group: enriched.allGroups[0] ?? null,
+      payments: publicPayments(member.payments),
+      totalPaid: termPaid(member.payments, member.notes),
     };
     delete safeMember.notes;
 
@@ -404,7 +410,6 @@ export async function GET(
         groups: enriched.allGroups,
         isOldMember: enriched.isOldMember,
         isSolid: enriched.isSolid,
-        solidNotes: enriched.solidNotes,
         teammates: enriched.teammates,
         groupMembers: enriched.groupMembers,
         isAssigned: enriched.isAssigned,
@@ -538,6 +543,8 @@ export async function POST(
         phone: maskPhone(updated.phone),
         email: null,
         group: enriched.allGroups[0] ?? null,
+        payments: publicPayments(updated.payments),
+        totalPaid: termPaid(updated.payments, updated.notes),
       };
       delete safeUpdated.notes;
 
@@ -550,7 +557,6 @@ export async function POST(
             groups: enriched.allGroups,
             isOldMember: enriched.isOldMember,
             isSolid: enriched.isSolid,
-            solidNotes: enriched.solidNotes,
             teammates: enriched.teammates,
             groupMembers: enriched.groupMembers,
           },
@@ -558,6 +564,13 @@ export async function POST(
         { headers: corsHeaders }
       );
     } else if (action === "reject") {
+      // A refusal answers a proposal: it cannot undo a confirmed or already answered group.
+      if (member.groupStatus !== "proposed") {
+        return NextResponse.json(
+          { error: "There is no group proposal to refuse. Please contact the club" },
+          { status: 409, headers: corsHeaders }
+        );
+      }
       const updated = await prisma.swimMember.update({
         where: { id: member.id },
         data: {

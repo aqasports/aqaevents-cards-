@@ -110,11 +110,6 @@ export async function POST(
         sessionId: true,
         status: true,
         createdAt: true,
-        client: {
-          select: {
-            fullName: true,
-          },
-        },
       },
     });
 

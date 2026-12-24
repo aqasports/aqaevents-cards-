@@ -9,6 +9,7 @@ import {
   isMemberPoolPaid,
   parseDebtFromNotes,
   getMemberPaymentSituation,
+  visibleGroups,
 } from "@/lib/swim-groups";
 import { SwimFlipCard } from "@/components/swim/SwimFlipCard";
 import { useLocale, useTranslations } from "@/lib/i18n";
@@ -35,6 +36,7 @@ import {
   parsePaymentTags,
   type PaymentCycleMode,
 } from "@/lib/swim-payment-reconcile";
+import { usedSidePocket } from "@/lib/swim-billing";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -675,7 +677,8 @@ export default function AdminSwimmerProfilePage({
   function startEditPayment(p: SwimPaymentItem) {
     const tags = parsePaymentTags(p.notes);
     setEditingPaymentId(p.id);
-    setEditPayAmount(String(p.amount));
+    // A side pocket line holds no cash: the field edits the pocket amount.
+    setEditPayAmount(String(p.amount || usedSidePocket(p.notes)));
     setEditPayMethod(p.method || "cash");
     const parsedDate = new Date(p.paidAt);
     setEditPayDate(
@@ -849,7 +852,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json();
-        setError(d.error || "Failed to change group.");
+        window.alert(d.error || "Failed to change group.");
         return;
       }
       setShowChangeGroup(false);
@@ -907,7 +910,7 @@ export default function AdminSwimmerProfilePage({
     setSavingGroup(true);
     try {
       const parsedDebt = parseDebtFromNotes(member.notes);
-      await fetch(`/api/admin/swim/members/${member.id}`, {
+      const res = await fetch(`/api/admin/swim/members/${member.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -917,6 +920,10 @@ export default function AdminSwimmerProfilePage({
           ...(parsedDebt.hasDebt ? {} : { priceDA: 0 }),
         }),
       });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        window.alert(d.error || "Failed to remove group.");
+      }
       await loadMember();
     } finally {
       setSavingGroup(false);
@@ -942,7 +949,7 @@ export default function AdminSwimmerProfilePage({
           })
         : 0;
 
-      await fetch(`/api/admin/swim/members/${member.id}`, {
+      const res = await fetch(`/api/admin/swim/members/${member.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -951,6 +958,10 @@ export default function AdminSwimmerProfilePage({
           priceDA: newPrice,
         }),
       });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        window.alert(d.error || "Failed to remove group.");
+      }
       await loadMember();
     } finally {
       setSavingGroup(false);
@@ -1644,7 +1655,7 @@ export default function AdminSwimmerProfilePage({
               </div>
 
               {/* Real Card with 3D Flip Motion */}
-              <SwimFlipCard member={{ ...member, paymentStatus: effectivePaymentStatus }} qrDataUrl={cardQrDataUrl} />
+              <SwimFlipCard member={{ ...member, groups: visibleGroups(member.groups ?? []), paymentStatus: effectivePaymentStatus }} qrDataUrl={cardQrDataUrl} />
 
               {/* Card Actions & Print */}
               <div className="space-y-1.5 pt-2 border-t border-white/5 text-xs">

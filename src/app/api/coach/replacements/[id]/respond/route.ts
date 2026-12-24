@@ -55,6 +55,13 @@ export async function POST(
       );
     }
 
+    if (replacement.originalCoachId === coach.id) {
+      return NextResponse.json(
+        { error: "You cannot substitute for yourself." },
+        { status: 403, headers: corsHeaders }
+      );
+    }
+
     const body = await req.json();
     const parsed = respondSchema.safeParse(body);
 
@@ -67,15 +74,18 @@ export async function POST(
 
     const isAccepted = parsed.data.accept;
 
-    await prisma.$transaction(async (tx) => {
-      await tx.swimReplacement.update({
-        where: { id: replacementId },
+    const answered = await prisma.$transaction(async (tx) => {
+      // Only a pending request can be answered; the condition makes a second answer lose.
+      const changed = await tx.swimReplacement.updateMany({
+        where: { id: replacementId, status: "proposed" },
         data: {
           substituteCoachId: coach.id,
           status: isAccepted ? "accepted" : "declined",
           respondedAt: new Date(),
         },
       });
+
+      if (!changed.count) return false;
 
       if (isAccepted) {
         await tx.swimSession.update({
@@ -85,7 +95,15 @@ export async function POST(
           },
         });
       }
+      return true;
     });
+
+    if (!answered) {
+      return NextResponse.json(
+        { error: "This request has already been answered." },
+        { status: 409, headers: corsHeaders }
+      );
+    }
 
     if (replacement.originalCoachId) {
       await sendCoachPushNotification({

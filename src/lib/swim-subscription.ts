@@ -1,4 +1,14 @@
-import { calculateSwimPrice } from "./swim-pricing";
+import { resolveMultiGroupFormula } from "./swim-pricing";
+import {
+  appendTermMarker,
+  currentTerm,
+  formulaToLevels,
+  paidMonthKey,
+  swimPriceFor,
+  tariffCredit,
+  termPaid,
+  totalCredit,
+} from "./swim-billing";
 
 /**
  * AQA Swim Subscription Date Calculator
@@ -593,6 +603,139 @@ export function encodeLinkedEventCard(
   return base ? `${base} | ${newTag}` : newTag;
 }
 
+// ─── Terms: upgrade and renewal ───────────────────────────────────────────────
+
+export interface BillingMember {
+  formula?: string | null;
+  duration?: string | null;
+  priceDA?: number | null;
+  paymentStatus?: string | null;
+  notes?: string | null;
+  dateOfStart?: Date | string | null;
+  subscriptionStart?: Date | string | null;
+  subscriptionEnd?: Date | string | null;
+  payments?: Array<{ id?: string; amount?: number; notes?: string | null; paidAt?: Date | string | null }>;
+}
+
+const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+
+/** Active group levels when the caller has them, else what the formula name says. */
+export function upgradeLevels(member: {
+  formula?: string | null;
+  groups?: Array<{ level?: string | null; active?: boolean }> | null;
+}): string[] {
+  const fromGroups = (member.groups ?? []).filter((g) => g.active !== false && g.level).map((g) => g.level!);
+  if (fromGroups.length) return fromGroups;
+  const fromFormula = formulaToLevels(member.formula);
+  return fromFormula.length ? fromFormula : ["G10"];
+}
+
+/**
+ * What an upgrade keeps. A monthly swimmer starts again at the current month and keeps the money
+ * paid for that month and later ones; `owed` lists earlier months that are still unpaid. A swimmer
+ * already on a longer formula keeps the start and everything paid for the term.
+ */
+export function upgradeCredit(member: BillingMember, referenceDate: Date = new Date()) {
+  const payments = member.payments ?? [];
+  const oldStart = getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart);
+  if (!isStarterFormula(member.duration, member.formula)) {
+    return {
+      credit: termPaid(payments, member.notes),
+      priorDA: currentTerm(member.notes)?.priorDA ?? 0,
+      start: oldStart,
+      owed: [] as StarterBillingCycle[],
+    };
+  }
+
+  // "unpaid" stops the billing helper from crediting a month that has no recorded payment.
+  const billing = getStarterBillingCycles({ ...member, paymentStatus: "unpaid" }, referenceDate);
+  const current = billing.cycles.find((c) => c.isCurrentDue) ?? billing.cycles[0]!;
+  const surplus = billing.sidePocketDA - parseSidePocketBalance(member.notes);
+  const credit = payments.length
+    ? billing.cycles
+        .filter((c) => c.monthKey >= current.monthKey)
+        .reduce((sum, c) => sum + c.paidAmount, surplus)
+    : 0;
+  const owed =
+    (member.priceDA ?? 0) > 0
+      ? billing.cycles.filter((c) => c.monthKey < current.monthKey && c.debtDA > 0)
+      : [];
+
+  return {
+    credit,
+    priorDA: Math.max(0, totalCredit(payments) - credit),
+    start: current.firstDay > oldStart ? current.firstDay : oldStart,
+    owed,
+  };
+}
+
+/**
+ * Plans a renewal: the new start date and the notes that close the old term. Nothing owed on the
+ * old term may disappear, so it either stays on the books or the renewal is refused.
+ */
+export function planRenewal(
+  member: BillingMember,
+  next: { start: Date; duration: string; formula: string },
+  referenceDate: Date = new Date()
+): { error: string } | { notes: string; subscriptionStart: Date } {
+  const payments = member.payments ?? [];
+  const oldStart = getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart);
+  const newStart = getEffectiveSubscriptionStart(next.start);
+  const newKey = formatMonthKey(newStart);
+  const price = member.priceDA ?? 0;
+  const monthly = isStarterFormula(member.duration, member.formula);
+
+  if (monthly && price > 0) {
+    const owed = getStarterBillingCycles(
+      { ...member, paymentStatus: "unpaid" },
+      referenceDate
+    ).cycles.filter((c) => c.monthKey < newKey && c.firstDay <= referenceDate && c.debtDA > 0);
+    if (owed.length) {
+      // Monthly to monthly: keeping the start keeps the unpaid months visible.
+      if (isStarterFormula(next.duration, next.formula)) {
+        return { notes: member.notes || "", subscriptionStart: oldStart };
+      }
+      return {
+        error: `Settle ${owed.map((c) => `${c.monthKey} (${c.debtDA} DA)`).join(", ")} before renewing, or move the subscription start date`,
+      };
+    }
+  } else if (!monthly) {
+    const paid = termPaid(payments, member.notes);
+    if (paid > 0 && price > paid) {
+      return { error: `${price - paid} DA is still owed on the current term. Record it before renewing` };
+    }
+  }
+
+  // Money already paid for a month inside the new term stays with the new term.
+  const priorDA = payments
+    .filter((p) => (paidMonthKey(p.notes) ?? "") < newKey)
+    .reduce((sum, p) => sum + tariffCredit(p), 0);
+
+  return {
+    notes: appendTermMarker(member.notes, {
+      start: isoDay(newStart),
+      priorDA,
+      previousStart: isoDay(oldStart),
+      recordedAt: referenceDate.getTime(),
+    }),
+    subscriptionStart: newStart,
+  };
+}
+
+/** Status to store after groups, price or payments change. */
+export function paymentStatusFor(
+  member: BillingMember,
+  referenceDate: Date = new Date()
+): EffectivePaymentStatus {
+  const paid = termPaid(member.payments, member.notes);
+  if (paid <= 0) return "unpaid";
+  if (isStarterFormula(member.duration, member.formula)) {
+    return getStarterBillingCycles({ ...member, paymentStatus: "unpaid" }, referenceDate).effectiveStatus;
+  }
+  const price = member.priceDA ?? 0;
+  return price > 0 && paid >= price ? "paid" : "partial";
+}
+
 // ─── Formula Upgrade Options ──────────────────────────────────────────────────
 
 export interface FormulaUpgradeTier {
@@ -610,22 +753,18 @@ export interface FormulaUpgradeTier {
  * Calculates dynamic formula upgrade options from Starter (1m) to higher tiers
  * (Silver 3m, Gold 6m, Diamond 9m), deducting what was already paid in the current cycle.
  */
-export function getFormulaUpgradeOptions(member: {
-  category?: string | null;
-  formula?: string | null;
-  duration?: string | null;
-  priceDA?: number | null;
-  payments?: Array<{ amount?: number | null }> | null;
-}): FormulaUpgradeTier[] {
+export function getFormulaUpgradeOptions(
+  member: BillingMember & {
+    category?: string | null;
+    groups?: Array<{ level?: string | null; active?: boolean }> | null;
+  },
+  referenceDate: Date = new Date()
+): FormulaUpgradeTier[] {
   const cat = member.category || "homme";
-  const formulaName = (member.formula || "G10").trim();
-  const currentPriceDA = member.priceDA && member.priceDA > 0 ? member.priceDA : 7800;
-
-  // Amount paid in the current month / cycle (capped to monthly price)
-  const totalPaid = Array.isArray(member.payments)
-    ? member.payments.reduce((s, p) => s + (p?.amount || 0), 0)
-    : 0;
-  const currentPaidDA = Math.min(currentPriceDA, totalPaid > 0 ? currentPriceDA : 0);
+  const levels = upgradeLevels(member);
+  const formulaName = resolveMultiGroupFormula(levels).formula;
+  const currentPriceDA = member.priceDA && member.priceDA > 0 ? member.priceDA : 0;
+  const currentPaidDA = upgradeCredit(member, referenceDate).credit;
 
   const tiers: Array<{
     targetTier: "silver" | "gold" | "diamond";
@@ -639,10 +778,11 @@ export function getFormulaUpgradeOptions(member: {
   ];
 
   return tiers.map(({ targetTier, targetDuration, months, suffix }) => {
-    const totalPriceDA = calculateSwimPrice({
+    const totalPriceDA = swimPriceFor({
       category: cat,
-      groupType: formulaName,
+      levels,
       duration: targetDuration,
+      formula: member.formula,
     });
     const complementDA = Math.max(0, totalPriceDA - currentPaidDA);
     const unbundledTotal = currentPriceDA * months;
@@ -823,9 +963,11 @@ export function getStarterBillingCycles(
       const m = (p?.notes || "").match(/\[(?:NEXT_MONTH|MONTH):([0-9]{4}-[0-9]{2})\]/);
       return Boolean(m && m[1] && m[1] > startMonthKey);
     });
+  const term = currentTerm(member?.notes);
   if (
-    (payments.length === 0 && (originalStatus === "paid" || (member?.priceDA ?? 0) === 0)) ||
-    (allPaymentsForLaterMonths && (originalStatus === "paid" || originalStatus === "partial"))
+    !term &&
+    ((payments.length === 0 && (originalStatus === "paid" || (member?.priceDA ?? 0) === 0)) ||
+      (allPaymentsForLaterMonths && (originalStatus === "paid" || originalStatus === "partial")))
   ) {
     allocatedPerMonth[startMonthKey] = monthlyTariff;
   }
@@ -851,6 +993,13 @@ export function getStarterBillingCycles(
 
   // Pass 2 (removed): the [NEXT_MONTH_PAID:YYYY-MM] notes tag used to grant a full month
   // without any recorded money. Months are only covered by real SwimPayment amounts.
+
+  if (term) {
+    const taggedBefore = payments
+      .filter((p) => (paidMonthKey(p?.notes) ?? "9999") < startMonthKey)
+      .reduce((sum, p) => sum + tariffCredit(p), 0);
+    unallocatedPool = Math.max(0, unallocatedPool - Math.max(0, term.priorDA - taggedBefore));
+  }
 
   // Pass 3: Chronological allocation across cycles
   for (const cycle of cycles) {

@@ -16,6 +16,7 @@ import {
 } from "./swim-finance-cash";
 import { FRENCH_MONTHS, isMemberAssignedToGroup, normalizeMonth } from "./swim-groups";
 import type { PoolBordereau } from "./swim-pool-dispatch";
+import { mapTermMarkers, parseTermMarkers } from "./swim-billing";
 import {
   getEffectiveSubscriptionStart,
   getStarterBillingCycles,
@@ -92,6 +93,11 @@ export function memberShares(
   member: FinanceMemberInput,
   now: Date
 ): { shares: MemberShare[]; issue: MemberIssue | null } {
+  // A renewal or upgrade moves the start date; the accounts keep reading from the first one.
+  const firstStart = parseTermMarkers(member.notes)[0]?.previousStart;
+  if (firstStart) {
+    member = { ...member, subscriptionStart: firstStart, notes: mapTermMarkers(member.notes, () => null) };
+  }
   const assigned = isMemberAssignedToGroup(member);
   const payments = member.payments ?? [];
   if (!assigned && payments.length === 0) return { shares: [], issue: null };

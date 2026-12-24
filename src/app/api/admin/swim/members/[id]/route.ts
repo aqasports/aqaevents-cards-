@@ -20,7 +20,10 @@ import {
   getSubscriptionStatus,
   isStarterFormula,
   getMemberNextMonthInfo,
+  paymentStatusFor,
 } from "@/lib/swim-subscription";
+import { formulaToLevels, keepSystemTags, swimPriceFor } from "@/lib/swim-billing";
+import { withMemberLock } from "@/lib/swim-member-lock";
 import { recordSwimmerGroupChangeNotification } from "@/lib/swim-coach-notifications";
 
 export const dynamic = "force-dynamic";
@@ -173,263 +176,267 @@ export async function PATCH(
       addDebt,
     } = body;
 
-    // Handle groupIds (multi-group array) or legacy groupId
-    let effectivePrimaryGroupId: string | null | undefined = undefined;
-    let targetMultiGroupIds: string[] | undefined = undefined;
-
-    if (groupIds !== undefined) {
-      targetMultiGroupIds = Array.isArray(groupIds)
-        ? Array.from(new Set(groupIds.filter(Boolean) as string[]))
-        : [];
-      effectivePrimaryGroupId = targetMultiGroupIds[0] || null;
-    } else if (groupId !== undefined) {
-      effectivePrimaryGroupId = groupId || null;
-      targetMultiGroupIds = groupId ? [groupId] : [];
-    }
-
-    // Validate target groups
-    let targetGroupsList: { id: string; name: string; level: string; active: boolean; category: string }[] = [];
-    if (targetMultiGroupIds && targetMultiGroupIds.length > 0) {
-      targetGroupsList = await prisma.swimGroup.findMany({
-        where: { id: { in: targetMultiGroupIds } },
-        select: { id: true, name: true, level: true, active: true, category: true },
-      });
-
-      if (targetGroupsList.length !== targetMultiGroupIds.length) {
-        return NextResponse.json({ error: "One or more target groups not found" }, { status: 404 });
-      }
-
-      const currentMember = await prisma.swimMember.findUnique({ where: { id }, select: { category: true } });
-      const memberCategory = category || currentMember?.category;
-
-      for (const tg of targetGroupsList) {
-        if (!tg.active) {
-          return NextResponse.json({ error: `Group "${tg.name}" is archived` }, { status: 400 });
-        }
-        if (tg.category !== memberCategory) {
-          return NextResponse.json(
-            { error: `Group "${tg.name}" category does not match member category` },
-            { status: 400 }
-          );
-        }
-      }
-    }
-
-    // Build notes with optional whatsapp and multi-group tag
-    let updatedNotes: string | null | undefined = undefined;
-    if (notes !== undefined || whatsapp !== undefined || targetMultiGroupIds !== undefined) {
-      const currentMember = await prisma.swimMember.findUnique({
+    // Everything is read and written under the swimmer's lock. No global prisma calls inside.
+    const outcome = await withMemberLock(id, async (tx) => {
+      const current = await tx.swimMember.findUnique({
         where: { id },
-        select: { notes: true, groupId: true },
+        include: { payments: true },
       });
-      let currentNotesVal = notes !== undefined ? (notes?.trim() || null) : currentMember?.notes ?? null;
-      if (whatsapp !== undefined) {
-        const wa = whatsapp?.trim();
-        if (wa) {
-          if (!currentNotesVal) {
-            currentNotesVal = `WhatsApp: ${wa}`;
-          } else if (/(?:whatsapp|wa)\s*[:=]\s*[+0-9\s().-]+/i.test(currentNotesVal)) {
-            currentNotesVal = currentNotesVal.replace(
-              /(?:whatsapp|wa)\s*[:=]\s*[+0-9\s().-]+/i,
-              `WhatsApp: ${wa}`
-            );
+      if (!current) {
+        return { status: 404, error: "Swimmer not found" } as const;
+      }
+      const currentIds = decodeMemberGroupIds(current.notes, current.groupId);
+
+      // Handle groupIds (multi-group array) or legacy groupId
+      let effectivePrimaryGroupId: string | null | undefined = undefined;
+      let targetMultiGroupIds: string[] | undefined = undefined;
+
+      if (groupIds !== undefined) {
+        targetMultiGroupIds = Array.isArray(groupIds)
+          ? Array.from(new Set(groupIds.filter(Boolean) as string[]))
+          : [];
+      } else if (groupId !== undefined) {
+        // Naming one of the swimmer's own groups keeps them all.
+        targetMultiGroupIds = currentIds.includes(groupId) ? currentIds : groupId ? [groupId] : [];
+      }
+
+      // Validate target groups
+      let targetGroupsList: { id: string; name: string; level: string; active: boolean; category: string }[] = [];
+      if (targetMultiGroupIds && targetMultiGroupIds.length > 0) {
+        const found = await tx.swimGroup.findMany({
+          where: { id: { in: targetMultiGroupIds } },
+          select: { id: true, name: true, level: true, active: true, category: true },
+        });
+        // Only newly added groups are checked: an archived one already held must not block edits.
+        const added = targetMultiGroupIds.filter((gid) => !currentIds.includes(gid));
+        const memberCategory = category || current.category;
+        for (const gid of added) {
+          const tg = found.find((g) => g.id === gid);
+          if (!tg) {
+            return { status: 404, error: "One or more target groups not found" } as const;
+          }
+          if (!tg.active) {
+            return { status: 400, error: `Group "${tg.name}" is archived` } as const;
+          }
+          if (tg.category !== memberCategory) {
+            return { status: 400, error: `Group "${tg.name}" category does not match member category` } as const;
+          }
+        }
+        // Deleted groups fall away.
+        targetGroupsList = targetMultiGroupIds.flatMap((gid) => found.filter((g) => g.id === gid));
+        targetMultiGroupIds = targetGroupsList.map((g) => g.id);
+      }
+      if (targetMultiGroupIds !== undefined) {
+        effectivePrimaryGroupId = targetMultiGroupIds[0] || null;
+      }
+
+      // Build notes with optional whatsapp and multi-group tag
+      let updatedNotes: string | null | undefined = undefined;
+      if (notes !== undefined || whatsapp !== undefined || targetMultiGroupIds !== undefined) {
+        let currentNotesVal =
+          notes !== undefined ? keepSystemTags(notes?.trim() || null, current.notes) : current.notes ?? null;
+        if (whatsapp !== undefined) {
+          const wa = whatsapp?.trim();
+          if (wa) {
+            if (!currentNotesVal) {
+              currentNotesVal = `WhatsApp: ${wa}`;
+            } else if (/(?:whatsapp|wa)\s*[:=]\s*[+0-9\s().-]+/i.test(currentNotesVal)) {
+              currentNotesVal = currentNotesVal.replace(
+                /(?:whatsapp|wa)\s*[:=]\s*[+0-9\s().-]+/i,
+                `WhatsApp: ${wa}`
+              );
+            } else {
+              currentNotesVal = `${currentNotesVal} | WhatsApp: ${wa}`;
+            }
+          }
+        }
+        updatedNotes = encodeMemberGroupIds(currentNotesVal, targetMultiGroupIds ?? currentIds);
+      }
+
+      // Auto-calculate formula and official AQA tariff when groups/duration change without explicit priceDA
+      let finalFormula = formula;
+      let finalDuration = duration;
+      let finalPriceDA = priceDA !== undefined ? parseInt(priceDA, 10) : undefined;
+
+      // Handle explicit debt (ancien unsettled payment)
+      const effectiveDebtInput = debtAmount !== undefined
+        ? parseInt(debtAmount, 10)
+        : addDebt !== undefined
+        ? parseInt(addDebt, 10)
+        : undefined;
+      let recordedDebt: number | null = null;
+
+      if (effectiveDebtInput !== undefined && !isNaN(effectiveDebtInput)) {
+        finalPriceDA = Math.max(0, effectiveDebtInput);
+        recordedDebt = finalPriceDA;
+        updatedNotes = encodeDebtInNotes(
+          updatedNotes !== undefined ? updatedNotes : current.notes,
+          finalPriceDA,
+          debtReason || "Ancien impaye"
+        );
+      }
+
+      if (targetMultiGroupIds !== undefined && targetMultiGroupIds.length > 0) {
+        const active = targetGroupsList.filter((g) => g.active);
+        const groupLevels = (active.length ? active : targetGroupsList).map((g) => g.level);
+        const resolved = resolveMultiGroupFormula(groupLevels);
+        if (!finalFormula) {
+          finalFormula = resolved.formula;
+        }
+        if (finalPriceDA === undefined) {
+          finalPriceDA = calculateSwimPrice({
+            category: category || current.category,
+            groupTypes: groupLevels,
+            duration: duration || current.duration || "3m",
+          });
+        }
+      } else if (targetMultiGroupIds !== undefined) {
+        // Swimmer was unassigned from all groups.
+        // Rule: Non-assigned clients are NOT automatically linked to payment situation unless explicit debt is set.
+        // Rule: Never give a formula or tier for non-assigned client (to a group).
+        finalFormula = "";
+        finalDuration = null;
+        const parsedDebt = parseDebtFromNotes(current.notes);
+        if (finalPriceDA === undefined && !parsedDebt.hasDebt) {
+          finalPriceDA = 0;
+        }
+      } else if (finalPriceDA === undefined && (formula !== undefined || duration !== undefined)) {
+        const held = currentIds.length
+          ? await tx.swimGroup.findMany({
+              where: { id: { in: currentIds } },
+              select: { level: true, active: true },
+            })
+          : [];
+        const levels = held.filter((g) => g.active).map((g) => g.level);
+        // ONLY calculate autoPrice if the swimmer is assigned to a group!
+        if (levels.length > 0) {
+          const effFormula = formula || current.formula || "G10";
+          const effDuration = duration || current.duration || "3m";
+          const effCategory = category || current.category;
+          let autoPrice: number;
+          if (levels.length > 1) {
+            const picked = formula && formula !== current.formula ? formulaToLevels(formula) : [];
+            autoPrice = swimPriceFor({
+              category: effCategory,
+              levels: picked.length ? picked : levels,
+              duration: effDuration,
+              formula: effFormula,
+            });
           } else {
-            currentNotesVal = `${currentNotesVal} | WhatsApp: ${wa}`;
+            const freqMatch = effFormula.match(/^([123])x/i);
+            autoPrice = calculateSwimPrice({
+              category: effCategory,
+              groupType: levels[0],
+              duration: effDuration,
+              frequency: freqMatch ? parseInt(freqMatch[1], 10) : 1,
+            });
+          }
+          if (autoPrice > 0) {
+            finalPriceDA = autoPrice;
           }
         }
       }
-      if (targetMultiGroupIds !== undefined) {
-        currentNotesVal = encodeMemberGroupIds(currentNotesVal, targetMultiGroupIds);
-      } else {
-        const activeIds = decodeMemberGroupIds(currentMember?.notes, currentMember?.groupId);
-        currentNotesVal = encodeMemberGroupIds(currentNotesVal, activeIds);
+
+      let autoPaymentStatus: string | undefined = undefined;
+      if (finalPriceDA !== undefined && !paymentStatus) {
+        autoPaymentStatus = paymentStatusFor({
+          ...current,
+          priceDA: finalPriceDA,
+          formula: finalFormula ?? current.formula,
+          duration: finalDuration !== undefined ? finalDuration : current.duration,
+          notes: updatedNotes !== undefined ? updatedNotes : current.notes,
+        });
       }
-      updatedNotes = currentNotesVal;
+
+      // Recompute subscription dates if subscriptionStart, subscriptionEnd or duration changed
+      let computedSubStart: Date | undefined = undefined;
+      let computedSubEnd: Date | undefined = undefined;
+      if (rawSubscriptionStart !== undefined || rawSubscriptionEnd !== undefined || duration !== undefined) {
+        const baseStart = rawSubscriptionStart !== undefined
+          ? (rawSubscriptionStart ? new Date(rawSubscriptionStart) : null)
+          : (current.subscriptionStart ?? current.dateOfStart ?? new Date());
+        const baseDuration = duration || current.duration || "3m";
+
+        if (rawSubscriptionStart !== undefined) {
+          computedSubStart = baseStart ? getEffectiveSubscriptionStart(baseStart) : undefined;
+        }
+
+        if (rawSubscriptionEnd !== undefined) {
+          // Explicit manual override by admin
+          computedSubEnd = rawSubscriptionEnd ? new Date(rawSubscriptionEnd) : undefined;
+        } else if (computedSubStart !== undefined || duration !== undefined) {
+          // System automatically calculates end date
+          const effectiveStartForEnd = computedSubStart || getEffectiveSubscriptionStart(current.subscriptionStart ?? current.dateOfStart);
+          computedSubEnd = computeSubscriptionEnd(
+            effectiveStartForEnd,
+            baseDuration,
+            undefined,
+            formula ?? current.formula
+          );
+        }
+      }
+
+      // Changing the groups of a confirmed swimmer does not ask the family to confirm again.
+      const stays =
+        current.groupStatus === "accepted" &&
+        (targetMultiGroupIds?.some((gid) => currentIds.includes(gid)) ?? false);
+      const nextGroupStatus = stays ? "accepted" : groupStatus;
+
+      const updated = await tx.swimMember.update({
+        where: { id },
+        data: {
+          ...(fullName && { fullName: fullName.trim() }),
+          ...(phone !== undefined && { phone: phone?.trim() || "" }),
+          ...(email !== undefined && { email: email?.trim() || null }),
+          ...(photoUrl !== undefined && { photoUrl: photoUrl?.trim() || null }),
+          ...(dateOfStart && { dateOfStart: new Date(dateOfStart) }),
+          ...(category && { category }),
+          ...(level && { level }),
+          ...((effectivePrimaryGroupId !== undefined || groupId !== undefined) && {
+            groupId: effectivePrimaryGroupId !== undefined ? effectivePrimaryGroupId : (groupId || null),
+          }),
+          ...(finalFormula !== undefined
+            ? { formula: finalFormula }
+            : formula !== undefined
+            ? { formula: formula }
+            : {}),
+          ...(finalDuration !== undefined
+            ? { duration: finalDuration || null }
+            : duration !== undefined
+            ? { duration: duration || null }
+            : {}),
+          ...(finalPriceDA !== undefined && { priceDA: finalPriceDA }),
+          ...(coachMessage !== undefined && { coachMessage: coachMessage?.trim() || null }),
+          ...((paymentStatus || autoPaymentStatus) && { paymentStatus: paymentStatus || autoPaymentStatus }),
+          ...(nextGroupStatus && { groupStatus: nextGroupStatus }),
+          ...(rejectionReason !== undefined && { rejectionReason }),
+          ...(updatedNotes !== undefined && { notes: updatedNotes }),
+          ...(computedSubStart !== undefined && { subscriptionStart: computedSubStart }),
+          ...(computedSubEnd !== undefined && { subscriptionEnd: computedSubEnd }),
+        },
+        include: {
+          group: true,
+          card: true,
+          payments: { orderBy: { paidAt: "desc" } },
+        },
+      });
+
+      return { updated, previousGroupIds: currentIds, recordedDebt };
+    });
+
+    if ("error" in outcome) {
+      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
     }
+    const { updated, previousGroupIds, recordedDebt } = outcome;
 
-    // Auto-calculate formula and official AQA tariff when groups/duration change without explicit priceDA
-    let finalFormula = formula;
-    let finalDuration = duration;
-    let finalPriceDA = priceDA !== undefined ? parseInt(priceDA, 10) : undefined;
-
-    // Handle explicit debt (ancien unsettled payment)
-    const effectiveDebtInput = debtAmount !== undefined
-      ? parseInt(debtAmount, 10)
-      : addDebt !== undefined
-      ? parseInt(addDebt, 10)
-      : undefined;
-
-    if (effectiveDebtInput !== undefined && !isNaN(effectiveDebtInput)) {
-      finalPriceDA = Math.max(0, effectiveDebtInput);
-      const currentMemberNotes = updatedNotes !== undefined
-        ? updatedNotes
-        : (await prisma.swimMember.findUnique({ where: { id }, select: { notes: true } }))?.notes;
-      updatedNotes = encodeDebtInNotes(currentMemberNotes, finalPriceDA, debtReason || "Ancien impaye");
-
+    if (recordedDebt !== null) {
       await logAdminAction(
         session.user?.id || null,
         "ADD_SWIM_DEBT",
         `Member ${id}`,
-        `Recorded debt of ${finalPriceDA} DA. Reason: ${debtReason || "Ancien impaye"}`
+        `Recorded debt of ${recordedDebt} DA. Reason: ${debtReason || "Ancien impaye"}`
       );
     }
-
-    if (targetMultiGroupIds !== undefined && targetMultiGroupIds.length > 0) {
-      const groupLevels = targetGroupsList.map((g) => g.level);
-      const resolved = resolveMultiGroupFormula(groupLevels);
-      if (!finalFormula) {
-        finalFormula = resolved.formula;
-      }
-      if (finalPriceDA === undefined) {
-        const effCat = category || (await prisma.swimMember.findUnique({ where: { id }, select: { category: true } }))?.category || "homme";
-        const effDur = duration || (await prisma.swimMember.findUnique({ where: { id }, select: { duration: true } }))?.duration || "3m";
-        finalPriceDA = calculateSwimPrice({
-          category: effCat,
-          groupTypes: groupLevels,
-          duration: effDur,
-        });
-      }
-    } else if (
-      (targetMultiGroupIds !== undefined && targetMultiGroupIds.length === 0) ||
-      (effectivePrimaryGroupId === null && (targetMultiGroupIds === undefined || targetMultiGroupIds.length === 0))
-    ) {
-      // Swimmer was unassigned from all groups.
-      // Rule: Non-assigned clients are NOT automatically linked to payment situation unless explicit debt is set.
-      // Rule: Never give a formula or tier for non-assigned client (to a group).
-      finalFormula = "";
-      finalDuration = null;
-      const current = await prisma.swimMember.findUnique({
-        where: { id },
-        select: { notes: true },
-      });
-      const parsedDebt = parseDebtFromNotes(current?.notes);
-      if (finalPriceDA === undefined && !parsedDebt.hasDebt) {
-        finalPriceDA = 0;
-      }
-    } else if (finalPriceDA === undefined && (groupId !== undefined || formula !== undefined || duration !== undefined)) {
-      const current = await prisma.swimMember.findUnique({
-        where: { id },
-        include: { group: true },
-      });
-      if (current) {
-        const targetGroupId = effectivePrimaryGroupId !== undefined ? effectivePrimaryGroupId : current.groupId;
-        // ONLY calculate autoPrice if targetGroupId actually exists (assigned to a group)!
-        if (targetGroupId) {
-          const g = await prisma.swimGroup.findUnique({ where: { id: targetGroupId } });
-          if (g && g.active) {
-            const groupLevel = g.level;
-            const effFormula = formula || current.formula || "G10";
-            const effDuration = duration || current.duration || "3m";
-            const freqMatch = effFormula.match(/^([123])x/i);
-            const freq = freqMatch ? parseInt(freqMatch[1], 10) : 1;
-            const autoPrice = calculateSwimPrice({
-              category: category || current.category,
-              groupType: groupLevel,
-              duration: effDuration,
-              frequency: freq,
-            });
-            if (autoPrice > 0) {
-              finalPriceDA = autoPrice;
-            }
-          }
-        }
-      }
-    }
-
-    let autoPaymentStatus: string | undefined = undefined;
-    if (finalPriceDA !== undefined && !paymentStatus) {
-      const currentPayments = await prisma.swimPayment.findMany({
-        where: { memberId: id },
-        select: { amount: true },
-      });
-      const totalAlreadyPaid = currentPayments.reduce((s, p) => s + p.amount, 0);
-      if (finalPriceDA > 0 && totalAlreadyPaid >= finalPriceDA) {
-        autoPaymentStatus = "paid";
-      } else if (totalAlreadyPaid > 0) {
-        autoPaymentStatus = "partial";
-      } else {
-        autoPaymentStatus = "unpaid";
-      }
-    }
-
-    // Recompute subscription dates if subscriptionStart, subscriptionEnd or duration changed
-    let computedSubStart: Date | undefined = undefined;
-    let computedSubEnd: Date | undefined = undefined;
-    if (rawSubscriptionStart !== undefined || rawSubscriptionEnd !== undefined || duration !== undefined) {
-      const currentMemberForSub = await prisma.swimMember.findUnique({
-        where: { id },
-        select: { dateOfStart: true, duration: true, formula: true, subscriptionStart: true, subscriptionEnd: true },
-      });
-      const baseStart = rawSubscriptionStart !== undefined
-        ? (rawSubscriptionStart ? new Date(rawSubscriptionStart) : null)
-        : (currentMemberForSub?.subscriptionStart ?? currentMemberForSub?.dateOfStart ?? new Date());
-      const baseDuration = duration || currentMemberForSub?.duration || "3m";
-
-      if (rawSubscriptionStart !== undefined) {
-        computedSubStart = baseStart ? getEffectiveSubscriptionStart(baseStart) : undefined;
-      }
-
-      if (rawSubscriptionEnd !== undefined) {
-        // Explicit manual override by admin
-        computedSubEnd = rawSubscriptionEnd ? new Date(rawSubscriptionEnd) : undefined;
-      } else if (computedSubStart !== undefined || duration !== undefined) {
-        // System automatically calculates end date
-        const effectiveStartForEnd = computedSubStart || getEffectiveSubscriptionStart(currentMemberForSub?.subscriptionStart ?? currentMemberForSub?.dateOfStart);
-        computedSubEnd = computeSubscriptionEnd(
-          effectiveStartForEnd,
-          baseDuration,
-          undefined,
-          formula ?? currentMemberForSub?.formula
-        );
-      }
-    }
-
-    const beforeUpdateMember = await prisma.swimMember.findUnique({
-      where: { id },
-      select: { groupId: true, notes: true },
-    });
-    const previousGroupIds = beforeUpdateMember
-      ? decodeMemberGroupIds(beforeUpdateMember.notes, beforeUpdateMember.groupId)
-      : [];
-
-    const updated = await prisma.swimMember.update({
-      where: { id },
-      data: {
-        ...(fullName && { fullName: fullName.trim() }),
-        ...(phone !== undefined && { phone: phone?.trim() || "" }),
-        ...(email !== undefined && { email: email?.trim() || null }),
-        ...(photoUrl !== undefined && { photoUrl: photoUrl?.trim() || null }),
-        ...(dateOfStart && { dateOfStart: new Date(dateOfStart) }),
-        ...(category && { category }),
-        ...(level && { level }),
-        ...((effectivePrimaryGroupId !== undefined || groupId !== undefined) && {
-          groupId: effectivePrimaryGroupId !== undefined ? effectivePrimaryGroupId : (groupId || null),
-        }),
-        ...(finalFormula !== undefined
-          ? { formula: finalFormula }
-          : formula !== undefined
-          ? { formula: formula }
-          : {}),
-        ...(finalDuration !== undefined
-          ? { duration: finalDuration || null }
-          : duration !== undefined
-          ? { duration: duration || null }
-          : {}),
-        ...(finalPriceDA !== undefined && { priceDA: finalPriceDA }),
-        ...(coachMessage !== undefined && { coachMessage: coachMessage?.trim() || null }),
-        ...((paymentStatus || autoPaymentStatus) && { paymentStatus: paymentStatus || autoPaymentStatus }),
-        ...(groupStatus && { groupStatus }),
-        ...(rejectionReason !== undefined && { rejectionReason }),
-        ...(updatedNotes !== undefined && { notes: updatedNotes }),
-        ...(computedSubStart !== undefined && { subscriptionStart: computedSubStart }),
-        ...(computedSubEnd !== undefined && { subscriptionEnd: computedSubEnd }),
-      },
-      include: {
-        group: true,
-        card: true,
-        payments: { orderBy: { paidAt: "desc" } },
-      },
-    });
 
     const allGroupIds = decodeMemberGroupIds(updated.notes, updated.groupId);
     if (groupIds !== undefined || groupId !== undefined) {

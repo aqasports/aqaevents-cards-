@@ -1,6 +1,13 @@
 import { calculateSwimPrice, resolveMultiGroupFormula } from "./swim-pricing";
 import { parseDebtFromNotes } from "./swim-groups";
 import {
+  currentTerm,
+  mapTermMarkers,
+  paidMonthKey,
+  tariffCredit,
+  termPaid,
+} from "./swim-billing";
+import {
   encodeLinkedEventCard,
   encodeNextMonthPaidTag,
   encodeSidePocketBalance,
@@ -89,6 +96,8 @@ export interface RebuildPaymentNotesParams {
   newCleanNotes?: string | null;
   cycleMode?: PaymentCycleMode;
   cycleMonth?: string | null;
+  /** New pocket amount, for a payment made from the side pocket. */
+  newUsedSidePocket?: number;
 }
 
 /**
@@ -102,6 +111,7 @@ export function rebuildPaymentNotesOnEdit(params: RebuildPaymentNotesParams): st
     newCleanNotes,
     cycleMode = "keep",
     cycleMonth,
+    newUsedSidePocket,
   } = params;
 
   const oldTags = parsePaymentTags(oldNotes);
@@ -140,7 +150,7 @@ export function rebuildPaymentNotesOnEdit(params: RebuildPaymentNotesParams): st
   // cycleMode === "none" intentionally drops [MONTH:...] / [NEXT_MONTH:...]
 
   if (oldTags.usedSidePocket !== null) {
-    tags.push(`[USED_SIDE_POCKET:${oldTags.usedSidePocket}]`);
+    tags.push(`[USED_SIDE_POCKET:${newUsedSidePocket ?? oldTags.usedSidePocket}]`);
   }
 
   const cleanText =
@@ -168,6 +178,7 @@ export interface ReconcilePaymentRecord {
   method: string;
   notes: string | null;
   paidAt: Date | string;
+  createdAt?: Date | string;
 }
 
 export interface ReconcileMemberInput {
@@ -202,6 +213,8 @@ export interface ReconciledMemberPatch {
   formula: string;
   priceDA: number;
   subscriptionEnd: Date | null;
+  /** Set only when the start date has to move back. */
+  subscriptionStart?: Date;
   upgradeReverted: boolean;
 }
 
@@ -233,6 +246,29 @@ export function reconcileMemberAfterPaymentChange(
   let formula = member.formula;
   let priceDA = member.priceDA;
   let upgradeReverted = false;
+
+  // 0. Terms. Deleting the upgrade that opened the current term closes it again.
+  const createdAt = oldPayment.createdAt ? new Date(oldPayment.createdAt).getTime() : null;
+  let subscriptionStart: Date | undefined;
+  const term = currentTerm(notes);
+  const lastUpgrade =
+    !updatedPayment &&
+    oldTags.upgradeDuration !== null &&
+    !otherPayments.some((p) => parsePaymentTags(p.notes).upgradeDuration !== null);
+  if (lastUpgrade && revertUpgrade && term && term.recordedAt === createdAt) {
+    notes = mapTermMarkers(notes, (m) => (m.recordedAt === term.recordedAt ? null : m));
+    subscriptionStart = new Date(`${term.previousStart}T00:00:00.000Z`);
+  }
+  // A payment made before a term opened belongs to the earlier one.
+  const creditChange = (updatedPayment ? tariffCredit(updatedPayment) : 0) - tariffCredit(oldPayment);
+  if (creditChange !== 0 && createdAt !== null) {
+    const month = paidMonthKey(oldPayment.notes);
+    notes = mapTermMarkers(notes, (m) =>
+      createdAt < m.recordedAt && !(month && month >= m.start.slice(0, 7))
+        ? { ...m, priorDA: Math.max(0, m.priorDA + creditChange) }
+        : m
+    );
+  }
 
   // 1. Reconcile Side Pocket (Avoir Club) balance
   const oldDeposit = oldTags.sidePocketDeposit ?? 0;
@@ -301,7 +337,7 @@ export function reconcileMemberAfterPaymentChange(
   // 4. Reconcile [NEXT_MONTH_PAID:YYYY-MM] tag in member.notes
   const activeNextMonthKeys: string[] = [];
   for (const p of remainingPayments) {
-    if ((p.amount || 0) <= 0) continue;
+    if (tariffCredit(p) <= 0) continue;
     const pt = parsePaymentTags(p.notes);
     if (pt.monthTag?.type === "NEXT_MONTH") {
       activeNextMonthKeys.push(pt.monthTag.monthKey);
@@ -321,7 +357,7 @@ export function reconcileMemberAfterPaymentChange(
 
   // 5. Reconcile subscriptionEnd & paymentStatus
   const subStart = getEffectiveSubscriptionStart(
-    member.subscriptionStart ?? member.dateOfStart
+    subscriptionStart ?? member.subscriptionStart ?? member.dateOfStart
   );
   let subscriptionEnd: Date | null = member.subscriptionEnd
     ? new Date(member.subscriptionEnd)
@@ -329,10 +365,7 @@ export function reconcileMemberAfterPaymentChange(
 
   const debtInfo = parseDebtFromNotes(notes);
   const ancientDebt = debtInfo.hasDebt ? debtInfo.amount : 0;
-  const totalPaid = remainingPayments.reduce(
-    (sum, p) => sum + Math.max(0, p.amount || 0),
-    0
-  );
+  const totalPaid = termPaid(remainingPayments, notes);
 
   let paymentStatus: EffectivePaymentStatus = "unpaid";
 
@@ -347,7 +380,7 @@ export function reconcileMemberAfterPaymentChange(
         paymentStatus: "unpaid",
         notes,
         dateOfStart: member.dateOfStart,
-        subscriptionStart: member.subscriptionStart,
+        subscriptionStart: subscriptionStart ?? member.subscriptionStart,
         subscriptionEnd,
         payments: remainingPayments,
       },
@@ -406,6 +439,7 @@ export function reconcileMemberAfterPaymentChange(
     formula,
     priceDA,
     subscriptionEnd,
+    ...(subscriptionStart ? { subscriptionStart } : {}),
     upgradeReverted,
   };
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { termPaid } from "@/lib/swim-billing";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
@@ -156,7 +157,7 @@ export async function PATCH(request: NextRequest) {
       },
     });
 
-    const totalPaid = updated.payments.reduce((s, p) => s + p.amount, 0);
+    const totalPaid = termPaid(updated.payments, updated.notes);
     const debt = Math.max(0, updated.priceDA - totalPaid);
     const daysLeft = subscriptionDaysLeft(effectiveEnd);
     const subStatus = getSubscriptionStatus(effectiveEnd);

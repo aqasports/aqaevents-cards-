@@ -108,6 +108,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (parsed.data.substituteCoachId === coach.id) {
+      return NextResponse.json(
+        { error: "Choose another coach as substitute." },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    const groupIds = await resolveCoachGroupIds({
+      coachId: coach.id,
+      role,
+      coachName: coach.name,
+    });
+    if (parsed.data.sessionId) {
+      const target = await prisma.swimSession.findUnique({
+        where: { id: parsed.data.sessionId },
+        select: { groupId: true },
+      });
+      if (!target || !groupIds.includes(target.groupId)) {
+        return NextResponse.json(
+          { error: "This session is not one of your groups." },
+          { status: 403, headers: corsHeaders }
+        );
+      }
+    }
+
     const normalizedReason = normalizeAbsenceReason(parsed.data.reason);
     const detailsText = parsed.data.details || parsed.data.notes || null;
 
@@ -123,12 +148,6 @@ export async function POST(req: NextRequest) {
     });
 
     // Automatically materialize and create SwimReplacement proposals for affected sessions
-    const groupIds = await resolveCoachGroupIds({
-      coachId: coach.id,
-      role,
-      coachName: coach.name,
-    });
-
     const startDay = toMidnightUTC(startsAtDate);
     const endDay = toMidnightUTC(endsAtDate);
     if (groupIds.length > 0) {

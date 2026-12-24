@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
-import { prisma, isSqlite } from "@/lib/prisma";
+import { withMemberLock } from "@/lib/swim-member-lock";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import {
@@ -18,7 +18,12 @@ import {
   encodeLinkedEventCard,
   computeSubscriptionEnd,
   getEffectiveSubscriptionStart,
+  upgradeCredit,
+  upgradeLevels,
 } from "@/lib/swim-subscription";
+import { appendTermMarker, swimPriceFor, termPaid, usedSidePocket } from "@/lib/swim-billing";
+import { resolveMultiGroupFormula } from "@/lib/swim-pricing";
+import { decodeMemberGroupIds } from "@/lib/swim-groups";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +44,6 @@ const recordSwimPaymentSchema = z.object({
     "link_event_card",
   ]).optional().default("settle"),
   targetDuration: z.enum(["1m", "3m", "6m", "9m"]).optional(),
-  targetFormula: z.string().trim().max(100).optional(),
-  targetPriceDA: z.coerce.number().int().min(0).max(10_000_000).optional(),
   sidePocketAmount: z.coerce.number().int().min(0).max(10_000_000).optional(),
   eventCardCode: z.string().trim().max(100).optional(),
 });
@@ -69,8 +72,6 @@ export async function POST(request: NextRequest) {
       extendSubscription,
       action = "settle",
       targetDuration,
-      targetFormula,
-      targetPriceDA,
       sidePocketAmount,
       eventCardCode,
     } = parsed.data;
@@ -106,11 +107,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const executePayment = async (tx: typeof prisma) => {
-      if (!isSqlite && typeof (tx as any).$executeRaw === "function") {
-        await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${memberId}))`;
-      }
-
+    const result = await withMemberLock(memberId, async (tx) => {
       const member = await tx.swimMember.findUnique({
         where: { id: memberId },
         include: { payments: true },
@@ -120,13 +117,21 @@ export async function POST(request: NextRequest) {
         return null;
       }
 
-      // Guard against accidental double-click within 5 seconds for identical amount
-      const fiveSecondsAgo = new Date(Date.now() - 5000);
+      // Pocket money is not cash: its payment line carries the tag and an amount of 0.
+      const pocketUse = action === "use_side_pocket" ? sidePocketAmount ?? 0 : 0;
+      const cashAmount = action === "use_side_pocket" ? 0 : paymentAmount;
+      const now = new Date();
+
+      // Guard against accidental double-click within 5 seconds for an identical operation
+      const fiveSecondsAgo = new Date(now.getTime() - 5000);
       const duplicate = member.payments.find(
         (p) =>
-          p.amount === paymentAmount &&
+          p.amount === cashAmount &&
           p.method === (method || "cash") &&
-          new Date(p.paidAt) >= fiveSecondsAgo
+          new Date(p.paidAt) >= fiveSecondsAgo &&
+          usedSidePocket(p.notes) === pocketUse &&
+          /\[SIDE_POCKET_DEPOSIT:/.test(p.notes || "") === (action === "side_pocket") &&
+          /\[UPGRADE:/.test(p.notes || "") === (action === "upgrade_formula")
       );
       if (duplicate) {
         return { payment: duplicate, member, deduplicated: true };
@@ -135,7 +140,6 @@ export async function POST(request: NextRequest) {
       const isStarter = isStarterFormula(member.duration, member.formula);
       const billing = isStarter ? getStarterBillingCycles(member, new Date()) : null;
       const effStatus = getEffectiveMemberPaymentStatus(member);
-      const previousPaid = member.payments.reduce((sum, p) => sum + p.amount, 0);
 
       let finalPaymentNotes = notes?.trim() || "";
       let newSubscriptionEnd: Date | undefined = undefined;
@@ -144,15 +148,50 @@ export async function POST(request: NextRequest) {
       let updatedFormula: string | undefined = undefined;
       let updatedDuration: string | undefined = undefined;
       let updatedPriceDA: number | undefined = undefined;
+      let newSubscriptionStart: Date | undefined = undefined;
 
       // Handle Smart Actions
       if (action === "upgrade_formula" && targetDuration && targetDuration !== "1m") {
-        updatedDuration = targetDuration;
-        updatedFormula = targetFormula || `${member.formula} (${targetDuration})`;
-        updatedPriceDA = targetPriceDA && targetPriceDA > 0 ? targetPriceDA : member.priceDA;
+        const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
+        const groups = groupIds.length
+          ? await tx.swimGroup.findMany({
+              where: { id: { in: groupIds } },
+              select: { level: true, active: true },
+            })
+          : [];
+        const levels = upgradeLevels({ formula: member.formula, groups });
+        const plan = upgradeCredit(member, now);
+        if (plan.owed.length) {
+          const months = plan.owed.map((c) => `${c.monthKey} (${c.debtDA} DA)`).join(", ");
+          return { refused: `Settle ${months} before upgrading, or move the subscription start date` };
+        }
 
-        const subStart = getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart);
-        newSubscriptionEnd = computeSubscriptionEnd(subStart, targetDuration, undefined, updatedFormula);
+        const tier = { "3m": "Silver", "6m": "Gold", "9m": "Diamond" }[targetDuration];
+        const base = /^(enfants|apnea|apnee)$/i.test(member.category)
+          ? member.formula.replace(/starter|silver|gold|diamond|\([^)]*\)/gi, "").trim() || "G10"
+          : resolveMultiGroupFormula(levels).formula;
+        updatedDuration = targetDuration;
+        updatedFormula = `${base} ${tier} (${targetDuration})`;
+        updatedPriceDA = swimPriceFor({
+          category: member.category,
+          levels,
+          duration: targetDuration,
+          formula: member.formula,
+        });
+        newSubscriptionEnd = computeSubscriptionEnd(plan.start, targetDuration, undefined, updatedFormula);
+
+        // A monthly swimmer opens a new term: earlier months keep their own money.
+        if (isStarter) {
+          newSubscriptionStart = plan.start;
+          updatedMemberNotes = appendTermMarker(updatedMemberNotes, {
+            start: plan.start.toISOString().slice(0, 10),
+            priorDA: plan.priorDA,
+            previousStart: getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart)
+              .toISOString()
+              .slice(0, 10),
+            recordedAt: now.getTime(),
+          });
+        }
 
         const upgradeTag = `[UPGRADE:${targetDuration}]`;
         finalPaymentNotes = `${upgradeTag} ${finalPaymentNotes}`.trim();
@@ -238,37 +277,24 @@ export async function POST(request: NextRequest) {
         finalPaymentNotes = `[USED_SIDE_POCKET:${sidePocketAmount}] ${finalPaymentNotes}`.trim();
       }
 
-      // Create Payment Record (only if paymentAmount > 0)
-      let payment = null;
-      if (paymentAmount > 0) {
-        payment = await tx.swimPayment.create({
-          data: {
-            memberId,
-            amount: paymentAmount,
-            method: method || "cash",
-            notes: finalPaymentNotes || null,
-            paidAt: new Date(),
-          },
-        });
-      } else {
-        // If amount is 0 (e.g. metadata-only update or 100% side pocket deduction), use a synthetic receipt
-        payment = {
-          id: `adj_${Date.now()}`,
-          memberId,
-          amount: 0,
-          method: method || "cash",
-          notes: finalPaymentNotes || null,
-          paidAt: new Date(),
-          createdAt: new Date(),
-        };
-      }
+      // A line is saved whenever money moves, cash or pocket. Other actions only change the swimmer.
+      const line = {
+        memberId,
+        amount: cashAmount,
+        method: method || "cash",
+        notes: finalPaymentNotes || null,
+        paidAt: now,
+        createdAt: now,
+      };
+      const moved = cashAmount > 0 || pocketUse > 0;
+      const payment = moved ? await tx.swimPayment.create({ data: line }) : { id: `adj_${now.getTime()}`, ...line };
 
-      const totalPaid = previousPaid + paymentAmount;
+      const paidForTerm = termPaid([...member.payments, payment], updatedMemberNotes);
       const targetTariff = updatedPriceDA ?? member.priceDA;
 
       let newStatus = member.paymentStatus;
       if (action === "upgrade_formula") {
-        newStatus = totalPaid >= targetTariff ? "paid" : "partial";
+        newStatus = paidForTerm >= targetTariff ? "paid" : "partial";
       } else if (action === "side_pocket" || action === "link_event_card") {
         newStatus = member.paymentStatus;
       } else if (isStarter) {
@@ -291,9 +317,9 @@ export async function POST(request: NextRequest) {
             }
           }
         }
-      } else if (action === "cover_month" || isNextMonth || totalPaid >= targetTariff) {
+      } else if (action === "cover_month" || isNextMonth || paidForTerm >= targetTariff) {
         newStatus = "paid";
-      } else if (totalPaid > 0) {
+      } else if (paidForTerm > 0) {
         newStatus = "partial";
       }
 
@@ -305,6 +331,7 @@ export async function POST(request: NextRequest) {
           ...(updatedFormula ? { formula: updatedFormula } : {}),
           ...(updatedPriceDA !== undefined ? { priceDA: updatedPriceDA } : {}),
           ...(newSubscriptionEnd ? { subscriptionEnd: newSubscriptionEnd } : {}),
+          ...(newSubscriptionStart ? { subscriptionStart: newSubscriptionStart } : {}),
           notes: updatedMemberNotes,
         },
         include: { payments: { orderBy: { paidAt: "desc" } }, group: true },
@@ -317,15 +344,13 @@ export async function POST(request: NextRequest) {
         targetMonthKey,
         newSubscriptionEnd,
       };
-    };
-
-    const result =
-      typeof (prisma as unknown as { $transaction?: unknown }).$transaction === "function"
-        ? await prisma.$transaction((tx) => executePayment(tx as unknown as typeof prisma))
-        : await executePayment(prisma);
+    });
 
     if (!result) {
       return NextResponse.json({ error: "Swimmer not found" }, { status: 404 });
+    }
+    if ("refused" in result) {
+      return NextResponse.json({ error: result.refused }, { status: 409 });
     }
 
     if (!result.deduplicated) {

@@ -19,6 +19,8 @@ export interface SwimFlipCardMember {
     coachName?: string | null;
     schedule?: string | null;
   } | null;
+  /** Every group of the swimmer. Falls back to `group` when absent. */
+  groups?: Array<{ name: string }> | null;
   card?: {
     cardCode: string;
     publicToken: string;
@@ -42,7 +44,8 @@ export function SwimFlipCard({
   const [isFlipped, setIsFlipped] = useState(initialFlipped);
   const [qrCode, setQrCode] = useState<string | null>(precomputedQr || null);
 
-  const isAssigned = member.isAssigned !== undefined ? member.isAssigned : Boolean(member.group);
+  const groups = member.groups?.length ? member.groups : member.group ? [member.group] : [];
+  const isAssigned = member.isAssigned !== undefined ? member.isAssigned : groups.length > 0;
   const tier: CardTierInfo = getCardTier(member.formula, member.duration, isAssigned);
 
   // Generate QR code on client if not precomputed
@@ -258,8 +261,10 @@ export function SwimFlipCard({
               </div>
 
               {/* Group Name */}
-              <div className="text-[9px] text-slate-300/90 mt-0.5 truncate">
-                {member.group ? `Group: ${member.group.name}` : "Group: Pending assignment"}
+              <div className={`text-slate-300/90 mt-0.5 leading-tight ${groups.length > 1 ? "text-[8px] sm:text-[9px] line-clamp-3" : "text-[9px] truncate"}`}>
+                {groups.length === 0
+                  ? "Group: Pending assignment"
+                  : `${groups.length > 1 ? "Groups" : "Group"}: ${groups.map((g) => g.name).join(" · ")}`}
               </div>
             </div>
 

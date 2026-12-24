@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { decodeMemberGroupIds } from "@/lib/swim-groups";
 
 export type CoachRole = "head_coach" | "coach" | "assistant";
 
@@ -281,17 +282,8 @@ export async function canManageTechReview(
   const visibleGroupIds = await resolveCoachGroupIds(ctx);
   const coachGroupIds = new Set(visibleGroupIds);
 
-  if (member.groupId && coachGroupIds.has(member.groupId)) {
+  if (decodeMemberGroupIds(member.notes, member.groupId).some((gid) => coachGroupIds.has(gid))) {
     return { allowed: true };
-  }
-
-  // Check multi-group notes
-  if (member.notes && member.notes.includes("[GROUPS:")) {
-    for (const gid of coachGroupIds) {
-      if (member.notes.includes(gid)) {
-        return { allowed: true };
-      }
-    }
   }
 
   return {

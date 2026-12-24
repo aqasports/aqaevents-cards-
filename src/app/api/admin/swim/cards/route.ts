@@ -3,7 +3,7 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { generateSwimToken, generateSwimCardCode, getSwimCardUrl } from "@/lib/swim-id";
-import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { decodeMemberGroupIds, resolveMemberGroups, visibleGroups } from "@/lib/swim-groups";
 import {
   getEffectiveSubscriptionStart,
   computeSubscriptionEnd,
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
       where.memberId = { not: null };
     }
 
-    const [cards, rawMembers, allGroups] = await Promise.all([
+    const [cards, rawMembers] = await Promise.all([
       prisma.swimCard.findMany({
         where,
         orderBy: { issuedAt: "desc" },
@@ -50,12 +50,14 @@ export async function GET(request: NextRequest) {
             },
           })
         : Promise.resolve([]),
-      includeMembers
-        ? prisma.swimGroup.findMany({
-            orderBy: { name: "asc" },
-          })
-        : Promise.resolve([]),
     ]);
+
+    // Groups are only needed when something here belongs to a swimmer.
+    const allGroups =
+      includeMembers || cards.some((c) => c.member)
+        ? await prisma.swimGroup.findMany({ orderBy: { name: "asc" } })
+        : [];
+    const groupMap = new Map(allGroups.map((g) => [g.id, g]));
 
     const enrichedCards = await Promise.all(
       cards.map(async (c) => {
@@ -68,8 +70,13 @@ export async function GET(request: NextRequest) {
             })
           : "";
 
+        const member = c.member
+          ? { ...c.member, groups: visibleGroups(resolveMemberGroups(c.member, allGroups)) }
+          : c.member;
+
         return {
           ...c,
+          member,
           url,
           qrDataUrl,
         };
@@ -79,8 +86,6 @@ export async function GET(request: NextRequest) {
     if (!includeMembers) {
       return NextResponse.json(enrichedCards);
     }
-
-    const groupMap = new Map(allGroups.map((g) => [g.id, g]));
 
     const enrichedMembers = rawMembers.map((m) => {
       const groupIds = decodeMemberGroupIds(m.notes, m.groupId);

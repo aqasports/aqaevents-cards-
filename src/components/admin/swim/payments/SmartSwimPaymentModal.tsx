@@ -248,8 +248,6 @@ export function SmartSwimPaymentModal({
       } else if (selectedAction === "upgrade_formula") {
         if (!tierObj) throw new Error("Veuillez choisir une formule de surclassement");
         payload.targetDuration = tierObj.targetDuration;
-        payload.targetFormula = tierObj.targetFormula;
-        payload.targetPriceDA = tierObj.totalPriceDA;
         payload.extendSubscription = true;
       } else if (selectedAction === "side_pocket") {
         payload.sidePocketAmount = numAmount;

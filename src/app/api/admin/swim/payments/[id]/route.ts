@@ -5,6 +5,8 @@ import { prisma, isSqlite } from "@/lib/prisma";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { usedSidePocket } from "@/lib/swim-billing";
+import { parseSidePocketBalance } from "@/lib/swim-subscription";
 import {
   rebuildPaymentNotesOnEdit,
   reconcileMemberAfterPaymentChange,
@@ -125,11 +127,23 @@ export async function PATCH(
         member.group
       );
 
+      // A side pocket payment has no cash: the amount typed by staff is the pocket amount.
+      const usedBefore = usedSidePocket(existing.notes);
+      const isPocket = existing.amount === 0 && usedBefore > 0;
+      if (isPocket) {
+        const available = usedBefore + parseSidePocketBalance(member.notes);
+        if (amount > available) {
+          return { refused: `Insufficient side pocket balance (available: ${available} DA, requested: ${amount} DA)` };
+        }
+      }
+      const storedAmount = isPocket ? 0 : amount;
+
       const nextPaidAt = parsePaymentDate(paidAt, new Date(existing.paidAt));
       const rebuiltNotes = rebuildPaymentNotesOnEdit({
         oldNotes: existing.notes,
         oldAmount: existing.amount,
-        newAmount: amount,
+        newAmount: storedAmount,
+        newUsedSidePocket: isPocket ? amount : undefined,
         newCleanNotes: notes !== undefined ? notes : undefined,
         cycleMode,
         cycleMonth: cycleMonth ?? null,
@@ -138,7 +152,7 @@ export async function PATCH(
       const updatedPayment = await tx.swimPayment.update({
         where: { id },
         data: {
-          amount,
+          amount: storedAmount,
           method,
           paidAt: nextPaidAt,
           notes: rebuiltNotes,
@@ -173,6 +187,7 @@ export async function PATCH(
           formula: reconciled.formula,
           priceDA: reconciled.priceDA,
           subscriptionEnd: reconciled.subscriptionEnd,
+          ...(reconciled.subscriptionStart ? { subscriptionStart: reconciled.subscriptionStart } : {}),
         },
         include: {
           payments: { orderBy: { paidAt: "desc" } },
@@ -194,6 +209,9 @@ export async function PATCH(
 
     if (!result) {
       return NextResponse.json({ error: "Payment record not found" }, { status: 404 });
+    }
+    if ("refused" in result) {
+      return NextResponse.json({ error: result.refused }, { status: 400 });
     }
 
     await logAdminAction(
@@ -304,6 +322,7 @@ export async function DELETE(
           formula: reconciled.formula,
           priceDA: reconciled.priceDA,
           subscriptionEnd: reconciled.subscriptionEnd,
+          ...(reconciled.subscriptionStart ? { subscriptionStart: reconciled.subscriptionStart } : {}),
         },
         include: {
           payments: { orderBy: { paidAt: "desc" } },

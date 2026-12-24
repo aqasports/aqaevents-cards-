@@ -3,7 +3,12 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import QRCode from "qrcode";
 import { SwimFlipCard } from "@/components/swim/SwimFlipCard";
-import { getMemberPaymentSituation } from "@/lib/swim-groups";
+import {
+  decodeMemberGroupIds,
+  getMemberPaymentSituation,
+  resolveMemberGroups,
+  visibleGroups,
+} from "@/lib/swim-groups";
 import { getEffectiveSubscriptionEnd } from "@/lib/swim-subscription";
 
 export const dynamic = "force-dynamic";
@@ -69,7 +74,8 @@ export default async function SwimCardScanPage({ params }: Props) {
     include: {
       member: {
         include: {
-          group: true,
+          // Named fields only: the whole row would send internal group notes to the browser.
+          group: { select: { id: true, name: true, coachName: true, schedule: true, active: true } },
           payments: {
             select: { amount: true, notes: true, paidAt: true },
             orderBy: { paidAt: "desc" },
@@ -84,6 +90,20 @@ export default async function SwimCardScanPage({ params }: Props) {
   }
 
   const member = card.member;
+  const groupIds = member ? decodeMemberGroupIds(member.notes, member.groupId) : [];
+  const groups = member
+    ? visibleGroups(
+        resolveMemberGroups(
+          member,
+          groupIds.length > 1
+            ? await prisma.swimGroup.findMany({
+                where: { id: { in: groupIds } },
+                select: { id: true, name: true, coachName: true, schedule: true, active: true },
+              })
+            : []
+        )
+      )
+    : [];
   const subEnd = member ? getEffectiveSubscriptionEnd(member) : null;
   const sit = member ? getMemberPaymentSituation({ ...member, subscriptionEnd: subEnd }) : null;
   const effectivePaymentStatus = sit?.isAssigned
@@ -140,7 +160,8 @@ export default async function SwimCardScanPage({ params }: Props) {
                 isAssigned: sit?.isAssigned,
                 isDebtOnly: sit?.isDebtOnly,
                 isLinkedToPayment: sit?.isLinkedToPayment,
-                group: member.group,
+                group: groups[0] ?? null,
+                groups,
                 card: {
                   cardCode: card.cardCode,
                   publicToken: card.publicToken,
@@ -262,32 +283,32 @@ export default async function SwimCardScanPage({ params }: Props) {
 
               {/* Group & Training details */}
               <div className="space-y-3 pt-2">
-                <div className="p-3.5 rounded-xl bg-slate-800/60 border border-white/5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Assigned Group</span>
-                    <span className="text-xs font-bold text-white">
-                      {member.group ? member.group.name : "No group assigned"}
-                    </span>
+                {(groups.length > 0 ? groups : [null]).map((group, idx) => (
+                  <div key={group?.id ?? "none"} className="p-3.5 rounded-xl bg-slate-800/60 border border-white/5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-400 shrink-0">
+                        {groups.length > 1 ? `Assigned Group ${idx + 1}` : "Assigned Group"}
+                      </span>
+                      <span className="text-xs font-bold text-white text-right">
+                        {group ? group.name : "No group assigned"}
+                      </span>
+                    </div>
+
+                    {group?.coachName && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-slate-400">Coach</span>
+                        <span className="text-xs font-semibold text-cyan-300">{group.coachName}</span>
+                      </div>
+                    )}
+
+                    {group?.schedule && (
+                      <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/5">
+                        <span className="text-xs text-slate-400 shrink-0">Schedule</span>
+                        <span className="text-xs font-medium text-slate-200 text-right">{group.schedule}</span>
+                      </div>
+                    )}
                   </div>
-
-                  {member.group?.coachName && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-slate-400">Coach</span>
-                      <span className="text-xs font-semibold text-cyan-300">
-                        {member.group.coachName}
-                      </span>
-                    </div>
-                  )}
-
-                  {member.group?.schedule && (
-                    <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/5">
-                      <span className="text-xs text-slate-400 shrink-0">Schedule</span>
-                      <span className="text-xs font-medium text-slate-200 text-right">
-                        {member.group.schedule}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                ))}
 
                 <div className="p-3 rounded-xl bg-slate-800/40 border border-white/5 flex items-center justify-between text-xs">
                   <span className="text-slate-400">Formula</span>

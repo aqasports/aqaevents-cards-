@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { logAdminAction } from "@/lib/audit";
 import { encodePoolPaidNotes, isMemberPoolPaid, getCurrentFrenchMonth } from "@/lib/swim-groups";
+import { withMemberLock } from "@/lib/swim-member-lock";
 
 export const dynamic = "force-dynamic";
 
@@ -77,10 +78,13 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const updatedNotes = encodePoolPaidNotes(member.notes, isConfirming, memberMonth);
-      await prisma.swimMember.update({
-        where: { id: member.id },
-        data: { notes: updatedNotes },
+      // One short lock per swimmer, so a payment being saved now is not overwritten.
+      await withMemberLock(member.id, async (tx) => {
+        const fresh = await tx.swimMember.findUnique({ where: { id: member.id }, select: { notes: true } });
+        await tx.swimMember.update({
+          where: { id: member.id },
+          data: { notes: encodePoolPaidNotes(fresh ? fresh.notes : member.notes, isConfirming, memberMonth) },
+        });
       });
 
       updatedCount++;

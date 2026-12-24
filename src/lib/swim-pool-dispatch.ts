@@ -9,13 +9,14 @@ import {
   getCurrentFrenchMonth,
   normalizeMonth,
   parseScheduleSlots,
-  decodeMemberGroupIds,
+  resolveMemberGroups,
   POOL_PAID_TAG,
   isMemberPoolPaid,
   encodePoolPaidNotes,
 } from "./swim-groups";
 
 export {
+  resolveMemberGroups,
   FRENCH_MONTHS,
   getCurrentFrenchMonth,
   normalizeMonth,
@@ -883,37 +884,6 @@ export function isKidsSwimmer(
     }
   }
   return false;
-}
-
-/**
- * Resolves all groups a member belongs to, combining primary groupId and secondary groups from notes.
- */
-export function resolveMemberGroups(
-  member: { groupId: string | null; notes: string | null; group?: SwimGroupReference | null },
-  allGroups: SwimGroupReference[]
-): SwimGroupReference[] {
-  const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
-  if (groupIds.length === 0) {
-    if (member.group) return [member.group];
-    return [];
-  }
-
-  const groupMap = new Map<string, SwimGroupReference>();
-  for (const g of allGroups) {
-    groupMap.set(g.id, g);
-  }
-  if (member.group) {
-    groupMap.set(member.group.id, member.group);
-  }
-
-  const resolved: SwimGroupReference[] = [];
-  for (const gid of groupIds) {
-    const found = groupMap.get(gid);
-    if (found) {
-      resolved.push(found);
-    }
-  }
-  return resolved;
 }
 
 /**

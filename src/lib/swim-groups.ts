@@ -8,6 +8,7 @@ import {
   isStarterFormula,
   type EffectivePaymentStatus,
 } from "./swim-subscription";
+import { termPaid } from "./swim-billing";
 
 export type SwimGroupType = "G10" | "MAX5" | "indiv";
 
@@ -386,6 +387,31 @@ export function decodeMemberGroupIds(notes: string | null | undefined, primaryGr
 }
 
 /**
+ * Resolves all groups a member belongs to, primary first, then the secondary ones from notes.
+ */
+export function resolveMemberGroups<G extends { id: string }>(
+  member: { groupId: string | null; notes: string | null; group?: G | null },
+  allGroups: G[]
+): G[] {
+  const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
+  if (groupIds.length === 0) return member.group ? [member.group] : [];
+
+  const groupMap = new Map(allGroups.map((g) => [g.id, g]));
+  if (member.group) groupMap.set(member.group.id, member.group);
+  return groupIds.map((id) => groupMap.get(id)).filter((g): g is G => Boolean(g));
+}
+
+/** Archived groups are hidden on cards, unless the member has no other group. */
+export function visibleGroups<G extends { active?: boolean }>(groups: G[]): G[] {
+  const active = groups.filter((g) => g.active !== false);
+  return active.length > 0 ? active : groups;
+}
+
+export function joinCoachNames(groups: Array<{ coachName?: string | null }>): string {
+  return [...new Set(groups.map((g) => g.coachName).filter(Boolean))].join(" · ");
+}
+
+/**
  * Extracts only the first name (prénom) which is the first word before SPACE for privacy.
  */
 export function extractFirstName(fullName?: string | null): string {
@@ -677,9 +703,7 @@ export function getMemberPaymentSituation(
 
   const isAssigned = isMemberAssignedToGroup(member);
   const debtDetails = parseDebtFromNotes(member.notes);
-  const totalPaid = Array.isArray(member.payments)
-    ? member.payments.reduce((s, p) => s + (p?.amount || 0), 0)
-    : 0;
+  const totalPaid = termPaid(member.payments, member.notes);
 
   // Case 1: Assigned to a group -> automatically linked to payment situation
   if (isAssigned) {

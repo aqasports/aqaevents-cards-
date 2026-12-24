@@ -21,6 +21,8 @@ import {
   getSubscriptionStatus,
 } from "@/lib/swim-subscription";
 
+import { withMemberLock } from "@/lib/swim-member-lock";
+
 export const dynamic = "force-dynamic";
 
 // ─── GET /api/admin/swim/perks ────────────────────────────────────────────────
@@ -200,58 +202,67 @@ export async function PATCH(request: NextRequest) {
       replacePerks,
     } = parsed.data;
 
-    const member = await prisma.swimMember.findUnique({
-      where: { id: memberId },
-      include: { group: true },
-    });
+    // The notes are rewritten from a fresh read, under the swimmer's lock.
+    const saved = await withMemberLock(memberId, async (tx) => {
+      const member = await tx.swimMember.findUnique({
+        where: { id: memberId },
+        include: { group: true },
+      });
 
-    if (!member) {
+      if (!member) {
+        return null;
+      }
+
+      let currentPerks = parsePerksFromNotes(member.notes, member);
+
+      if (Array.isArray(replacePerks)) {
+        currentPerks = replacePerks as PerkItem[];
+      } else if (removePerkId) {
+        currentPerks = currentPerks.filter((p) => p.id !== removePerkId);
+      } else if (customPerk) {
+        const newCustom: PerkItem = {
+          id: `custom_${Date.now()}`,
+          title: customPerk.title,
+          description: customPerk.description || "",
+          status: "pending",
+          isCustom: true,
+        };
+        currentPerks.push(newCustom);
+      } else if (perkId && status) {
+        const idx = currentPerks.findIndex((p) => p.id === perkId);
+        if (idx !== -1) {
+          currentPerks[idx] = {
+            ...currentPerks[idx],
+            status,
+            deliveredAt:
+              status === "delivered"
+                ? deliveredAt || currentPerks[idx].deliveredAt || new Date().toISOString()
+                : deliveredAt !== undefined
+                ? deliveredAt
+                : currentPerks[idx].deliveredAt,
+            deliveredBy: deliveredBy !== undefined ? deliveredBy : currentPerks[idx].deliveredBy,
+            notes: perkNotes !== undefined ? perkNotes : currentPerks[idx].notes,
+          };
+        }
+      }
+
+      const newNotes = encodePerksInNotes(member.notes, currentPerks);
+
+      const updated = await tx.swimMember.update({
+        where: { id: memberId },
+        data: { notes: newNotes },
+        include: {
+          payments: { orderBy: { paidAt: "desc" } },
+          group: { select: { id: true, name: true, coachName: true, schedule: true } },
+        },
+      });
+
+      return { member, updated, currentPerks };
+    });
+    if (!saved) {
       return NextResponse.json({ error: "Member not found" }, { status: 404 });
     }
-
-    let currentPerks = parsePerksFromNotes(member.notes, member);
-
-    if (Array.isArray(replacePerks)) {
-      currentPerks = replacePerks as PerkItem[];
-    } else if (removePerkId) {
-      currentPerks = currentPerks.filter((p) => p.id !== removePerkId);
-    } else if (customPerk) {
-      const newCustom: PerkItem = {
-        id: `custom_${Date.now()}`,
-        title: customPerk.title,
-        description: customPerk.description || "",
-        status: "pending",
-        isCustom: true,
-      };
-      currentPerks.push(newCustom);
-    } else if (perkId && status) {
-      const idx = currentPerks.findIndex((p) => p.id === perkId);
-      if (idx !== -1) {
-        currentPerks[idx] = {
-          ...currentPerks[idx],
-          status,
-          deliveredAt:
-            status === "delivered"
-              ? deliveredAt || currentPerks[idx].deliveredAt || new Date().toISOString()
-              : deliveredAt !== undefined
-              ? deliveredAt
-              : currentPerks[idx].deliveredAt,
-          deliveredBy: deliveredBy !== undefined ? deliveredBy : currentPerks[idx].deliveredBy,
-          notes: perkNotes !== undefined ? perkNotes : currentPerks[idx].notes,
-        };
-      }
-    }
-
-    const newNotes = encodePerksInNotes(member.notes, currentPerks);
-
-    const updated = await prisma.swimMember.update({
-      where: { id: memberId },
-      data: { notes: newNotes },
-      include: {
-        payments: { orderBy: { paidAt: "desc" } },
-        group: { select: { id: true, name: true, coachName: true, schedule: true } },
-      },
-    });
+    const { member, updated, currentPerks } = saved;
 
     const progress = computePerksProgress(currentPerks);
 

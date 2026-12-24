@@ -31,6 +31,7 @@ export interface ApneaProfileViewMember {
   duration: string | null;
   card: { cardCode: string; publicToken: string; status?: string } | null;
   group: { name: string; coachName: string | null; schedule: string } | null;
+  groups?: Array<{ name: string }>;
   apnea: ApneaProfileViewData;
 }
 
@@ -112,6 +113,7 @@ export function ApneaProfileView({ member }: { member: ApneaProfileViewMember })
               isDebtOnly: false,
               isLinkedToPayment: true,
               group: member.group,
+              groups: member.groups,
               card: member.card,
             }}
           />

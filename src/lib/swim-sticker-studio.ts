@@ -403,7 +403,7 @@ export function renderSingleStickerHtml(
   const lvlShort = formatLevelShort(client.level);
   const categoryDisplay = `${(client.category || "SWIM").toUpperCase()}${lvlShort ? ` (${lvlShort})` : ""}`;
 
-  const firstGrpLevel = allGroups[0]?.level || "";
+  const firstGrpLevel = allGroups.length === 1 ? allGroups[0]?.level || "" : "";
   const formulaText = client.formula || "Standard";
   const durText = client.duration ? ` · ${client.duration}` : "";
   const groupTypeDisplay =

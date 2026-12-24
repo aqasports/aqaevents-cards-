@@ -12,6 +12,15 @@ import {
 } from "@/lib/swim-calls-server";
 import { logAdminAction } from "@/lib/audit";
 import { encodeMemberGroupIds, decodeMemberGroupIds } from "@/lib/swim-groups";
+import { formulaToLevels, swimPriceFor } from "@/lib/swim-billing";
+import {
+  computeSubscriptionEnd,
+  getEffectiveSubscriptionStart,
+  paymentStatusFor,
+  planRenewal,
+  upgradeLevels,
+} from "@/lib/swim-subscription";
+import { withMemberLock } from "@/lib/swim-member-lock";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +37,7 @@ export async function POST(request: NextRequest) {
       groupId,
       priceDA,
       dateOfStart,
+      startDate,
       notes,
     } = body;
 
@@ -35,45 +45,104 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "memberId is required" }, { status: 400 });
     }
 
-    const member = await prisma.swimMember.findUnique({
-      where: { id: memberId },
-    });
-
-    if (!member) {
-      return NextResponse.json({ error: "Swimmer member not found" }, { status: 404 });
-    }
-
-    const newStart = dateOfStart ? new Date(dateOfStart) : new Date();
-    const newFormula = formula || member.formula;
-    const newDuration = duration || member.duration || "3m";
-    const newPrice = priceDA !== undefined ? parseInt(priceDA, 10) : member.priceDA;
     const callerName = session.user?.name || session.user?.email || "Staff";
 
-    const dateFormatted = newStart.toLocaleDateString("en-GB");
-    const reinscriptionNote = `[Reinscription Confirmed on ${dateFormatted} by ${callerName}]: Formula ${newFormula}, Duration ${newDuration}${notes ? ` | Note: ${notes}` : ""}`;
-    const rawNotes = member.notes ? `${member.notes}\n${reinscriptionNote}` : reinscriptionNote;
-    const targetGroupIds =
-      groupId !== undefined
-        ? groupId
-          ? [groupId]
-          : []
-        : decodeMemberGroupIds(member.notes, member.groupId);
-    const updatedNotes = encodeMemberGroupIds(rawNotes, targetGroupIds);
+    const outcome = await withMemberLock(memberId, async (tx) => {
+      const member = await tx.swimMember.findUnique({
+        where: { id: memberId },
+        include: { payments: true },
+      });
 
-    // Update SwimMember
-    const updatedMember = await prisma.swimMember.update({
-      where: { id: memberId },
-      data: {
-        dateOfStart: newStart,
-        formula: newFormula,
-        duration: newDuration,
-        priceDA: newPrice,
-        groupId: groupId !== undefined ? groupId : member.groupId,
-        groupStatus: groupId ? "proposed" : member.groupStatus,
-        paymentStatus: "unpaid",
-        notes: updatedNotes,
-      },
+      if (!member) {
+        return { status: 404, error: "Swimmer member not found" } as const;
+      }
+
+      const now = new Date();
+      const chosenStart = dateOfStart || startDate;
+      const newStart = chosenStart ? new Date(chosenStart) : now;
+      const newFormula: string = formula || member.formula;
+      const newDuration: string = duration || member.duration || "3m";
+
+      const currentIds = decodeMemberGroupIds(member.notes, member.groupId);
+      // Choosing one of the swimmer's own groups keeps them all.
+      const targetGroupIds: string[] =
+        groupId === undefined || currentIds.includes(groupId) ? currentIds : groupId ? [groupId] : [];
+
+      const term = planRenewal(member, { start: newStart, duration: newDuration, formula: newFormula }, now);
+      if ("error" in term) {
+        return { status: 409, error: term.error } as const;
+      }
+
+      const unchanged =
+        newFormula === member.formula &&
+        newDuration === (member.duration || "3m") &&
+        targetGroupIds.join() === currentIds.join();
+      let newPrice = member.priceDA;
+      if (priceDA !== undefined) {
+        newPrice = parseInt(priceDA, 10);
+      } else if (!unchanged) {
+        const groups = targetGroupIds.length
+          ? await tx.swimGroup.findMany({
+              where: { id: { in: targetGroupIds } },
+              select: { level: true, active: true },
+            })
+          : [];
+        // A formula staff changed by hand wins over the groups.
+        const picked = newFormula !== member.formula ? formulaToLevels(newFormula) : [];
+        newPrice = swimPriceFor({
+          category: member.category,
+          levels: picked.length ? picked : upgradeLevels({ formula: newFormula, groups }),
+          duration: newDuration,
+          formula: newFormula,
+        });
+      }
+
+      const dateFormatted = newStart.toLocaleDateString("en-GB");
+      const reinscriptionNote = `[Reinscription Confirmed on ${dateFormatted} by ${callerName}]: Formula ${newFormula}, Duration ${newDuration}${notes ? ` | Note: ${notes}` : ""}`;
+      const rawNotes = term.notes ? `${term.notes}\n${reinscriptionNote}` : reinscriptionNote;
+      const updatedNotes = encodeMemberGroupIds(rawNotes, targetGroupIds);
+
+      const stays =
+        member.groupStatus === "accepted" && targetGroupIds.some((id) => currentIds.includes(id));
+
+      const updatedMember = await tx.swimMember.update({
+        where: { id: memberId },
+        data: {
+          dateOfStart: newStart,
+          subscriptionStart: term.subscriptionStart,
+          subscriptionEnd: computeSubscriptionEnd(
+            getEffectiveSubscriptionStart(newStart),
+            newDuration,
+            undefined,
+            newFormula
+          ),
+          formula: newFormula,
+          duration: newDuration,
+          priceDA: newPrice,
+          groupId: targetGroupIds[0] ?? null,
+          groupStatus: stays ? "accepted" : groupId ? "proposed" : member.groupStatus,
+          paymentStatus: paymentStatusFor(
+            {
+              ...member,
+              formula: newFormula,
+              duration: newDuration,
+              priceDA: newPrice,
+              notes: updatedNotes,
+              subscriptionStart: term.subscriptionStart,
+            },
+            now
+          ),
+          notes: updatedNotes,
+        },
+      });
+
+      return { member, updatedMember, newStart, newFormula, newDuration, newPrice };
     });
+
+    if ("error" in outcome) {
+      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+    }
+    const { member, updatedMember, newStart, newFormula, newDuration, newPrice } = outcome;
 
     // Update call records in PlatformSetting
     const records = await getStoredCallRecords();

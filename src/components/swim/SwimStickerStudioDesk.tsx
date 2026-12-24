@@ -1743,14 +1743,15 @@ export function SwimStickerStudioDesk({
                           </div>
                         )}
                         {(config.showGroupDayHour || config.showCoach) &&
-                          slotGroups[0] && (
+                          slotGroups.map((g, idx) => (
                             <div
+                              key={idx}
                               style={{ color: scheme.textMuted }}
                               className="text-[5.5px] truncate"
                             >
-                              {slotGroups[0].schedule || slotGroups[0].name}
+                              {g.schedule || g.name}
                             </div>
-                          )}
+                          ))}
                       </div>
                     </div>
                   );

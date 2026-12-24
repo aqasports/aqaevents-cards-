@@ -141,3 +141,107 @@ describe("POST /api/admin/swim/payments -- no automatic next-month encaissement"
     expect(updated.data.paymentStatus).toBe("paid");
   });
 });
+
+describe("POST /api/admin/swim/payments -- side pocket and upgrade", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-10T12:00:00.000Z"));
+
+    vi.mocked(logAdminAction).mockResolvedValue({} as any);
+    vi.mocked(requireAdminSession).mockResolvedValue({
+      session: { user: { id: "admin-1", role: "admin" } } as any,
+      error: null,
+    });
+    (vi.mocked(prisma.swimPayment.create) as any).mockImplementation(
+      async ({ data }: any) => ({ id: "pay-new", createdAt: new Date(), ...data }) as any
+    );
+    (vi.mocked(prisma.swimMember.update) as any).mockImplementation(
+      async ({ data }: any) => ({ ...starterMember(), ...data, group: null }) as any
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const paid = (month: string, amount = 7800) => ({
+    id: `p-${month}`,
+    amount,
+    method: "cash",
+    notes: `[MONTH:${month}]`,
+    paidAt: new Date(`${month}-02T10:00:00.000Z`),
+  });
+  const written = () => (vi.mocked(prisma.swimMember.update).mock.calls[0]![0] as any).data;
+  const createdRow = () => (vi.mocked(prisma.swimPayment.create).mock.calls[0]![0] as any).data;
+
+  it("using the side pocket saves a real line with no cash on it", async () => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue({
+      ...starterMember([paid("2026-10"), paid("2026-11")], "unpaid"),
+      notes: "[SIDE_POCKET:7800]",
+    } as any);
+
+    const res = await POST(
+      postBody({ memberId: "mem-1", amount: 7800, sidePocketAmount: 7800, action: "use_side_pocket" })
+    );
+    expect(res.status).toBe(201);
+    expect(createdRow().amount).toBe(0);
+    expect(createdRow().notes).toContain("[USED_SIDE_POCKET:7800]");
+    expect(written().notes).not.toContain("[SIDE_POCKET:");
+    expect(written().paymentStatus).toBe("paid");
+  });
+
+  it("a second pocket use of another amount within 5 seconds is not merged", async () => {
+    const first = {
+      id: "u1",
+      amount: 0,
+      method: "cash",
+      notes: "[USED_SIDE_POCKET:1000]",
+      paidAt: new Date("2026-12-10T11:59:58.000Z"),
+    };
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue({
+      ...starterMember([first], "partial"),
+      notes: "[SIDE_POCKET:5000]",
+    } as any);
+
+    await POST(postBody({ memberId: "mem-1", amount: 2000, sidePocketAmount: 2000, action: "use_side_pocket" }));
+    expect(createdRow().notes).toContain("[USED_SIDE_POCKET:2000]");
+  });
+
+  it("an upgrade is priced by the server and starts at the current month", async () => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(
+      starterMember([paid("2026-10"), paid("2026-11"), paid("2026-12", 1000)], "partial") as any
+    );
+
+    const res = await POST(
+      postBody({
+        memberId: "mem-1",
+        amount: 14100,
+        action: "upgrade_formula",
+        targetDuration: "3m",
+        targetPriceDA: 1,
+      })
+    );
+    expect(res.status).toBe(201);
+    expect(written().priceDA).toBe(21900);
+    expect(written().formula).toBe("G10 Silver (3m)");
+    expect(written().subscriptionStart.toISOString().slice(0, 10)).toBe("2026-12-01");
+    expect(written().notes).toContain("[TERM:2026-12-01:15600:2026-10-01:");
+    // 1000 already paid for December plus 14100 is short of 21900.
+    expect(written().paymentStatus).toBe("partial");
+  });
+
+  it("an upgrade is refused while an earlier month is unpaid", async () => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(
+      starterMember([paid("2026-10")], "partial") as any
+    );
+
+    const res = await POST(
+      postBody({ memberId: "mem-1", amount: 100, action: "upgrade_formula", targetDuration: "3m" })
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("2026-11");
+    expect(prisma.swimPayment.create).not.toHaveBeenCalled();
+    expect(prisma.swimMember.update).not.toHaveBeenCalled();
+  });
+});

@@ -793,7 +793,8 @@ describe("getEffectiveMemberPaymentStatus (25th Cut-off Rule)", () => {
         payments: [{ amount: 7800 }],
       };
 
-      const options = getFormulaUpgradeOptions(starterMember);
+      // D4: only the current month's money is deducted, so the date says which month that is.
+      const options = getFormulaUpgradeOptions(starterMember, d("2026-10-15T00:00:00.000Z"));
       expect(options).toHaveLength(3);
 
       const silver = options.find((o) => o.targetTier === "silver");

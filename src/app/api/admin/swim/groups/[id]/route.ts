@@ -175,8 +175,9 @@ export async function DELETE(
   const { id } = await params;
 
   try {
+    // Swimmers who hold this group as a second one only name it in their notes.
     const memberCount = await prisma.swimMember.count({
-      where: { groupId: id },
+      where: { OR: [{ groupId: id }, { notes: { contains: id } }] },
     });
 
     if (memberCount > 0) {

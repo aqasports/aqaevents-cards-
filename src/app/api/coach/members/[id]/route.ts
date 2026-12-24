@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCoachSession } from "@/lib/coach-auth";
-import { canManageTechReview } from "@/lib/coach-rbac";
+import { canManageTechReview, resolveCoachGroupIds } from "@/lib/coach-rbac";
 import {
   AQA_BIOMECHANICAL_DOMAINS,
   AQA_HONOR_BADGES,
@@ -93,6 +93,17 @@ export async function GET(
         { error: "Swimmer not found." },
         { status: 404, headers: corsHeaders }
       );
+    }
+
+    // Coaches and assistants open only swimmers of their own groups.
+    if (role !== "head_coach") {
+      const groupIds = await resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name });
+      if (!decodeMemberGroupIds(member.notes, member.groupId).some((gid) => groupIds.includes(gid))) {
+        return NextResponse.json(
+          { error: "Swimmer is not enrolled in your training groups." },
+          { status: 403, headers: corsHeaders }
+        );
+      }
     }
 
     const canEdit = editAuth.allowed;

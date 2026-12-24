@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
 import { useTranslations, useLocale } from "@/lib/i18n";
 import { SwimFlipCard } from "@/components/swim/SwimFlipCard";
-import { isOldSwimMember, extractFirstName, parseScheduleSlots } from "@/lib/swim-groups";
+import { isOldSwimMember, extractFirstName, parseScheduleSlots, joinCoachNames } from "@/lib/swim-groups";
 import { calculateSwimPrice } from "@/lib/swim-pricing";
 import { getSwimPaymentWhatsAppUrl } from "@/lib/swim-whatsapp";
 import { durationToDays, isStarterFormula, getStarterNominalDays } from "@/lib/swim-subscription";
@@ -38,7 +38,6 @@ interface SwimGroupData {
   schedule: string;
   level: string;
   isSolid?: boolean;
-  solidNotes?: string;
   groupMembers?: GroupMemberItem[];
   teammates?: string[];
 }
@@ -62,7 +61,6 @@ interface SwimMemberData {
   rejectionReason: string | null;
   isOldMember?: boolean;
   isSolid?: boolean;
-  solidNotes?: string;
   teammates?: string[];
   groupMembers?: GroupMemberItem[];
   group: SwimGroupData | null;
@@ -74,6 +72,7 @@ interface SwimMemberData {
     status?: string;
   } | null;
   payments: SwimPaymentItem[];
+  totalPaid?: number;
   isAssigned?: boolean;
   isDebtOnly?: boolean;
   debtDetails?: {
@@ -200,7 +199,7 @@ function GroupNamesTable({
           <tbody className="divide-y divide-white/5 font-sans">
             {groupMembers.map((member) => (
               <tr
-                key={member.id || member.swimId}
+                key={member.num}
                 className={`transition-colors ${
                   member.isCurrentMember
                     ? "bg-cyan-950/30 font-semibold"
@@ -371,6 +370,7 @@ export default function SwimmerProfilePage({
           duration: member.duration,
           card: member.card,
           group: member.group,
+          groups: member.groups,
           apnea: member.apnea,
         }}
       />
@@ -408,7 +408,8 @@ export default function SwimmerProfilePage({
 
   // Payments calculation
   const paymentsList = member.payments || [];
-  const totalPaid = paymentsList.reduce((acc, p) => acc + (p.amount || 0), 0);
+  // The server counts the current term only, including money taken from the side pocket.
+  const totalPaid = member.totalPaid ?? 0;
   const debt = typeof member.debt === "number" ? member.debt : (isLinkedToPayment ? Math.max(0, priceDA - totalPaid) : 0);
   const effectivePaymentStatus = member.paymentStatus || "unpaid";
   const isFullyPaid = !isLinkedToPayment || (effectivePaymentStatus === "paid" && debt === 0);
@@ -518,6 +519,7 @@ export default function SwimmerProfilePage({
                   isDebtOnly,
                   isLinkedToPayment,
                   group: member.group,
+                  groups: displayGroups,
                   card: member.card,
                 }}
               />
@@ -616,11 +618,6 @@ export default function SwimmerProfilePage({
                     <span className="font-bold text-rose-300 uppercase tracking-wider block">
                       {t("debtOnlyStatusBadge")}
                     </span>
-                    {member.debtDetails?.reason && (
-                      <p className="text-slate-300 text-[11px] mt-0.5">
-                        {member.debtDetails.reason}
-                      </p>
-                    )}
                   </div>
                   {/* 3-stat breakdown */}
                   <div className="grid grid-cols-3 gap-2">
@@ -768,7 +765,6 @@ export default function SwimmerProfilePage({
                               month: "short",
                               day: "numeric",
                             })}
-                            {p.notes ? ` · ${p.notes}` : ""}
                           </span>
                         </div>
                         <span className="font-mono font-bold text-emerald-400 text-xs">
@@ -953,9 +949,9 @@ export default function SwimmerProfilePage({
               <p className="text-xs italic text-slate-200 leading-relaxed pt-0.5">
                 &ldquo;{member.coachMessage || t("defaultCoachMessage")}&rdquo;
               </p>
-              {member.group?.coachName && (
+              {joinCoachNames(displayGroups) && (
                 <span className="text-[10px] font-semibold text-cyan-300 block text-right">
-                  — {member.group.coachName}
+                  — {joinCoachNames(displayGroups)}
                 </span>
               )}
             </section>
@@ -1157,11 +1153,6 @@ export default function SwimmerProfilePage({
                     <span className="font-bold text-rose-300 uppercase tracking-wider block">
                       {t("debtOnlyStatusBadge")}
                     </span>
-                    {member.debtDetails?.reason && (
-                      <p className="text-slate-300 text-[11px] mt-0.5">
-                        {member.debtDetails.reason}
-                      </p>
-                    )}
                   </div>
                   {/* 3-stat breakdown */}
                   <div className="grid grid-cols-3 gap-2">
@@ -1309,18 +1300,20 @@ export default function SwimmerProfilePage({
                   <span>{submitting ? t("accepting") : t("acceptBtn")}</span>
                 </button>
 
-                <button
-                  onClick={() => setShowRejectModal(true)}
-                  disabled={submitting}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 hover:text-rose-200 border border-rose-500/30 font-semibold text-xs transition-all active:scale-[0.99] flex items-center justify-center gap-2"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  <span>{t("rejectBtn")}</span>
-                </button>
+                {member.groupStatus === "proposed" && (
+                  <button
+                    onClick={() => setShowRejectModal(true)}
+                    disabled={submitting}
+                    className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 hover:text-rose-200 border border-rose-500/30 font-semibold text-xs transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    <span>{t("rejectBtn")}</span>
+                  </button>
+                )}
               </div>
 
               {isRejected && (
@@ -1388,9 +1381,9 @@ export default function SwimmerProfilePage({
               <p className="text-xs italic text-slate-200 leading-relaxed pt-0.5">
                 &ldquo;{member.coachMessage || t("defaultCoachMessage")}&rdquo;
               </p>
-              {member.group?.coachName && (
+              {joinCoachNames(displayGroups) && (
                 <span className="text-[10px] font-semibold text-cyan-300 block text-right">
-                  — {member.group.coachName}
+                  — {joinCoachNames(displayGroups)}
                 </span>
               )}
             </section>

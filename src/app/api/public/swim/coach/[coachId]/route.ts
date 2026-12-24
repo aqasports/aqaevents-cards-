@@ -9,6 +9,7 @@ import {
   FRENCH_DAYS,
 } from "@/lib/swim-groups";
 import { calculateSwimPrice } from "@/lib/swim-pricing";
+import { termPaid } from "@/lib/swim-billing";
 import {
   getEffectiveSubscriptionStart,
   getEffectiveSubscriptionEnd,
@@ -195,7 +196,7 @@ export async function GET(
       allSwimmers.sort((a, b) => a.fullName.localeCompare(b.fullName));
 
       const swimmers = allSwimmers.map((s) => {
-        const totalPaid = s.payments.reduce((sum, p) => sum + p.amount, 0);
+        const totalPaid = termPaid(s.payments, s.notes);
 
         // Compute effective price if DB priceDA is 0
         let effectivePriceDA = s.priceDA || 0;
