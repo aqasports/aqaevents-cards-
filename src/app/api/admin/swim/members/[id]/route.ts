@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { calculateSwimPrice, resolveMultiGroupFormula } from "@/lib/swim-pricing";
 import { logAdminAction } from "@/lib/audit";
-import { getStoredCallRecords, saveStoredCallRecords } from "@/lib/swim-calls-server";
+import { updateCallRecords } from "@/lib/swim-calls-server";
 import {
   decodeMemberGroupIds,
   encodeMemberGroupIds,
@@ -25,6 +25,7 @@ import {
 import { formulaToLevels, keepSystemTags, swimPriceFor } from "@/lib/swim-billing";
 import { withMemberLock } from "@/lib/swim-member-lock";
 import { recordSwimmerGroupChangeNotification } from "@/lib/swim-coach-notifications";
+import { addSecondaryCounts } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,7 @@ export async function GET(
         },
       });
       allGroups.sort((a, b) => allGroupIds.indexOf(a.id) - allGroupIds.indexOf(b.id));
+      allGroups = await addSecondaryCounts(allGroups as Array<{ id: string; _count: { swimmers: number } }>);
     } else if (member.group) {
       allGroups = [member.group];
     }
@@ -459,6 +461,7 @@ export async function PATCH(
         },
       });
       allGroups.sort((a, b) => allGroupIds.indexOf(a.id) - allGroupIds.indexOf(b.id));
+      allGroups = await addSecondaryCounts(allGroups as Array<{ id: string; _count: { swimmers: number } }>);
     } else if (updated.group) {
       allGroups = [updated.group];
     }
@@ -550,19 +553,18 @@ export async function DELETE(
 
     // Clean up stored call records for this member if present
     try {
-      const stored = await getStoredCallRecords();
-      let changed = false;
-      if (stored[member.id]) {
-        delete stored[member.id];
-        changed = true;
-      }
-      if (member.swimId && stored[member.swimId]) {
-        delete stored[member.swimId];
-        changed = true;
-      }
-      if (changed) {
-        await saveStoredCallRecords(stored);
-      }
+      await updateCallRecords((stored) => {
+        let changed = false;
+        if (stored[member.id]) {
+          delete stored[member.id];
+          changed = true;
+        }
+        if (member.swimId && stored[member.swimId]) {
+          delete stored[member.swimId];
+          changed = true;
+        }
+        return changed;
+      });
     } catch {
       // Non-blocking cleanup
     }

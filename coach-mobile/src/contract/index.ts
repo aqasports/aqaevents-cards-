@@ -643,10 +643,10 @@ export function normalizeBootstrapPayload(
     .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
     .map((a) => ({
       id: asString(a.id),
-      startDate: asString(a.startDate).slice(0, 10),
-      endDate: asString(a.endDate).slice(0, 10),
+      startDate: asString(a.startDate || a.startsAt).slice(0, 10),
+      endDate: asString(a.endDate || a.endsAt).slice(0, 10),
       reason: asString(a.reason, "Personnel"),
-      notes: typeof a.notes === "string" ? a.notes : null,
+      notes: typeof a.notes === "string" ? a.notes : typeof a.details === "string" ? a.details : null,
       status: asString(a.status, "DECLARED"),
       createdAt: typeof a.createdAt === "string" ? a.createdAt : null,
     }));

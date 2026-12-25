@@ -115,6 +115,14 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
+// Same retry rule as the members app (see member-auth.ts): a phone that lost the reply gets the same
+// new token back for 2 minutes.
+const REFRESH_RETRY_GRACE_MS = 2 * 60 * 1000;
+
+function nextCoachRefreshToken(rawToken: string): string {
+  return crypto.createHmac("sha256", getJwtSecret()).update(`aqa-coach-refresh-v1:${rawToken}`).digest("hex");
+}
+
 export async function createCoachAuthSession(params: {
   accountId: string;
   coachId: string;
@@ -125,12 +133,14 @@ export async function createCoachAuthSession(params: {
   deviceLabel?: string;
   appVersion?: string;
   pushToken?: string | null;
+  refreshToken?: string;
+  db?: Pick<typeof prisma, "coachAuthSession">;
 }) {
-  const rawRefreshToken = crypto.randomBytes(32).toString("hex");
+  const rawRefreshToken = params.refreshToken ?? crypto.randomBytes(32).toString("hex");
   const refreshTokenHash = hashRefreshToken(rawRefreshToken);
   const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
 
-  const authSession = await prisma.coachAuthSession.create({
+  const authSession = await (params.db ?? prisma).coachAuthSession.create({
     data: {
       accountId: params.accountId,
       refreshTokenHash,
@@ -159,6 +169,38 @@ export async function createCoachAuthSession(params: {
   };
 }
 
+type RotatingAccount = {
+  id: string;
+  coachId: string;
+  role: string;
+  email: string;
+  loginEnabled: boolean;
+  coach: { name: string; active: boolean };
+};
+
+/** The pair already issued for this token, while the session it opened is still active. */
+async function resendCoachRotation(rawToken: string, account: RotatingAccount) {
+  const refreshToken = nextCoachRefreshToken(rawToken);
+  const next = await prisma.coachAuthSession.findUnique({
+    where: { refreshTokenHash: hashRefreshToken(refreshToken) },
+    select: { id: true, accountId: true, revokedAt: true, expiresAt: true },
+  });
+  if (!next || next.accountId !== account.id || next.revokedAt || next.expiresAt < new Date()) return null;
+  return {
+    accessToken: signCoachJwt({
+      sub: account.id,
+      coachId: account.coachId,
+      role: account.role as "head_coach" | "coach" | "assistant",
+      email: account.email,
+      name: account.coach.name,
+      sessionId: next.id,
+    }),
+    refreshToken,
+    expiresIn: ACCESS_TOKEN_TTL_SEC,
+    sessionId: next.id,
+  };
+}
+
 export async function rotateCoachAuthSession(rawRefreshToken: string) {
   const tokenHash = hashRefreshToken(rawRefreshToken);
 
@@ -175,8 +217,15 @@ export async function rotateCoachAuthSession(rawRefreshToken: string) {
     return { error: "INVALID_TOKEN", status: 401 };
   }
 
+  const { account } = existingSession;
+  const disabled = !account.loginEnabled || !account.coach.active;
+
   // Token reuse detection: if already revoked, revoke ALL sessions for this account
   if (existingSession.revokedAt) {
+    if (Date.now() - existingSession.revokedAt.getTime() < REFRESH_RETRY_GRACE_MS) {
+      const again = await resendCoachRotation(rawRefreshToken, account);
+      if (again) return disabled ? { error: "ACCOUNT_DISABLED", status: 403 } : { data: again };
+    }
     await prisma.coachAuthSession.updateMany({
       where: { accountId: existingSession.accountId },
       data: { revokedAt: new Date() },
@@ -192,30 +241,34 @@ export async function rotateCoachAuthSession(rawRefreshToken: string) {
     return { error: "TOKEN_EXPIRED", status: 401 };
   }
 
-  if (!existingSession.account.loginEnabled || !existingSession.account.coach.active) {
+  if (disabled) {
     return { error: "ACCOUNT_DISABLED", status: 403 };
   }
 
-  // Revoke current session
-  await prisma.coachAuthSession.update({
-    where: { id: existingSession.id },
-    data: { revokedAt: new Date() },
+  // Revoke the current session and open the next one together, so a parallel retry sees both or neither.
+  const newTokens = await prisma.$transaction(async (tx) => {
+    const revoked = await tx.coachAuthSession.updateMany({
+      where: { id: existingSession.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (revoked.count !== 1) return null;
+    return createCoachAuthSession({
+      accountId: account.id,
+      coachId: account.coachId,
+      role: account.role as "head_coach" | "coach" | "assistant",
+      email: account.email,
+      name: account.coach.name,
+      platform: existingSession.platform || undefined,
+      deviceLabel: existingSession.deviceLabel || undefined,
+      appVersion: existingSession.appVersion || undefined,
+      pushToken: existingSession.pushToken || null,
+      refreshToken: nextCoachRefreshToken(rawRefreshToken),
+      db: tx,
+    });
   });
 
-  // Issue new session
-  const newTokens = await createCoachAuthSession({
-    accountId: existingSession.account.id,
-    coachId: existingSession.account.coachId,
-    role: existingSession.account.role as "head_coach" | "coach" | "assistant",
-    email: existingSession.account.email,
-    name: existingSession.account.coach.name,
-    platform: existingSession.platform || undefined,
-    deviceLabel: existingSession.deviceLabel || undefined,
-    appVersion: existingSession.appVersion || undefined,
-    pushToken: existingSession.pushToken || null,
-  });
-
-  return { data: newTokens };
+  const data = newTokens ?? (await resendCoachRotation(rawRefreshToken, account));
+  return data ? { data } : { error: "INVALID_TOKEN", status: 401 };
 }
 
 const corsHeaders = {

@@ -3,6 +3,8 @@ import { classifySyncFailure, type CanonicalMutationType } from "../contract";
 
 export interface OutboxMutation {
   id: string;
+  /** Coach who made it: another coach on the same phone must not send it. */
+  ownerId?: string;
   type: CanonicalMutationType;
   method: "PUT" | "POST";
   path: string;
@@ -63,7 +65,8 @@ export class CoachOfflineOutbox {
    * - Network / 5xx / 401 / 429: kept at head of outbox to preserve ordering.
    */
   async flush(
-    sendRequest: (item: OutboxMutation) => Promise<{ status: number; errorMessage?: string }>
+    sendRequest: (item: OutboxMutation) => Promise<{ status: number; errorMessage?: string }>,
+    ownerId?: string
   ): Promise<{ accepted: number; rejected: number; remaining: number }> {
     if (this.flushing) {
       const cur = await this.getOutbox();
@@ -84,6 +87,7 @@ export class CoachOfflineOutbox {
       const remaining = [...outbox];
 
       for (const item of outbox) {
+        if (item.ownerId && item.ownerId !== ownerId) continue;
         try {
           const res = await sendRequest(item);
           if (res.status >= 200 && res.status < 300) {
@@ -128,7 +132,10 @@ export class CoachOfflineOutbox {
     await AsyncStorage.removeItem(REJECTED_STORAGE_KEY);
   }
 
-  async clearAllOnLogout(): Promise<void> {
-    await AsyncStorage.multiRemove([OUTBOX_STORAGE_KEY, REJECTED_STORAGE_KEY]);
+  async clearAllOnLogout(ownerId?: string): Promise<void> {
+    for (const key of [OUTBOX_STORAGE_KEY, REJECTED_STORAGE_KEY]) {
+      const others = (await this.readList(key)).filter((m) => m.ownerId && m.ownerId !== ownerId);
+      await this.writeList(key, others);
+    }
   }
 }

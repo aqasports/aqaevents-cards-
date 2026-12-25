@@ -83,6 +83,8 @@ export async function POST(request: NextRequest) {
       ? String(body.memberId).trim()
       : null;
 
+    let memberFound = false;
+
     if (!isNew && (resolvedMemberId || rawPersonalId)) {
       const cleanUpper = rawPersonalId.toUpperCase().replace(/\s+/g, "");
       const cleanDigits = rawPersonalId.replace(/\D/g, "");
@@ -98,24 +100,12 @@ export async function POST(request: NextRequest) {
                 ...(formattedSwmFromDigits
                   ? [{ swimId: { equals: formattedSwmFromDigits, mode: "insensitive" as const } }]
                   : []),
-                ...(cleanUpper.length >= 4
-                  ? [{ swimId: { endsWith: cleanUpper, mode: "insensitive" as const } }]
-                  : []),
-                ...(cleanDigits.length >= 4 && cleanDigits.length <= 7
-                  ? [{ swimId: { endsWith: cleanDigits, mode: "insensitive" as const } }]
-                  : []),
                 {
                   card: {
                     OR: [
                       { cardCode: { equals: cleanUpper, mode: "insensitive" } },
                       ...(formattedSwmFromDigits
                         ? [{ cardCode: { equals: formattedSwmFromDigits, mode: "insensitive" as const } }]
-                        : []),
-                      ...(cleanUpper.length >= 4
-                        ? [{ cardCode: { endsWith: cleanUpper, mode: "insensitive" as const } }]
-                        : []),
-                      ...(cleanDigits.length >= 4 && cleanDigits.length <= 7
-                        ? [{ cardCode: { endsWith: cleanDigits, mode: "insensitive" as const } }]
                         : []),
                       { publicToken: { equals: rawPersonalId } },
                     ],
@@ -125,7 +115,9 @@ export async function POST(request: NextRequest) {
             },
           });
 
+      if (!existingMember) resolvedMemberId = null;
       if (existingMember) {
+        memberFound = true;
         resolvedMemberId = existingMember.id;
         resolvedPersonalId = existingMember.swimId;
         if (!fullName) fullName = existingMember.fullName;
@@ -152,12 +144,8 @@ export async function POST(request: NextRequest) {
     let selectedGroupNames: string[] = Array.isArray(body.selectedGroupNames)
       ? body.selectedGroupNames.map((n: unknown) => String(n).trim()).filter(Boolean)
       : [];
-    let resolvedPriceDA: number | null =
-      typeof body.priceDA === "number"
-        ? body.priceDA
-        : body.priceDA
-        ? parseInt(String(body.priceDA), 10) || null
-        : null;
+    // Worked out here from the tariff; a price sent by the website is ignored.
+    let resolvedPriceDA: number | null = null;
 
     if (selectedGroupIds.length > 0) {
       const dbGroups = await prisma.swimGroup.findMany({
@@ -198,14 +186,12 @@ export async function POST(request: NextRequest) {
       } else {
         formula = formula.toUpperCase();
       }
-      if (resolvedPriceDA === null) {
-        resolvedPriceDA = calculateSwimPrice({
-          category,
-          groupType: formula,
-          duration,
-          frequency,
-        });
-      }
+      resolvedPriceDA = calculateSwimPrice({
+        category,
+        groupType: formula,
+        duration,
+        frequency,
+      });
     } else {
       formula = formula.toUpperCase();
     }
@@ -288,16 +274,22 @@ export async function POST(request: NextRequest) {
 
     // If this is an old member who already has a pending/waiting lead, update it in place
     let existingPendingLeadId: string | null = unfinished?.id ?? null;
-    if (!isNew && resolvedPersonalId) {
-      const existingPending = await prisma.swimLead.findFirst({
+    // Only a swimmer we actually found: a typed fragment must never overwrite another family's request.
+    if (memberFound && resolvedPersonalId) {
+      const candidates = await prisma.swimLead.findMany({
         where: {
           status: { in: ["pending", "waiting"] },
           notes: { contains: resolvedPersonalId },
         },
         orderBy: { createdAt: "desc" },
+        take: 20,
       });
-      if (existingPending) {
-        existingPendingLeadId = existingPending.id;
+      const own = candidates.find((l) => {
+        const d = parseSwimLeadNotes(l.notes).demographics;
+        return d.memberId === resolvedMemberId || d.personalId === resolvedPersonalId;
+      });
+      if (own) {
+        existingPendingLeadId = own.id;
       }
     }
 

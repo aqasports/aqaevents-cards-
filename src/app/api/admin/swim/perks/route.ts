@@ -22,6 +22,7 @@ import {
 } from "@/lib/swim-subscription";
 
 import { withMemberLock } from "@/lib/swim-member-lock";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
       return isPremiumFormula(m.duration, m.formula, m);
     });
 
-    const enriched = premiumMembers.map((m) => {
+    const enriched = (await withGroupNames(premiumMembers)).map((m) => {
       const tier = resolveFormulaTier(m.duration, m.formula, m) as PremiumTierId;
       const perks = parsePerksFromNotes(m.notes, m);
       const progress = computePerksProgress(perks);
@@ -80,6 +81,8 @@ export async function GET(request: NextRequest) {
         duration: m.duration || "3m",
         tier,
         group: m.group,
+        groupIds: m.groupIds,
+        groupNames: m.groupNames,
         effectivePriceDA: situation.effectivePriceDA,
         totalPaid: situation.totalPaid,
         debt: situation.debt,

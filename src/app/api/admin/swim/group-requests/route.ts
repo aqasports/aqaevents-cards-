@@ -3,6 +3,7 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { calculateGroupRemainingPlaces, decodeMemberGroupIds } from "@/lib/swim-groups";
+import { addSecondaryCounts } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,9 @@ export async function GET(request: NextRequest) {
         : [];
     const nameById = new Map(groups.map((g) => [g.id, g.name]));
 
+    const targets = await addSecondaryCounts(rows.map((r) => r.toGroup));
+    const takenById = new Map(targets.map((g) => [g.id, g._count.swimmers]));
+
     return NextResponse.json(
       {
         requests: rows.map((r) => ({
@@ -70,7 +74,7 @@ export async function GET(request: NextRequest) {
             id: r.toGroup.id,
             name: r.toGroup.name,
             active: r.toGroup.active,
-            placesLeft: calculateGroupRemainingPlaces(r.toGroup.capacity, r.toGroup._count.swimmers),
+            placesLeft: calculateGroupRemainingPlaces(r.toGroup.capacity, takenById.get(r.toGroup.id) ?? 0),
           },
         })),
       },

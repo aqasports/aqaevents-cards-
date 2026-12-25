@@ -401,6 +401,37 @@ export function resolveMemberGroups<G extends { id: string }>(
   return groupIds.map((id) => groupMap.get(id)).filter((g): g is G => Boolean(g));
 }
 
+/** Swimmers per group who hold it as a second or third group; the database count only has the first. */
+export function countSecondaryByGroup(
+  members: Array<{ groupId: string | null; notes: string | null }>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const m of members) {
+    for (const id of decodeMemberGroupIds(m.notes, m.groupId)) {
+      if (id !== m.groupId) counts[id] = (counts[id] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+/** A swimmer's open groups folded into one entry, for list cells, CSV rows and messages. */
+export function combinedGroup<
+  G extends { id: string; name: string; schedule?: string; coachName?: string | null; active?: boolean },
+>(member: { groupId?: string | null; notes?: string | null; group?: G | null }, allGroups: G[]): G | null {
+  const open = resolveMemberGroups(
+    { groupId: member.groupId ?? null, notes: member.notes ?? null, group: member.group },
+    allGroups
+  ).filter((g) => g.active !== false);
+  if (member.groupId === null || open.length === 0) return null;
+  if (open.length === 1) return open[0];
+  return {
+    ...open[0],
+    name: open.map((g) => g.name).join(" + "),
+    schedule: open.map((g) => g.schedule).filter(Boolean).join(" / "),
+    coachName: joinCoachNames(open) || null,
+  };
+}
+
 /** Archived groups are hidden on cards, unless the member has no other group. */
 export function visibleGroups<G extends { active?: boolean }>(groups: G[]): G[] {
   const active = groups.filter((g) => g.active !== false);

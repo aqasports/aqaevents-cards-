@@ -9,6 +9,8 @@ import {
   SwimCallEntry,
   calculateSubscriptionExpiration,
 } from "./swim-calls";
+import { withGroupNames } from "@/lib/swim-group-directory";
+import { writeSettingIfUnchanged } from "@/lib/setting-store";
 
 export const SWIM_CALLS_SETTING_KEY = "swim_reinscription_calls";
 
@@ -28,40 +30,45 @@ export async function getStoredCallRecords(): Promise<Record<string, SwimCallRec
     return cachedCallRecords.data;
   }
 
-  try {
-    const setting = await prisma.platformSetting.findUnique({
-      where: { key: SWIM_CALLS_SETTING_KEY },
-      select: { value: true },
-    });
-    if (setting?.value) {
-      const parsed = JSON.parse(setting.value);
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        cachedCallRecords = { data: parsed as Record<string, SwimCallRecord>, timestamp: now };
-        return parsed as Record<string, SwimCallRecord>;
-      }
-    }
-  } catch (err) {
-    logger.error("Failed to read swim call records from PlatformSetting:", err);
+  // A failed read throws: returning {} here would let the next save replace every record with one.
+  const setting = await prisma.platformSetting.findUnique({
+    where: { key: SWIM_CALLS_SETTING_KEY },
+    select: { value: true },
+  });
+  if (!setting?.value) return {};
+
+  const parsed = JSON.parse(setting.value);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Stored swim call records are not readable.");
   }
-  return {};
+  cachedCallRecords = { data: parsed as Record<string, SwimCallRecord>, timestamp: now };
+  return parsed as Record<string, SwimCallRecord>;
 }
 
 /**
- * Persists all stored call records to PlatformSetting.
+ * Changes the stored call records on top of their current value, so two servers saving at once
+ * cannot drop each other's entry. `change` returns false when there is nothing to write.
  */
-export async function saveStoredCallRecords(records: Record<string, SwimCallRecord>): Promise<void> {
-  cachedCallRecords = { data: records, timestamp: Date.now() };
-  const serialized = JSON.stringify(records);
-  await prisma.platformSetting.upsert({
-    where: { key: SWIM_CALLS_SETTING_KEY },
-    create: {
-      key: SWIM_CALLS_SETTING_KEY,
-      value: serialized,
-    },
-    update: {
-      value: serialized,
-    },
-  });
+export async function updateCallRecords(
+  change: (records: Record<string, SwimCallRecord>) => boolean | void
+): Promise<void> {
+  const select = { value: true, updatedAt: true } as const;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const setting = await prisma.platformSetting.findUnique({ where: { key: SWIM_CALLS_SETTING_KEY }, select });
+    invalidateCallRecordsCache();
+    const records: Record<string, SwimCallRecord> = setting?.value ? JSON.parse(setting.value) : {};
+    if (typeof records !== "object" || records === null || Array.isArray(records)) {
+      throw new Error("Stored swim call records are not readable.");
+    }
+    if (change(records) === false) return;
+    const version = await writeSettingIfUnchanged(
+      SWIM_CALLS_SETTING_KEY,
+      JSON.stringify(records),
+      setting?.updatedAt.toISOString() ?? null
+    );
+    if (version !== null) return;
+  }
+  throw new Error("Call records are being changed by someone else. Try again.");
 }
 
 /**
@@ -122,7 +129,7 @@ export async function logCallForEntity(params: {
         dateOfStart: member.dateOfStart.toISOString(),
         expirationDate: expDate,
         groupId: member.groupId,
-        groupName: member.group?.name || null,
+        groupName: (await withGroupNames([member]))[0].groupNames,
         coachName: member.group?.coachName || null,
         status: "to_call",
         reinscriptionIntent: "none",
@@ -164,45 +171,51 @@ export async function logCallForEntity(params: {
     return null;
   }
 
-  // Determine new call status
-  let newStatus: SwimCallStatus = existing.status;
-  if (outcome === "answered_reinscribed") {
-    newStatus = "reinscribed";
-  } else if (outcome === "answered_interested") {
-    newStatus = "interested";
-  } else if (outcome === "answered_callback") {
-    newStatus = "callback_scheduled";
-  } else if (outcome === "answered_declined") {
-    newStatus = "declined";
-  } else if (outcome === "no_answer" || outcome === "busy" || outcome === "invalid_number") {
-    newStatus = "unreachable";
-  }
+  const base = existing;
+  let newStatus: SwimCallStatus = base.status;
+  await updateCallRecords((current) => {
+    // A copy: a retried save must not add this call to the same object a second time.
+    const record = current[entityId] ?? structuredClone(base);
+    // Determine new call status
+    newStatus = record.status;
+    if (outcome === "answered_reinscribed") {
+      newStatus = "reinscribed";
+    } else if (outcome === "answered_interested") {
+      newStatus = "interested";
+    } else if (outcome === "answered_callback") {
+      newStatus = "callback_scheduled";
+    } else if (outcome === "answered_declined") {
+      newStatus = "declined";
+    } else if (outcome === "no_answer" || outcome === "busy" || outcome === "invalid_number") {
+      newStatus = "unreachable";
+    }
 
-  const callEntry: SwimCallEntry = {
-    id: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    callerName,
-    callerEmail,
-    outcome,
-    observation: observation.trim(),
-    reinscriptionIntent,
-    callbackDate: callbackDate || null,
-    calledAt: now,
-  };
+    const callEntry: SwimCallEntry = {
+      id: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      callerName,
+      callerEmail,
+      outcome,
+      observation: observation.trim(),
+      reinscriptionIntent,
+      callbackDate: callbackDate || null,
+      calledAt: now,
+    };
 
-  existing.status = newStatus;
-  existing.lastOutcome = outcome;
-  existing.lastObservation = observation.trim();
-  existing.lastCalledAt = now;
-  existing.callbackDate = callbackDate || null;
-  existing.reinscriptionIntent = reinscriptionIntent;
-  if (proposedFormula) existing.proposedFormula = proposedFormula;
-  if (proposedDuration) existing.proposedDuration = proposedDuration;
-  if (proposedGroupId) existing.proposedGroupId = proposedGroupId;
-  existing.updatedAt = now;
-  existing.callHistory = [callEntry, ...(existing.callHistory || [])];
+    record.status = newStatus;
+    record.lastOutcome = outcome;
+    record.lastObservation = observation.trim();
+    record.lastCalledAt = now;
+    record.callbackDate = callbackDate || null;
+    record.reinscriptionIntent = reinscriptionIntent;
+    if (proposedFormula) record.proposedFormula = proposedFormula;
+    if (proposedDuration) record.proposedDuration = proposedDuration;
+    if (proposedGroupId) record.proposedGroupId = proposedGroupId;
+    record.updatedAt = now;
+    record.callHistory = [callEntry, ...(record.callHistory || [])];
 
-  records[entityId] = existing;
-  await saveStoredCallRecords(records);
+    current[entityId] = record;
+    existing = record;
+  });
 
   // Sync to SwimMember.notes if entity is a member
   if (existing.entityType === "member") {

@@ -83,6 +83,26 @@ async function buildBackupPayload() {
   const aiActionQueues = (await prisma.aiActionQueue?.findMany?.()) ?? [];
   const publicPurchaseRequests = (await prisma.publicPurchaseRequest?.findMany?.()) ?? [];
 
+  // Members app and chat. Sign-in tables use an explicit field list: no token hash, invite code or push token.
+  const memberAccounts = (await prisma.memberAccount?.findMany?.({
+    select: { id: true, phone: true, locale: true, loginEnabled: true, lastLoginAt: true, createdAt: true, updatedAt: true },
+  })) ?? [];
+  const memberAccountLinks = (await prisma.memberAccountLink?.findMany?.({
+    select: { id: true, accountId: true, memberId: true, relation: true, createdAt: true },
+  })) ?? [];
+  const memberAuthSessions = (await prisma.memberAuthSession?.findMany?.({
+    select: { id: true, accountId: true, platform: true, deviceLabel: true, appVersion: true, expiresAt: true, revokedAt: true, lastUsedAt: true, createdAt: true },
+  })) ?? [];
+  const memberInvites = (await prisma.memberInvite?.findMany?.({
+    select: { id: true, memberId: true, phone: true, relation: true, expiresAt: true, usedAt: true, usedByAccountId: true, createdByAdminId: true, createdAt: true },
+  })) ?? [];
+  const swimGroupChangeRequests = (await prisma.swimGroupChangeRequest?.findMany?.()) ?? [];
+  const swimNewsPosts = (await prisma.swimNewsPost?.findMany?.()) ?? [];
+  const chatThreads = (await prisma.chatThread?.findMany?.()) ?? [];
+  const chatMessages = (await prisma.chatMessage?.findMany?.()) ?? [];
+  const chatReadMarkers = (await prisma.chatReadMarker?.findMany?.()) ?? [];
+  const chatReports = (await prisma.chatReport?.findMany?.()) ?? [];
+
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const adminUsers = adminUsersRaw.map(({ passwordHash, ...rest }) => rest);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -96,7 +116,7 @@ async function buildBackupPayload() {
     backupData: {
       metadata: {
         timestamp,
-        version: "2.1.0",
+        version: "2.2.0",
         counts: {
           clients: clients.length,
           cards: cards.length,
@@ -147,6 +167,16 @@ async function buildBackupPayload() {
           sessionWaitlists: sessionWaitlists.length,
           aiActionQueues: aiActionQueues.length,
           publicPurchaseRequests: publicPurchaseRequests.length,
+          memberAccounts: memberAccounts.length,
+          memberAccountLinks: memberAccountLinks.length,
+          memberAuthSessions: memberAuthSessions.length,
+          memberInvites: memberInvites.length,
+          swimGroupChangeRequests: swimGroupChangeRequests.length,
+          swimNewsPosts: swimNewsPosts.length,
+          chatThreads: chatThreads.length,
+          chatMessages: chatMessages.length,
+          chatReadMarkers: chatReadMarkers.length,
+          chatReports: chatReports.length,
         },
       },
       data: {
@@ -199,6 +229,16 @@ async function buildBackupPayload() {
         sessionWaitlists,
         aiActionQueues,
         publicPurchaseRequests,
+        memberAccounts,
+        memberAccountLinks,
+        memberAuthSessions,
+        memberInvites,
+        swimGroupChangeRequests,
+        swimNewsPosts,
+        chatThreads,
+        chatMessages,
+        chatReadMarkers,
+        chatReports,
       },
     },
   };
@@ -321,6 +361,14 @@ export async function POST(request: NextRequest) {
       } else {
         logger.error("[WARN] Failed to list backups for rotation", await listRes.text());
       }
+    }
+
+    if (!uploaded) {
+      logger.error("[ERROR] Backup saved nowhere: SUPABASE_STORAGE_URL or SUPABASE_SERVICE_KEY is not set.");
+      return NextResponse.json(
+        { success: false, uploaded: false, error: "Backup storage is not configured, no file was saved", metadata: backupData.metadata },
+        { status: 503 }
+      );
     }
 
     return NextResponse.json({

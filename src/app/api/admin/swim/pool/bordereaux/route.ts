@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { STALE_SETTING_ERROR, writeSettingIfUnchanged } from "@/lib/setting-store";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +59,7 @@ const bordereauItemSchema = z.object({
 });
 
 const saveBordereauxSchema = z.object({
+  baseVersion: z.string().nullable().optional(),
   bordereaux: z.array(bordereauItemSchema),
 });
 
@@ -71,12 +73,12 @@ export async function GET() {
     });
 
     if (!setting?.value) {
-      return NextResponse.json({ bordereaux: [] });
+      return NextResponse.json({ bordereaux: [], version: setting?.updatedAt?.toISOString() ?? null });
     }
 
     const parsed = JSON.parse(setting.value);
     const validList = Array.isArray(parsed) ? parsed : [];
-    return NextResponse.json({ bordereaux: validList });
+    return NextResponse.json({ bordereaux: validList, version: setting.updatedAt?.toISOString() ?? null });
   } catch (err: unknown) {
     logger.error("GET swim pool bordereaux error:", err);
     return NextResponse.json({ error: "Failed to fetch bordereaux" }, { status: 500 });
@@ -100,18 +102,16 @@ export async function POST(request: NextRequest) {
 
     const { bordereaux } = parsed.data;
 
-    await prisma.platformSetting.upsert({
-      where: { key: BORDEREAUX_SETTING_KEY },
-      create: {
-        key: BORDEREAUX_SETTING_KEY,
-        value: JSON.stringify(bordereaux),
-      },
-      update: {
-        value: JSON.stringify(bordereaux),
-      },
-    });
+    const version = await writeSettingIfUnchanged(
+      BORDEREAUX_SETTING_KEY,
+      JSON.stringify(bordereaux),
+      parsed.data.baseVersion ?? null
+    );
+    if (version === null) {
+      return NextResponse.json({ error: STALE_SETTING_ERROR }, { status: 409 });
+    }
 
-    return NextResponse.json({ success: true, count: bordereaux.length });
+    return NextResponse.json({ success: true, count: bordereaux.length, version });
   } catch (err: unknown) {
     logger.error("POST swim pool bordereaux error:", err);
     return NextResponse.json({ error: "Failed to save bordereaux" }, { status: 500 });

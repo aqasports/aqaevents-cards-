@@ -17,6 +17,7 @@ import {
   decideHonorNominationByAdmin,
   listHonorNominationsForAdmin,
 } from "@/lib/swim-honors";
+import { addSecondaryCounts, withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
     });
 
     // 2. Fetch Active Groups and their assigned Staff
-    const groups = await prisma.swimGroup.findMany({
+    const rawGroups = await prisma.swimGroup.findMany({
       where: { active: true },
       include: {
         staff: {
@@ -58,6 +59,7 @@ export async function GET(req: NextRequest) {
       },
       orderBy: { name: "asc" },
     });
+    const groups = await addSecondaryCounts(rawGroups);
 
     // 3. Fetch Recent Absences
     const absences = await prisma.swimCoachAbsence.findMany({
@@ -130,6 +132,7 @@ export async function GET(req: NextRequest) {
         level: true,
         formula: true,
         groupId: true,
+        notes: true,
         group: { select: { id: true, name: true } },
         attendances: {
           select: { status: true },
@@ -179,6 +182,8 @@ export async function GET(req: NextRequest) {
     const pendingReplacementsCount = replacements.filter((r) => r.status === "proposed").length;
     const totalSwimmersCount = swimmers.length;
     const pendingHonorsCount = honorNominations.filter((n) => n.status === "pending").length;
+
+    const namesById = new Map((await withGroupNames(swimmers)).map((m) => [m.id, m.groupNames]));
 
     return NextResponse.json({
       kpis: {
@@ -296,7 +301,7 @@ export async function GET(req: NextRequest) {
           phone: m.phone,
           category: m.category,
           level: latestRev?.recommendedLevel || m.level,
-          groupName: m.group?.name || "Sans groupe",
+          groupName: namesById.get(m.id) || "Sans groupe",
           totalPresences: presences,
           totalAbsences: absencesCount,
           attendanceRate,

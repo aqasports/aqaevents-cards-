@@ -3,7 +3,7 @@ import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { db, rateLimit } = vi.hoisted(() => {
+const { db, rateLimit, refund } = vi.hoisted(() => {
   const db = {
     memberInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
     memberAccount: { upsert: vi.fn(), findUnique: vi.fn() },
@@ -13,12 +13,13 @@ const { db, rateLimit } = vi.hoisted(() => {
     chatThread: { findMany: vi.fn() },
     $transaction: vi.fn(),
   };
-  return { db, rateLimit: vi.fn() };
+  return { db, rateLimit: vi.fn(), refund: vi.fn() };
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/rate-limit", () => ({
   checkAndIncrement: rateLimit,
+  refundAttempt: refund,
   getClientIp: vi.fn(() => "127.0.0.1"),
 }));
 
@@ -30,6 +31,7 @@ import { GET as me } from "./me/route";
 import {
   hashInviteCode,
   hashMemberRefreshToken,
+  nextMemberRefreshToken,
   signMemberAccessToken,
   verifyMemberAccessToken,
 } from "@/lib/member-auth";
@@ -274,7 +276,12 @@ describe("POST /api/members/auth/logout", () => {
     const res = await logout(post("/api/members/auth/logout", { refreshToken: "b".repeat(64) }));
     expect(res.status).toBe(200);
     expect(db.memberAuthSession.updateMany).toHaveBeenCalledWith({
-      where: { refreshTokenHash: hashMemberRefreshToken("b".repeat(64)), revokedAt: null },
+      where: {
+        refreshTokenHash: {
+          in: [hashMemberRefreshToken("b".repeat(64)), hashMemberRefreshToken(nextMemberRefreshToken("b".repeat(64)))],
+        },
+        revokedAt: null,
+      },
       data: { revokedAt: expect.any(Date) },
     });
     const empty = await logout(post("/api/members/auth/logout", {}));
@@ -334,5 +341,121 @@ describe("members contract", () => {
     const server = fs.readFileSync(path.resolve(process.cwd(), "src/lib/chat-contract.ts"), "utf8");
     const imports = server.match(/^import .* from "([^"]+)";$/gm) ?? [];
     expect(imports).toEqual(['import { z } from "zod";']);
+  });
+});
+
+describe("refresh retried after a lost reply", () => {
+  const raw = "c".repeat(64);
+  const DAY = 86_400_000;
+
+  function session(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "ses_1",
+      accountId: "acc_1",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + DAY),
+      platform: "android",
+      deviceLabel: null,
+      appVersion: "1.0.0",
+      pushToken: null,
+      account: { loginEnabled: true },
+      ...overrides,
+    };
+  }
+  const successor = (overrides: Record<string, unknown> = {}) => ({
+    id: "ses_new",
+    accountId: "acc_1",
+    revokedAt: null,
+    expiresAt: new Date(Date.now() + DAY),
+    ...overrides,
+  });
+  const send = () => refresh(post("/api/members/auth/refresh", { refreshToken: raw }));
+  const revokedAgo = (ms: number) => session({ revokedAt: new Date(Date.now() - ms) });
+  const revokedAll = { where: { accountId: "acc_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } };
+
+  async function firstRotation() {
+    db.memberAuthSession.findUnique.mockReset();
+    db.memberAuthSession.findUnique.mockResolvedValueOnce(session());
+    const token = (await (await send()).json()).refreshToken as string;
+    db.memberAuthSession.create.mockClear();
+    db.memberAuthSession.updateMany.mockClear();
+    return token;
+  }
+
+  it("sends the same new token again, without a second session", async () => {
+    const token = await firstRotation();
+    db.memberAuthSession.findUnique.mockResolvedValueOnce(revokedAgo(30_000)).mockResolvedValueOnce(successor());
+    const res = await send();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.refreshToken).toBe(token);
+    expect(verifyMemberAccessToken(body.accessToken)?.sid).toBe("ses_new");
+    expect(db.memberAuthSession.findUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { refreshTokenHash: hashMemberRefreshToken(token) } })
+    );
+    expect(db.memberAuthSession.create).not.toHaveBeenCalled();
+    expect(db.memberAuthSession.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("ends every session after 2 minutes", async () => {
+    await firstRotation();
+    db.memberAuthSession.findUnique.mockResolvedValueOnce(revokedAgo(121_000)).mockResolvedValueOnce(successor());
+    expect((await send()).status).toBe(401);
+    expect(db.memberAuthSession.updateMany).toHaveBeenCalledWith(revokedAll);
+  });
+
+  it("refuses once the new session was signed out or used onwards", async () => {
+    await firstRotation();
+    db.memberAuthSession.findUnique
+      .mockResolvedValueOnce(revokedAgo(30_000))
+      .mockResolvedValueOnce(successor({ revokedAt: new Date() }));
+    expect((await send()).status).toBe(401);
+    expect(db.memberAuthSession.updateMany).toHaveBeenCalledWith(revokedAll);
+  });
+
+  it("refuses a disabled account", async () => {
+    await firstRotation();
+    db.memberAuthSession.findUnique
+      .mockResolvedValueOnce(session({ revokedAt: new Date(), account: { loginEnabled: false } }))
+      .mockResolvedValueOnce(successor());
+    expect((await send()).status).toBe(403);
+  });
+
+  it("answers the slower of two parallel refreshes with the same token", async () => {
+    const token = await firstRotation();
+    db.memberAuthSession.findUnique.mockResolvedValueOnce(session()).mockResolvedValueOnce(successor());
+    db.memberAuthSession.updateMany.mockResolvedValueOnce({ count: 0 });
+    const res = await send();
+    expect(res.status).toBe(200);
+    expect((await res.json()).refreshToken).toBe(token);
+    expect(db.memberAuthSession.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("sign-in limit counts failures only", () => {
+  it("gives the attempt back after a successful sign-in", async () => {
+    await redeem(post("/api/members/auth/redeem", { phone: PHONE, code: CODE }));
+    expect(refund).toHaveBeenCalledWith("member_redeem:127.0.0.1");
+  });
+
+  it("keeps it after a failed one", async () => {
+    db.memberInvite.findUnique.mockResolvedValueOnce(null);
+    await redeem(post("/api/members/auth/redeem", { phone: PHONE, code: CODE }));
+    expect(refund).not.toHaveBeenCalled();
+  });
+});
+
+describe("second groups in the app", () => {
+  it("lights the chat dot for a swimmer's second group only", async () => {
+    const thread = (groupId: string) => ({ kind: "group", groupId, lastMessageAt: new Date(), reads: [] });
+    const links = [{ relation: "parent", member: { ...member, groupId: "g1", notes: "[GROUPS:g1,g2]" } }];
+    const get = () => new NextRequest("http://localhost/api/members/me", { headers: bearer() });
+
+    db.memberAccount.findUnique.mockResolvedValue(account({ links }));
+    db.chatThread.findMany.mockResolvedValueOnce([thread("g2")]);
+    expect((await (await me(get())).json()).chatUnread).toBe(true);
+
+    db.chatThread.findMany.mockResolvedValueOnce([thread("g9")]);
+    expect((await (await me(get())).json()).chatUnread).toBe(false);
   });
 });

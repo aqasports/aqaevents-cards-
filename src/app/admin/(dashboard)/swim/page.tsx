@@ -6,14 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { PageHeader, StatCard, Card, Badge, Button, Input } from "@/components/admin/ui";
 import dynamic from "next/dynamic";
 import { CallsErrorBoundary } from "@/components/admin/swim/calls/CallsErrorBoundary";
-import {
-  FRENCH_DAYS,
-  SWIM_TIME_SLOTS,
-  getSwimLevelLabel,
-  parseScheduleSlots,
-  isMemberPoolPaid,
-  getMemberPaymentSituation,
-} from "@/lib/swim-groups";
+import { FRENCH_DAYS, SWIM_TIME_SLOTS, getSwimLevelLabel, parseScheduleSlots, isMemberPoolPaid, getMemberPaymentSituation, combinedGroup, resolveMemberGroups } from "@/lib/swim-groups";
 import {
   parseSwimLeadNotes,
   cleanLeadNotesDisplay,
@@ -160,6 +153,7 @@ interface SwimMember {
     active?: boolean;
   } | null;
   effectivelyUnassigned?: boolean;
+  groupNames?: string | null;
   card: {
     id: string;
     cardCode: string;
@@ -490,7 +484,7 @@ function SwimOverviewPageInner() {
         (m.phone && m.phone.includes(q)) ||
         (m.swimId && m.swimId.toLowerCase().includes(q)) ||
         (m.card?.cardCode && m.card.cardCode.toLowerCase().includes(q)) ||
-        (m.group?.name && m.group.name.toLowerCase().includes(q));
+        (m.groupNames || m.group?.name || "").toLowerCase().includes(q);
 
       const matchLevel =
         levelFilter === "all" ||
@@ -846,6 +840,10 @@ function SwimOverviewPageInner() {
         setPromoteCoachMessage("");
         setPromoteCardCode("");
         loadAllData();
+      } else {
+        const data = await res.json().catch(() => null);
+        window.alert(data?.error || "The request could not be confirmed.");
+        loadAllData();
       }
     } catch (err) {
       console.error(err);
@@ -896,7 +894,7 @@ function SwimOverviewPageInner() {
     if (!member.phone) return null;
     const cleanPhone = member.phone.replace(/[^0-9]/g, "");
     const formattedPhone = cleanPhone.startsWith("0") ? `213${cleanPhone.slice(1)}` : cleanPhone;
-    const effectiveGrp = member.effectiveGroup || (!member.effectivelyUnassigned && member.group?.active ? member.group : null);
+    const effectiveGrp = combinedGroup(member, groups);
     const groupText = effectiveGrp ? `${effectiveGrp.name} (${effectiveGrp.schedule})` : "En attente d'affectation";
     const coachText = effectiveGrp?.coachName ? `Coach: ${effectiveGrp.coachName}` : "";
     const portalUrl = `https://aqasports.com/swim/profile/${member.swimId}`;
@@ -934,7 +932,7 @@ function SwimOverviewPageInner() {
     ];
 
     const rows = filteredMembers.map((m) => {
-      const effectiveGrp = m.effectiveGroup || (!m.effectivelyUnassigned && m.group?.active ? m.group : null);
+      const effectiveGrp = combinedGroup(m, groups);
       return [
         m.swimId,
         `"${m.fullName.replace(/"/g, '""')}"`,
@@ -1535,7 +1533,7 @@ function SwimOverviewPageInner() {
                   ) : (
                     filteredMembers.map((m) => {
                       const waUrl = getWhatsAppUrl(m);
-                      const effectiveGrp = m.effectiveGroup || (!m.effectivelyUnassigned && m.group?.active ? m.group : null);
+                      const effectiveGrp = combinedGroup(m, groups);
                       const isArchived = m.effectivelyUnassigned || (m.group && !m.group.active);
 
                       return (
@@ -2200,8 +2198,9 @@ function SwimOverviewPageInner() {
                                     );
                                     const isKids = grp.category === "enfants";
                                     const enrolled = members.filter((m) => {
-                                      const eff = m.effectiveGroup || (!m.effectivelyUnassigned && m.group?.active ? m.group : null);
-                                      return eff?.id === grp.id;
+                                      return resolveMemberGroups({ groupId: m.groupId ?? null, notes: m.notes ?? null, group: m.group }, groups).some(
+                                        (g) => g.id === grp.id
+                                      );
                                     }).length;
 
                                     return (
@@ -3176,6 +3175,34 @@ function SwimOverviewPageInner() {
             <p className="text-xs text-slate-400">
               Assign a training group ({promotingLead.category}) and configure official pass access.
             </p>
+
+            {(() => {
+              const asked = (promotingLead.details || parseSwimLeadNotes(promotingLead.notes)).demographics;
+              const typedId = asked.personalId?.trim().toUpperCase();
+              // Same order as the server: the member id first, then the swimmer id.
+              const existing =
+                members.find((m) => m.id === asked.memberId) ??
+                (typedId ? members.find((m) => m.swimId.toUpperCase() === typedId) : undefined);
+              const wanted = asked.selectedGroupNames ?? [];
+              if (!existing && !asked.memberId && !typedId && wanted.length === 0) return null;
+              return (
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/5 text-xs text-amber-200 space-y-1">
+                  {existing ? (
+                    <p>
+                      This updates the existing swimmer <strong>{`${existing.fullName} (${existing.swimId})`}</strong>; no new
+                      member is created.
+                    </p>
+                  ) : (
+                    (asked.memberId || typedId) && (
+                      <p>No swimmer in the list matches {typedId || asked.memberId}; expect a new member to be created.</p>
+                    )
+                  )}
+                  {wanted.length > 0 && (
+                    <p>Requested: {wanted.join(" + ")}. Leave the group list empty to keep all of them.</p>
+                  )}
+                </div>
+              );
+            })()}
 
             <form onSubmit={handlePromoteSubmit} className="space-y-4">
               <div className="p-3.5 rounded-xl bg-slate-800/60 border border-white/5 space-y-2">

@@ -14,7 +14,8 @@ export class CardsService {
   private async nextCardCode(tx: Prisma.TransactionClient): Promise<string> {
     const latest = await this.cardsRepo.findFirst(
       {
-        where: { cardCode: { startsWith: "AQA-" } },
+        // Corporate codes (AQA-CORP-...) sort after the numbers and would restart the sequence.
+        where: { cardCode: { startsWith: "AQA-" }, NOT: { cardCode: { startsWith: "AQA-CORP-" } } },
         orderBy: { cardCode: "desc" },
       },
       tx

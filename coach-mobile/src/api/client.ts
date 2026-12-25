@@ -47,8 +47,12 @@ export class CoachApiError extends Error {
   readonly status: number | null;
   readonly isNetworkError: boolean;
 
-  constructor(message: string, status: number | null, isNetworkError: boolean) {
+  /** Server refusal code, when it sends one. */
+  readonly code?: string;
+
+  constructor(message: string, status: number | null, isNetworkError: boolean, code?: string) {
     super(message);
+    this.code = code;
     this.status = status;
     this.isNetworkError = isNetworkError;
   }
@@ -213,7 +217,8 @@ export class CoachApiClient {
         typeof (json as { error?: unknown }).error === "string"
           ? (json as { error: string }).error
           : `HTTP ${res.status}`;
-      throw new CoachApiError(message, res.status, false);
+      const code = (json as { code?: unknown }).code;
+      throw new CoachApiError(message, res.status, false, typeof code === "string" ? code : undefined);
     }
 
     return json as T;
@@ -243,7 +248,18 @@ export class CoachApiClient {
     return normalizedCoach;
   }
 
+  /** Reads the profile only: loading the tokens here could put back one that a refresh just replaced. */
+  private async currentCoachId(): Promise<string | undefined> {
+    try {
+      const raw = await SecureStore.getItemAsync(KEY_USER_PROFILE);
+      return raw ? normalizeCoachUser(JSON.parse(raw) as Record<string, unknown>).id : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async logout(): Promise<void> {
+    const ownerId = await this.currentCoachId();
     try {
       await this.flushOutbox();
       const refreshToken =
@@ -255,7 +271,7 @@ export class CoachApiClient {
     } catch {
       // Ignore network errors during logout after attempting outbox flush
     } finally {
-      await this.outbox.clearAllOnLogout();
+      await this.outbox.clearAllOnLogout(ownerId);
       await this.clearSession();
     }
   }
@@ -367,6 +383,7 @@ export class CoachApiClient {
     } catch (err) {
       if (err instanceof CoachApiError && err.isNetworkError) {
         await this.outbox.enqueue({
+          ownerId: await this.currentCoachId(),
           id: clientMutationId,
           type: "ATTENDANCE_BATCH",
           method: "PUT",
@@ -402,6 +419,7 @@ export class CoachApiClient {
     } catch (err) {
       if (err instanceof CoachApiError && err.isNetworkError) {
         await this.outbox.enqueue({
+          ownerId: await this.currentCoachId(),
           id: clientMutationId,
           type: "TECH_REVIEW",
           method: "POST",
@@ -459,6 +477,7 @@ export class CoachApiClient {
   }
 
   async flushOutbox(): Promise<{ accepted: number; rejected: number; remaining: number }> {
+    const ownerId = await this.currentCoachId();
     return this.outbox.flush(async (item) => {
       try {
         await this.request(item.path, { method: item.method, body: item.payload });
@@ -469,7 +488,7 @@ export class CoachApiClient {
         }
         throw err;
       }
-    });
+    }, ownerId);
   }
 }
 

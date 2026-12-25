@@ -18,6 +18,7 @@ import {
   hashInviteCode,
   relationForCategory,
 } from "@/lib/member-auth";
+import { MEMBERS_DOWNLOAD_PAGE_URL, membersDownload } from "@/lib/members-download";
 
 export const dynamic = "force-dynamic";
 
@@ -139,7 +140,11 @@ export async function POST(
     );
 
     const formatted = formatInviteCode(code);
-    const message = buildMemberInviteMessage(extractFirstName(member.fullName), formatted);
+    const message = buildMemberInviteMessage(
+      extractFirstName(member.fullName),
+      formatted,
+      membersDownload() ? MEMBERS_DOWNLOAD_PAGE_URL : undefined
+    );
     return NextResponse.json(
       {
         code: formatted,

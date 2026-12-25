@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger";
 import { logAdminAction } from "@/lib/audit";
 import { encodePoolPaidNotes, isMemberPoolPaid, getCurrentFrenchMonth } from "@/lib/swim-groups";
 import { withMemberLock } from "@/lib/swim-member-lock";
+import { writeSettingIfUnchanged } from "@/lib/setting-store";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,19 @@ const confirmPaymentSchema = z.object({
   month: z.string().optional(),
   memberMonths: z.record(z.string(), z.string()).optional(),
   action: z.enum(["confirm", "revert"]).default("confirm"),
+  paidSnapshot: z
+    .array(
+      z.object({
+        memberId: z.string(),
+        swimId: z.string(),
+        month: z.string(),
+        billingMode: z.enum(["monthly", "session"]),
+        sessionsConsumed: z.number().optional(),
+        hoursConsumed: z.number().optional(),
+        priceDA: z.number(),
+      })
+    )
+    .optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -34,7 +48,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { memberIds, bordereauId, bordereauRef, poolId, month, memberMonths, action } = parsed.data;
+    const { memberIds, bordereauId, bordereauRef, poolId, month, memberMonths, action, paidSnapshot } = parsed.data;
     const isConfirming = action === "confirm";
     const effectiveMonth = month && month.trim().length > 0 ? month.trim() : getCurrentFrenchMonth();
 
@@ -91,32 +105,35 @@ export async function POST(request: NextRequest) {
       updatedIds.push(member.id);
     }
 
-    // Keep platformSetting swim_pool_bordereaux paymentStatus in sync if bordereauId provided
+    // Keep platformSetting swim_pool_bordereaux in sync, without overwriting a save made meanwhile.
+    let bordereauSaved = false;
     if (bordereauId) {
       try {
-        const setting = await prisma.platformSetting.findUnique({
-          where: { key: "swim_pool_bordereaux" },
-        });
-        if (setting?.value) {
-          const list = JSON.parse(setting.value);
-          if (Array.isArray(list)) {
-            const nowIso = new Date().toISOString();
-            const updatedBordereaux = list.map((b: any) => {
-              if (b.id === bordereauId) {
-                return {
+        for (let attempt = 0; attempt < 3 && !bordereauSaved; attempt++) {
+          const setting = await prisma.platformSetting.findUnique({
+            where: { key: "swim_pool_bordereaux" },
+          });
+          const list = setting?.value ? JSON.parse(setting.value) : null;
+          if (!setting || !Array.isArray(list) || !list.some((b: any) => b.id === bordereauId)) break;
+
+          const nowIso = new Date().toISOString();
+          const updatedBordereaux = list.map((b: any) =>
+            b.id === bordereauId
+              ? {
                   ...b,
                   paymentStatus: isConfirming ? "paid" : "unpaid",
                   paidAt: isConfirming ? nowIso : undefined,
+                  paidSnapshot: isConfirming ? paidSnapshot ?? b.paidSnapshot : undefined,
                   updatedAt: nowIso,
-                };
-              }
-              return b;
-            });
-            await prisma.platformSetting.update({
-              where: { key: "swim_pool_bordereaux" },
-              data: { value: JSON.stringify(updatedBordereaux) },
-            });
-          }
+                }
+              : b
+          );
+          const version = await writeSettingIfUnchanged(
+            "swim_pool_bordereaux",
+            JSON.stringify(updatedBordereaux),
+            setting.updatedAt.toISOString()
+          );
+          bordereauSaved = version !== null;
         }
       } catch (err: unknown) {
         logger.warn("Could not sync bordereau paymentStatus in platformSetting:", err);
@@ -140,6 +157,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      bordereauSaved,
       action,
       month: effectiveMonth,
       updatedCount,

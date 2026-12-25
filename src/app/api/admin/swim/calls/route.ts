@@ -12,6 +12,7 @@ import {
   getStoredCallRecords,
   logCallForEntity,
 } from "@/lib/swim-calls-server";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
           duration: true,
           dateOfStart: true,
           groupId: true,
+          notes: true,
           createdAt: true,
           updatedAt: true,
           group: {
@@ -58,7 +60,7 @@ export async function GET(request: NextRequest) {
     // 2. Build unified call targets list
     const unifiedList: (SwimCallRecord & { urgency: string })[] = [];
 
-    for (const m of members) {
+    for (const m of await withGroupNames(members)) {
       try {
         const stored = storedRecords[m.id];
         const expirationDate = calculateSubscriptionExpiration(m.dateOfStart, m.duration).toISOString();
@@ -83,7 +85,7 @@ export async function GET(request: NextRequest) {
           dateOfStart: dateOfStartStr,
           expirationDate: stored?.expirationDate || expirationDate,
           groupId: m.groupId,
-          groupName: m.group?.name || null,
+          groupName: m.groupNames,
           coachName: m.group?.coachName || null,
           status,
           reinscriptionIntent: stored?.reinscriptionIntent || "none",

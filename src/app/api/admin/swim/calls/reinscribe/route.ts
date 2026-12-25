@@ -4,11 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import {
   calculateSubscriptionExpiration,
-  SwimCallEntry,
+  SwimCallEntry, SwimCallRecord,
 } from "@/lib/swim-calls";
 import {
-  getStoredCallRecords,
-  saveStoredCallRecords,
+  updateCallRecords,
 } from "@/lib/swim-calls-server";
 import { logAdminAction } from "@/lib/audit";
 import { encodeMemberGroupIds, decodeMemberGroupIds } from "@/lib/swim-groups";
@@ -144,52 +143,58 @@ export async function POST(request: NextRequest) {
     }
     const { member, updatedMember, newStart, newFormula, newDuration, newPrice } = outcome;
 
-    // Update call records in PlatformSetting
-    const records = await getStoredCallRecords();
-    const record = records[memberId] || {
-      id: member.id,
-      entityType: "member",
-      entityId: member.id,
-      swimId: member.swimId,
-      fullName: member.fullName,
-      phone: member.phone,
-      email: member.email,
-      category: member.category,
-      level: member.level,
-      formula: newFormula,
-      duration: newDuration,
-      dateOfStart: newStart.toISOString(),
-      expirationDate: calculateSubscriptionExpiration(newStart, newDuration).toISOString(),
-      status: "reinscribed",
-      reinscriptionIntent: "high",
-      callHistory: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+    // The renewal is already saved: a problem with the call log must not report it as failed.
+    let record: SwimCallRecord | undefined;
+    try {
+      const callEntry: SwimCallEntry = {
+        id: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        callerName,
+        outcome: "answered_reinscribed",
+        observation: `Reinscription confirmed for formula ${newFormula} (${newDuration}).`,
+        reinscriptionIntent: "high",
+        callbackDate: null,
+        calledAt: new Date().toISOString(),
+      };
 
-    const callEntry: SwimCallEntry = {
-      id: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      callerName,
-      outcome: "answered_reinscribed",
-      observation: `Reinscription confirmed for formula ${newFormula} (${newDuration}).`,
-      reinscriptionIntent: "high",
-      callbackDate: null,
-      calledAt: new Date().toISOString(),
-    };
+      await updateCallRecords((records) => {
+        const current = records[memberId] || {
+          id: member.id,
+          entityType: "member",
+          entityId: member.id,
+          swimId: member.swimId,
+          fullName: member.fullName,
+          phone: member.phone,
+          email: member.email,
+          category: member.category,
+          level: member.level,
+          formula: newFormula,
+          duration: newDuration,
+          dateOfStart: newStart.toISOString(),
+          expirationDate: calculateSubscriptionExpiration(newStart, newDuration).toISOString(),
+          status: "reinscribed",
+          reinscriptionIntent: "high",
+          callHistory: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
 
-    record.status = "reinscribed";
-    record.formula = newFormula;
-    record.duration = newDuration;
-    record.dateOfStart = newStart.toISOString();
-    record.expirationDate = calculateSubscriptionExpiration(newStart, newDuration).toISOString();
-    record.lastOutcome = "answered_reinscribed";
-    record.lastObservation = `Reinscription confirmed for formula ${newFormula} (${newDuration}).`;
-    record.callbackDate = null;
-    record.callHistory = [callEntry, ...(record.callHistory || [])];
-    record.updatedAt = new Date().toISOString();
-
-    records[memberId] = record;
-    await saveStoredCallRecords(records);
+        current.status = "reinscribed";
+        current.formula = newFormula;
+        current.duration = newDuration;
+        current.dateOfStart = newStart.toISOString();
+        current.expirationDate = calculateSubscriptionExpiration(newStart, newDuration).toISOString();
+        current.lastOutcome = "answered_reinscribed";
+        current.lastObservation = `Reinscription confirmed for formula ${newFormula} (${newDuration}).`;
+        current.callbackDate = null;
+        current.callHistory = [callEntry, ...(current.callHistory || [])];
+        current.updatedAt = new Date().toISOString();
+        records[memberId] = current;
+        record = current;
+      });
+    } catch (err) {
+      record = undefined;
+      logger.error("Renewal saved, but its call record was not:", err);
+    }
 
     await logAdminAction(
       session.user?.id || null,

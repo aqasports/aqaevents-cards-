@@ -33,6 +33,7 @@ import {
   getStageLabel,
 } from "../../src/assets/badges";
 import { MEMBER_STROKE_BAR_KEYS, type MemberProgressResponse } from "../../src/contract";
+import { resolveMediaUrl } from "../../src/api/client";
 import { formatClock, formatDate, formatGroupSlots } from "../../src/i18n/format";
 import { useMemberStore } from "../../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
@@ -73,6 +74,13 @@ function HeaderBand({ progress }: { progress: MemberProgressResponse }) {
       <AqaChevronStripe width={6} offset={34} opacity={0.5} />
       <View style={styles.bandRow}>
         <View style={{ flex: 1 }}>
+          {progress.swimmer.photoUrl ? (
+            <Image
+              source={{ uri: resolveMediaUrl(progress.swimmer.photoUrl) }}
+              style={styles.photo}
+              accessibilityIgnoresInvertColors
+            />
+          ) : null}
           <Text style={styles.swimmerName} accessibilityRole="header" numberOfLines={2}>
             {progress.swimmer.fullName}
           </Text>
@@ -435,6 +443,13 @@ const styles = StyleSheet.create({
   bandRow: {
     flexDirection: "row",
     gap: AqaTokens.spacing.sm,
+  },
+  photo: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    marginBottom: 8,
+    backgroundColor: aqaColors.surface,
   },
   swimmerName: {
     color: aqaColors.textPrimary,

@@ -182,7 +182,7 @@ export function convertSwimDataToCsv(
       escapeCsvCell(m.priceDA),
       escapeCsvCell(m.paymentStatus),
       escapeCsvCell(m.groupStatus),
-      escapeCsvCell(m.group?.name || ""),
+      escapeCsvCell(m.groupNames || m.group?.name || ""),
       escapeCsvCell(m.group?.coachName || ""),
       escapeCsvCell(m.dateOfStart ? new Date(m.dateOfStart).toISOString().slice(0, 10) : ""),
       escapeCsvCell(m.subscriptionStart ? new Date(m.subscriptionStart).toISOString().slice(0, 10) : ""),

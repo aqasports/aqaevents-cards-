@@ -47,7 +47,7 @@ function getRootSecret(): string {
  * root falls back to NEXTAUTH_SECRET (shared with the coach tokens), member tokens and invite hashes
  * still use keys of their own.
  */
-function deriveKey(purpose: "access" | "invite"): Buffer {
+function deriveKey(purpose: "access" | "invite" | "refresh"): Buffer {
   return crypto.createHmac("sha256", getRootSecret()).update(`aqa-member-${purpose}-v1`).digest();
 }
 
@@ -155,9 +155,9 @@ export interface MemberDeviceInfo {
 export async function createMemberAuthSession(
   db: Db,
   accountId: string,
-  device: MemberDeviceInfo = {}
+  device: MemberDeviceInfo = {},
+  refreshToken: string = crypto.randomBytes(32).toString("hex")
 ): Promise<MemberTokenResponse & { sessionId: string }> {
-  const refreshToken = crypto.randomBytes(32).toString("hex");
   const session = await db.memberAuthSession.create({
     data: {
       accountId,
@@ -182,9 +182,34 @@ export type MemberAuthResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: MemberApiErrorCode; status: number };
 
+// A phone that lost the reply to a refresh sends the same token again. Within this window it gets
+// the same new token back, instead of being treated as a thief.
+export const MEMBER_REFRESH_RETRY_GRACE_MS = 2 * 60 * 1000;
+
+/** Derived from the current token, so the same new one can be sent twice without storing it. */
+export function nextMemberRefreshToken(rawToken: string): string {
+  return crypto.createHmac("sha256", deriveKey("refresh")).update(rawToken).digest("hex");
+}
+
+/** The pair already issued for this token, while the session it opened is still active. */
+async function resendRotation(rawToken: string, accountId: string): Promise<MemberTokenResponse | null> {
+  const refreshToken = nextMemberRefreshToken(rawToken);
+  const next = await prisma.memberAuthSession.findUnique({
+    where: { refreshTokenHash: hashMemberRefreshToken(refreshToken) },
+    select: { id: true, accountId: true, revokedAt: true, expiresAt: true },
+  });
+  if (!next || next.accountId !== accountId || next.revokedAt || next.expiresAt <= new Date()) return null;
+  return {
+    accessToken: signMemberAccessToken(accountId, next.id),
+    refreshToken,
+    expiresIn: MEMBER_ACCESS_TOKEN_TTL_SEC,
+  };
+}
+
 /**
  * Rotates a refresh token: the old session is revoked and a new one created in one transaction.
- * Presenting an already revoked token means it was copied, so every session of the account ends.
+ * Presenting an already revoked token means it was copied, so every session of the account ends,
+ * except for the retry described above.
  */
 export async function rotateMemberAuthSession(
   rawRefreshToken: string
@@ -207,6 +232,13 @@ export async function rotateMemberAuthSession(
   if (!existing) return { ok: false, error: "UNAUTHORIZED", status: 401 };
 
   if (existing.revokedAt) {
+    if (Date.now() - existing.revokedAt.getTime() < MEMBER_REFRESH_RETRY_GRACE_MS) {
+      const again = await resendRotation(rawRefreshToken, existing.accountId);
+      if (again) {
+        if (!existing.account.loginEnabled) return { ok: false, error: "ACCOUNT_DISABLED", status: 403 };
+        return { ok: true, data: again };
+      }
+    }
     await prisma.memberAuthSession.updateMany({
       where: { accountId: existing.accountId, revokedAt: null },
       data: { revokedAt: new Date() },
@@ -225,10 +257,13 @@ export async function rotateMemberAuthSession(
     });
     // A parallel refresh already used this token: treat it as used, do not issue a second pair.
     if (revoked.count !== 1) return null;
-    return createMemberAuthSession(tx, existing.accountId, existing);
+    return createMemberAuthSession(tx, existing.accountId, existing, nextMemberRefreshToken(rawRefreshToken));
   });
 
-  if (!rotated) return { ok: false, error: "UNAUTHORIZED", status: 401 };
+  if (!rotated) {
+    const again = await resendRotation(rawRefreshToken, existing.accountId);
+    return again ? { ok: true, data: again } : { ok: false, error: "UNAUTHORIZED", status: 401 };
+  }
   const { sessionId: _sessionId, ...tokens } = rotated;
   void _sessionId;
   return { ok: true, data: tokens };
@@ -236,7 +271,13 @@ export async function rotateMemberAuthSession(
 
 export async function revokeMemberAuthSession(rawRefreshToken: string): Promise<void> {
   await prisma.memberAuthSession.updateMany({
-    where: { refreshTokenHash: hashMemberRefreshToken(rawRefreshToken), revokedAt: null },
+    // Also the pair a lost reply may have left behind, so signing out ends both.
+    where: {
+      refreshTokenHash: {
+        in: [rawRefreshToken, nextMemberRefreshToken(rawRefreshToken)].map(hashMemberRefreshToken),
+      },
+      revokedAt: null,
+    },
     data: { revokedAt: new Date() },
   });
 }
@@ -336,11 +377,12 @@ export async function claimInvite(db: Db, invite: RedeemableInvite, accountId: s
 }
 
 /** WhatsApp text staff send with the code: French then Arabic, Western digits only. */
-export function buildMemberInviteMessage(firstName: string, formattedCode: string): string {
+export function buildMemberInviteMessage(firstName: string, formattedCode: string, downloadUrl?: string): string {
   const name = firstName.trim();
-  const fr = `Salam${name ? ` ${name}` : ""}, voici le code d'accès à l'application AQA Swim : ${formattedCode}. Il est valable 7 jours et ne fonctionne qu'avec ce numéro de téléphone.`;
-  const ar = `السلام عليكم${name ? ` ${name}` : ""}، هذا رمز الدخول إلى تطبيق AQA Swim: ${formattedCode}. صالح لمدة 7 أيام ويعمل فقط مع رقم الهاتف هذا.`;
-  return `${fr}\n\n${ar}`;
+  const fr = `Salam${name ? ` ${name}` : ""}, voici le code d'accès à l'application AQA Members : ${formattedCode}. Il est valable 7 jours et ne fonctionne qu'avec ce numéro de téléphone.`;
+  const ar = `السلام عليكم${name ? ` ${name}` : ""}، هذا رمز الدخول إلى تطبيق AQA Members: ${formattedCode}. صالح لمدة 7 أيام ويعمل فقط مع رقم الهاتف هذا.`;
+  if (!downloadUrl) return `${fr}\n\n${ar}`;
+  return `${fr}\nTélécharger l'application : ${downloadUrl}\n\n${ar}\nتحميل التطبيق: ${downloadUrl}`;
 }
 
 export function buildMemberInviteWhatsAppUrl(phoneDigits: string, message: string): string {

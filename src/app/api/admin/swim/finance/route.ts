@@ -9,6 +9,7 @@ import {
   DEFAULT_FINANCE_LEDGER_STATE,
   SwimFinanceLedgerState,
 } from "@/lib/swim-finance";
+import { STALE_SETTING_ERROR, writeSettingIfUnchanged } from "@/lib/setting-store";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +77,7 @@ const saveFinanceLedgerSchema = z.object({
   defaultPoolBasis: z.enum(["poolpaid_only", "all_assigned"]).optional(),
   defaultRecognitionMode: z.enum(["full_contract", "monthly_amortized"]).optional(),
   includeEquipmentMargin: z.boolean().optional(),
+  baseVersion: z.string().nullable().optional(),
 });
 
 const VALID_COACH_MODES = ["fixed_monthly", "per_group", "per_session", "revenue_share"];
@@ -94,14 +96,18 @@ function normalizeLegacyCoachSalaries(raw: unknown): SwimFinanceLedgerState["coa
   return out;
 }
 
-async function loadFinanceLedger(): Promise<SwimFinanceLedgerState> {
-  try {
+// Throws when the stored ledger cannot be read: an empty one must never stand in for it.
+async function loadFinanceLedger(): Promise<{ ledger: SwimFinanceLedgerState; version: string | null }> {
     const setting = await prisma.platformSetting.findUnique({
       where: { key: FINANCE_LEDGER_SETTING_KEY },
     });
-    if (setting?.value) {
-      const parsed = JSON.parse(setting.value);
-      return {
+    const version = setting?.updatedAt?.toISOString() ?? null;
+    if (!setting?.value) return { ledger: { ...DEFAULT_FINANCE_LEDGER_STATE }, version };
+
+    const parsed = JSON.parse(setting.value);
+    return {
+      version,
+      ledger: {
         ...DEFAULT_FINANCE_LEDGER_STATE,
         ...parsed,
         goals: {
@@ -111,12 +117,8 @@ async function loadFinanceLedger(): Promise<SwimFinanceLedgerState> {
         coachSalaries: normalizeLegacyCoachSalaries(parsed.coachSalaries),
         customExpenses: Array.isArray(parsed.customExpenses) ? parsed.customExpenses : [],
         snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
-      };
-    }
-  } catch (err) {
-    logger.error("Failed to parse swim_finance_ledger_v1:", err);
-  }
-  return { ...DEFAULT_FINANCE_LEDGER_STATE };
+      },
+    };
 }
 
 export async function GET(request: NextRequest) {
@@ -126,7 +128,7 @@ export async function GET(request: NextRequest) {
   const includeMembers = request.nextUrl.searchParams.get("includeMembers") === "true";
 
   try {
-    const [ledger, bordereauxSetting, coaches, invoices, equipmentSales, sessionExpenses, rawMembers, rawGroups] =
+    const [{ ledger, version: ledgerVersion }, bordereauxSetting, coaches, invoices, equipmentSales, sessionExpenses, rawMembers, rawGroups] =
       await Promise.all([
         loadFinanceLedger(),
         prisma.platformSetting.findUnique({ where: { key: BORDEREAUX_SETTING_KEY } }),
@@ -214,6 +216,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         ledger,
+        ledgerVersion,
         bordereaux,
         coaches,
         equipmentSales,
@@ -261,7 +264,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const current = await loadFinanceLedger();
+    const { ledger: current } = await loadFinanceLedger();
     const updated: SwimFinanceLedgerState = {
       coachSalaries: parsed.data.coachSalaries ?? current.coachSalaries,
       customExpenses: parsed.data.customExpenses ?? current.customExpenses,
@@ -277,16 +280,14 @@ export async function POST(request: NextRequest) {
       updatedAt: new Date().toISOString(),
     };
 
-    await prisma.platformSetting.upsert({
-      where: { key: FINANCE_LEDGER_SETTING_KEY },
-      create: {
-        key: FINANCE_LEDGER_SETTING_KEY,
-        value: JSON.stringify(updated),
-      },
-      update: {
-        value: JSON.stringify(updated),
-      },
-    });
+    const version = await writeSettingIfUnchanged(
+      FINANCE_LEDGER_SETTING_KEY,
+      JSON.stringify(updated),
+      parsed.data.baseVersion ?? null
+    );
+    if (version === null) {
+      return NextResponse.json({ error: STALE_SETTING_ERROR }, { status: 409 });
+    }
 
     await logAdminAction(
       session.user.id,
@@ -299,7 +300,7 @@ export async function POST(request: NextRequest) {
       })
     ).catch(() => {});
 
-    return NextResponse.json({ success: true, ledger: updated });
+    return NextResponse.json({ success: true, ledger: updated, version });
   } catch (err: unknown) {
     logger.error("POST /api/admin/swim/finance error:", err);
     return NextResponse.json({ error: "Failed to save swim finance ledger" }, { status: 500 });

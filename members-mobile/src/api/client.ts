@@ -39,6 +39,11 @@ const DEFAULT_ERP_BASE_URL =
   process.env.EXPO_PUBLIC_ERP_BASE_URL ||
   (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined) ||
   "https://delightful-torte-bcca6a.netlify.app";
+
+/** Swimmer photos are stored as full links or as paths on the club server. */
+export function resolveMediaUrl(url: string): string {
+  return url.startsWith("/") ? `${DEFAULT_ERP_BASE_URL}${url}` : url;
+}
 const KEY_ACCESS_TOKEN = "aqa_member_v1_access_token";
 const KEY_REFRESH_TOKEN = "aqa_member_v1_refresh_token";
 const KEY_PROFILE = "aqa_member_v1_profile";

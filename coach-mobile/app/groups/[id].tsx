@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Pressable,
   ActivityIndicator,
   Image,
   ScrollView,
@@ -34,6 +35,8 @@ export default function GroupDetailScreen() {
   const { t, isRtl } = useCoachStore();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [activeTab, setActiveTab] = useState<number>(0);
   const [isViewOnly, setIsViewOnly] = useState(false);
   const [groupInfo, setGroupInfo] = useState<{
@@ -59,6 +62,8 @@ export default function GroupDetailScreen() {
     if (!id) return;
     (async () => {
       try {
+        setLoading(true);
+        setLoadError(false);
         const res = await coachApiClient.getGroupDetail(id);
         const gObj =
           res.group && typeof res.group === "object"
@@ -102,11 +107,26 @@ export default function GroupDetailScreen() {
           ? (res.sessions as Array<Record<string, unknown>>)
           : [];
         setSessions(rawSessions.map(normalizeSession));
+      } catch {
+        // Without this the screen showed default hours as if they were the group's.
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     })();
-  }, [id]);
+  }, [id, reloadKey]);
+
+  if (loadError) {
+    return (
+      <AqaAmbientBackground>
+        <AqaScreenHeader title={t("common.error")} />
+        <Text style={{ color: aqaColors.textPrimary, textAlign: "center", padding: 24 }}>{t("errors.load_failed")}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setReloadKey((k) => k + 1)} hitSlop={12}>
+          <Text style={{ color: aqaColors.accent, fontWeight: "700", textAlign: "center" }}>{t("common.retry")}</Text>
+        </Pressable>
+      </AqaAmbientBackground>
+    );
+  }
 
   if (loading) {
     return (

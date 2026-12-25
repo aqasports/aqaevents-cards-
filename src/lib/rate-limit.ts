@@ -137,3 +137,15 @@ export async function checkAndIncrement(
     return { limited: false };
   }
 }
+
+/** Gives back the attempt counted for a sign-in that succeeded, so only failures add up. */
+export async function refundAttempt(key: string): Promise<void> {
+  try {
+    await prisma.rateLimitBucket.updateMany({
+      where: { key, count: { gt: 0 } },
+      data: { count: { decrement: 1 } },
+    });
+  } catch (err) {
+    logger.warn("Rate limit refund failed:", err);
+  }
+}

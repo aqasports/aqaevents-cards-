@@ -13,6 +13,10 @@
     },
     "android": {
       "package": "com.aqasports.aqa_members",
+      "versionCode": 1,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
         "backgroundColor": "#000000"
@@ -28,6 +32,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#00C8E6"
         }
       ],
@@ -39,6 +44,15 @@
       "apiBaseUrl": "https://delightful-torte-bcca6a.netlify.app",
       "eas": {
         "projectId": "9121a9f2-effe-4576-bbbf-ec431c126d3a"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9121a9f2-effe-4576-bbbf-ec431c126d3a",
+      "requestHeaders": {
+        "expo-channel-name": "production"
       }
     },
     "owner": "aqaaqa123",

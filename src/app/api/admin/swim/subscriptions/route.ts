@@ -15,6 +15,7 @@ import {
 } from "@/lib/swim-subscription";
 import { getMemberPaymentSituation } from "@/lib/swim-groups";
 import { z } from "zod";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    const enriched = members.map((m) => {
+    const enriched = (await withGroupNames(members)).map((m) => {
       // Compute subscription dates on the fly if not stored
       const subStart = m.subscriptionStart
         ? m.subscriptionStart

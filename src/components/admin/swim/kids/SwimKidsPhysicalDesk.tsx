@@ -30,6 +30,8 @@ interface DeskKidRow {
   formula: string;
   duration: string | null;
   groupStatus: string;
+  groupIds?: string[];
+  groupNames?: string | null;
   group: { id: string; name: string; coachName: string | null; schedule: string } | null;
   card: { cardCode: string; publicToken: string; status: string } | null;
   childProfile: KidsChildProfile;
@@ -169,7 +171,7 @@ export function SwimKidsPhysicalDesk() {
         !q ||
         m.fullName.toLowerCase().includes(q) ||
         m.swimId.toLowerCase().includes(q) ||
-        (m.group?.name && m.group.name.toLowerCase().includes(q));
+        (m.groupNames || m.group?.name || "").toLowerCase().includes(q);
       if (!matchSearch) return false;
 
       if (statusFilter === "all") return true;
@@ -489,7 +491,7 @@ export function SwimKidsPhysicalDesk() {
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <span className="text-slate-200 font-medium">{m.group?.name || "-"}</span>
+                        <span className="text-slate-200 font-medium">{m.groupNames || m.group?.name || "-"}</span>
                         {m.group?.coachName && (
                           <span className="block text-[10px] text-slate-500">{m.group.coachName}</span>
                         )}
@@ -615,7 +617,7 @@ export function SwimKidsPhysicalDesk() {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  {activeMember.group?.name || "AQA Kids"} · {t("bilansRecorded", { n: activeMember.totalAssessments })}
+                  {activeMember.groupNames || activeMember.group?.name || "AQA Kids"} · {t("bilansRecorded", { n: activeMember.totalAssessments })}
                 </p>
               </div>
               <div className="flex items-center gap-2">

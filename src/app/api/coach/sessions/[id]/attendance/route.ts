@@ -162,6 +162,14 @@ export async function PUT(
       );
     }
 
+    // Also protects coaches on an older app, which could close a session whose roster failed to load.
+    if (parsed.data.closeSession && parsed.data.records.length === 0) {
+      return NextResponse.json(
+        { error: "La liste des nageurs est vide : la seance ne peut pas etre cloturee.", code: "EMPTY_ATTENDANCE" },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
     const allRecords = parsed.data.records;
     const walkInGuests = allRecords
       .filter((r) => r.memberId.startsWith("guest-"))
@@ -184,9 +192,19 @@ export async function PUT(
     const validMemberIdSet = new Set(existingMembers.map((m) => m.id));
     const validRecords = dbRecords.filter((r) => validMemberIdSet.has(r.memberId));
 
-    const quickEvolutions = (parsed.data.quickEvolutions || []).filter((e) =>
-      validMemberIdSet.has(e.memberId)
-    );
+    // A queued save that is sent again must not add the evaluation (and its distance) a second time.
+    const batchId = parsed.data.clientMutationId;
+    const reviewKey = (memberId: string) => (batchId ? `${batchId}-${memberId}` : null);
+    const candidates = (parsed.data.quickEvolutions || []).filter((e) => validMemberIdSet.has(e.memberId));
+    const saved =
+      batchId && candidates.length > 0
+        ? await prisma.swimTechReview.findMany({
+            where: { clientMutationId: { in: candidates.map((e) => `${batchId}-${e.memberId}`) } },
+            select: { clientMutationId: true },
+          })
+        : [];
+    const savedKeys = new Set(saved.map((r) => r.clientMutationId));
+    const quickEvolutions = candidates.filter((e) => !savedKeys.has(reviewKey(e.memberId)));
 
     // Fetch existing reviews for quickEvolutions members to carry forward stored records & bars
     const evoMemberIds = Array.from(new Set(quickEvolutions.map((e) => e.memberId)));
@@ -301,26 +319,32 @@ export async function PUT(
 
     // Perform upsert inside a single transaction
     await prisma.$transaction(async (tx) => {
-      for (const rec of validRecords) {
-        const finalNote = rec.note ?? rec.notes ?? null;
-        await tx.swimAttendance.upsert({
-          where: {
-            sessionId_memberId: {
-              sessionId,
-              memberId: rec.memberId,
-            },
-          },
-          create: {
+      // New rows go in one query; only rows already saved are rewritten one by one.
+      const already = new Set(
+        (await tx.swimAttendance.findMany({ where: { sessionId }, select: { memberId: true } })).map((a) => a.memberId)
+      );
+      const rows = new Map(validRecords.map((r) => [r.memberId, r]));
+      const fresh = [...rows.values()].filter((r) => !already.has(r.memberId));
+      if (fresh.length > 0) {
+        await tx.swimAttendance.createMany({
+          data: fresh.map((rec) => ({
             sessionId,
             memberId: rec.memberId,
             status: rec.status,
             method: rec.method || "manual",
             isGuest: rec.isGuest,
-            note: finalNote,
+            note: rec.note ?? rec.notes ?? null,
             clientMutationId: rec.clientMutationId || null,
             markedByCoachId: coach.id,
-          },
-          update: {
+          })),
+        });
+      }
+
+      for (const rec of [...rows.values()].filter((r) => already.has(r.memberId))) {
+        const finalNote = rec.note ?? rec.notes ?? null;
+        await tx.swimAttendance.update({
+          where: { sessionId_memberId: { sessionId, memberId: rec.memberId } },
+          data: {
             status: rec.status,
             method: rec.method || "manual",
             isGuest: rec.isGuest,
@@ -445,6 +469,7 @@ export async function PUT(
             memberId: evo.memberId,
             coachId: coach.id,
             sessionId,
+            clientMutationId: reviewKey(evo.memberId),
             kind: "observation",
             skills: skillsPayload,
             strengths: observation || wordFromCoach || null,
@@ -466,7 +491,7 @@ export async function PUT(
           },
         });
       }
-    });
+    }, { maxWait: 10_000, timeout: 30_000 });
 
     if (parsed.data.sessionRating) {
       await logAdminAction(

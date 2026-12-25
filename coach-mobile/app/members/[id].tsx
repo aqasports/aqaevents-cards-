@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Pressable,
   ActivityIndicator,
   Image,
   ScrollView,
@@ -49,12 +50,14 @@ export default function SwimmerProfileDossierScreen() {
 
   const [loading, setLoading] = useState(true);
   const [member, setMember] = useState<SwimMemberSummary | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [reviews, setReviews] = useState<ReviewHistoryItem[]>([]);
 
   useEffect(() => {
     if (!id) return;
     (async () => {
       try {
+        setLoading(true);
         const res = await coachApiClient.getMemberProfile(id);
         const mRaw =
           res.member && typeof res.member === "object"
@@ -116,7 +119,23 @@ export default function SwimmerProfileDossierScreen() {
         setLoading(false);
       }
     })();
-  }, [bootstrap?.swimmers, id]);
+  }, [bootstrap?.swimmers, id, reloadKey]);
+
+  if (!loading && !member) {
+    return (
+      <AqaAmbientBackground>
+        <AqaScreenHeader title={t("common.error")} />
+        <View style={styles.center}>
+          <Text style={{ color: aqaColors.textPrimary, textAlign: "center", paddingHorizontal: 24 }}>
+            {t("errors.load_failed")}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => setReloadKey((k) => k + 1)} hitSlop={12}>
+            <Text style={{ color: aqaColors.accent, fontWeight: "700", marginTop: 16 }}>{t("common.retry")}</Text>
+          </Pressable>
+        </View>
+      </AqaAmbientBackground>
+    );
+  }
 
   if (loading || !member) {
     return (

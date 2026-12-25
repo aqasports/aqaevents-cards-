@@ -13,6 +13,7 @@ import {
   setLastSwimBackupInfo,
   LastBackupInfo,
 } from "@/lib/swim-backup";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -99,7 +100,7 @@ export async function GET(request: NextRequest) {
         orderBy: { createdAt: "desc" },
       });
 
-      const csv = convertSwimDataToCsv("members", members);
+      const csv = convertSwimDataToCsv("members", await withGroupNames(members));
       const filename = `aqa-swimmers-${new Date().toISOString().slice(0, 10)}.csv`;
 
       await logAdminAction(

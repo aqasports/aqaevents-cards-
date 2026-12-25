@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { logger } from "@/lib/logger";
-import { SwimCallStatus } from "@/lib/swim-calls";
-import { getStoredCallRecords, saveStoredCallRecords } from "@/lib/swim-calls-server";
+import { SwimCallRecord, SwimCallStatus } from "@/lib/swim-calls";
+import { updateCallRecords } from "@/lib/swim-calls-server";
 import { logAdminAction } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
@@ -20,29 +20,28 @@ export async function PATCH(
     const body = await request.json();
     const { status, callbackDate, observation, reinscriptionIntent } = body;
 
-    const records = await getStoredCallRecords();
-    const record = records[id];
+    let record: SwimCallRecord | undefined;
+    await updateCallRecords((records) => {
+      record = records[id];
+      if (!record) return false;
 
+      if (status) {
+        record.status = status as SwimCallStatus;
+      }
+      if (callbackDate !== undefined) {
+        record.callbackDate = callbackDate || null;
+      }
+      if (observation) {
+        record.lastObservation = observation;
+      }
+      if (reinscriptionIntent) {
+        record.reinscriptionIntent = reinscriptionIntent;
+      }
+      record.updatedAt = new Date().toISOString();
+    });
     if (!record) {
       return NextResponse.json({ error: "Call record not found" }, { status: 404 });
     }
-
-    if (status) {
-      record.status = status as SwimCallStatus;
-    }
-    if (callbackDate !== undefined) {
-      record.callbackDate = callbackDate || null;
-    }
-    if (observation) {
-      record.lastObservation = observation;
-    }
-    if (reinscriptionIntent) {
-      record.reinscriptionIntent = reinscriptionIntent;
-    }
-    record.updatedAt = new Date().toISOString();
-
-    records[id] = record;
-    await saveStoredCallRecords(records);
 
     await logAdminAction(
       session.user?.id || null,
@@ -68,12 +67,13 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const records = await getStoredCallRecords();
-    if (records[id]) {
-      const name = records[id].fullName;
+    let name: string | null = null;
+    await updateCallRecords((records) => {
+      if (!records[id]) return false;
+      name = records[id].fullName;
       delete records[id];
-      await saveStoredCallRecords(records);
-
+    });
+    if (name !== null) {
       await logAdminAction(
         session.user?.id || null,
         "SWIM_CALL_REMOVED",

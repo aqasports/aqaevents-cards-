@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 
 const { db, rateLimit } = vi.hoisted(() => ({
   db: {
-    swimMember: { findFirst: vi.fn(), update: vi.fn() },
+    swimMember: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     swimGroup: { findMany: vi.fn(), findUnique: vi.fn() },
     swimGroupChangeRequest: { findMany: vi.fn(), count: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     swimLead: { create: vi.fn() },
@@ -61,6 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   rateLimit.mockResolvedValue({ limited: false });
   db.swimMember.findFirst.mockResolvedValue(memberRow);
+  db.swimMember.findMany.mockResolvedValue([]);
   db.swimGroup.findMany.mockResolvedValue([
     group("grp_a", "Kids Dauphins"),
     group("grp_b", "Kids Requins", { _count: { swimmers: 10 } }),
@@ -108,6 +109,13 @@ describe("GET /api/members/swimmers/[id]/groups", () => {
     expect(body.options.map((g: { id: string }) => g.id)).toEqual(["grp_b"]);
     expect(body.options[0].placesLeft).toBe(0);
     expect(JSON.stringify(body)).not.toContain("DEBT");
+  });
+
+  it("takes swimmers holding a group as their second one off the places left", async () => {
+    const before = await (await getGroups(req("/api/members/swimmers/mem_1/groups"), swimmer())).json();
+    db.swimMember.findMany.mockResolvedValueOnce([{ groupId: "grp_x", notes: "[GROUPS:grp_x,grp_a]" }]);
+    const after = await (await getGroups(req("/api/members/swimmers/mem_1/groups"), swimmer())).json();
+    expect(after.current[0].placesLeft).toBe(before.current[0].placesLeft - 1);
   });
 });
 

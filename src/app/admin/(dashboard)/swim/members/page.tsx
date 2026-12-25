@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { PageHeader, Badge, Button, Input, Card } from "@/components/admin/ui";
-import { getSwimLevelLabel, isMemberPoolPaid } from "@/lib/swim-groups";
+import { getSwimLevelLabel, isMemberPoolPaid, combinedGroup } from "@/lib/swim-groups";
 import { HommeRosterImportModal } from "@/components/admin/swim/HommeRosterImportModal";
 
 interface SwimMember {
@@ -42,6 +42,8 @@ interface SwimMember {
     active?: boolean;
   } | null;
   effectivelyUnassigned?: boolean;
+  groupId?: string | null;
+  groupNames?: string | null;
   card: {
     id: string;
     cardCode: string;
@@ -64,7 +66,7 @@ interface SwimGroup {
   category: string;
   level: string;
   coachName: string | null;
-  schedule?: string;
+  schedule: string;
   active: boolean;
   isSolid?: boolean;
 }
@@ -214,7 +216,7 @@ export default function SwimMembersPage() {
     if (!member.phone) return null;
     const cleanPhone = member.phone.replace(/[^0-9]/g, "");
     const formattedPhone = cleanPhone.startsWith("0") ? `213${cleanPhone.slice(1)}` : cleanPhone;
-    const effectiveGrp = member.effectiveGroup || (!member.effectivelyUnassigned && member.group?.active ? member.group : null);
+    const effectiveGrp = combinedGroup(member, groups);
     const groupText = effectiveGrp ? `${effectiveGrp.name} (${effectiveGrp.schedule})` : "En attente d'affectation";
     const coachText = effectiveGrp?.coachName ? `Coach: ${effectiveGrp.coachName}` : "";
     const portalUrl = `https://aqasports.com/swim/profile/${member.swimId}`;
@@ -251,7 +253,7 @@ export default function SwimMembersPage() {
     ];
 
     const rows = filteredMembers.map((m) => {
-      const effectiveGrp = m.effectiveGroup || (!m.effectivelyUnassigned && m.group?.active ? m.group : null);
+      const effectiveGrp = combinedGroup(m, groups);
       return [
         m.swimId,
         `"${m.fullName.replace(/"/g, '""')}"`,
@@ -409,7 +411,7 @@ export default function SwimMembersPage() {
                 </tr>
               ) : (
                 filteredMembers.map((m) => {
-                  const effectiveGrp = m.effectiveGroup || (!m.effectivelyUnassigned && m.group?.active ? m.group : null);
+                  const effectiveGrp = combinedGroup(m, groups);
                   const isArchived = m.effectivelyUnassigned || (m.group && !m.group.active);
 
                   return (

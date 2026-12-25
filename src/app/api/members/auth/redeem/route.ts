@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { checkAndIncrement, getClientIp } from "@/lib/rate-limit";
+import { checkAndIncrement, getClientIp, refundAttempt } from "@/lib/rate-limit";
 import { memberRedeemRequestSchema, normalizeMemberPhone } from "@/lib/member-contract";
 import {
   buildMemberAccountProfile,
@@ -24,7 +24,10 @@ export const dynamic = "force-dynamic";
  * Steps are ordered so a retry after a phone-side timeout succeeds instead of failing.
  */
 export async function POST(request: NextRequest) {
-  const { limited } = await checkAndIncrement(`member_redeem:${getClientIp(request)}`, {
+  // Counted before the check so parallel guesses all count, and given back on success: families
+  // sharing the club Wi-Fi only use up the limit with wrong codes.
+  const limitKey = `member_redeem:${getClientIp(request)}`;
+  const { limited } = await checkAndIncrement(limitKey, {
     windowMs: 15 * 60_000,
     max: 10,
   });
@@ -70,6 +73,7 @@ export async function POST(request: NextRequest) {
         deviceLabel: parsed.data.deviceLabel,
         appVersion: parsed.data.appVersion,
       }),
+      refundAttempt(limitKey),
     ]);
 
     return memberJson({

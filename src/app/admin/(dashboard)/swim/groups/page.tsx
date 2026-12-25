@@ -87,6 +87,7 @@ interface SwimMemberSearch {
   formula: string;
   effectivelyUnassigned?: boolean;
   group: { active: boolean; name: string; id: string } | null;
+  groupNames?: string | null;
 }
 
 export type SwimGroupSortOption =
@@ -918,7 +919,7 @@ export default function SwimGroupsPage() {
                           </Link>
                           {isTransfer && (
                             <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-950/70 text-amber-300 border border-amber-800/40">
-                              Actuel: {m.group?.name}
+                              Actuel: {m.groupNames || m.group?.name}
                             </span>
                           )}
                         </div>

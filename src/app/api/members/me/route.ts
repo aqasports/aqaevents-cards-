@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { latestFamilyNewsAt } from "@/lib/swim-news";
-import { coachThreadsEnabled } from "@/lib/member-chat";
+import { coachThreadsEnabled, swimmerGroupIds } from "@/lib/member-chat";
 import {
   buildMemberAccountProfile,
   memberAccountProfileSelect,
@@ -54,24 +54,27 @@ export async function GET(request: NextRequest) {
         take: 30,
         select: { audience: true, audienceValue: true, publishedAt: true },
       }),
-      // Chat dot: group threads of the swimmers' primary groups, and their family-coach threads.
+      // Chat dot: group threads (narrowed below to the swimmers' groups, second ones included, which
+      // are only in notes) and their family-coach threads. There is one thread per group, a few dozen.
       prisma.chatThread.findMany({
         where: {
           lastMessageAt: { not: null },
           OR: [
-            { kind: "group", group: { swimmers: { some: linkedToMe } } },
+            { kind: "group" },
             ...(coachThreadsEnabled() ? [{ kind: "direct", member: linkedToMe }] : []),
           ],
         },
         orderBy: { lastMessageAt: "desc" },
-        take: 50,
-        select: { lastMessageAt: true, reads: { where: { accountId: auth.accountId }, select: { lastReadAt: true } } },
+        take: 200,
+        select: { kind: true, groupId: true, lastMessageAt: true, reads: { where: { accountId: auth.accountId }, select: { lastReadAt: true } } },
       }),
     ]);
     if (!account) return memberError("UNAUTHORIZED", 401);
     if (!account.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
 
+    const myGroupIds = new Set(account.links.flatMap((l) => swimmerGroupIds(l.member)));
     const chatUnread = activeThreads.some((t) => {
+      if (t.kind === "group" && !myGroupIds.has(t.groupId ?? "")) return false;
       const lastRead = t.reads[0]?.lastReadAt;
       return Boolean(t.lastMessageAt && (!lastRead || t.lastMessageAt > lastRead));
     });

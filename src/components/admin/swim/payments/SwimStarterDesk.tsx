@@ -40,6 +40,8 @@ export interface StarterMemberRow {
   notes?: string | null;
   payments?: Array<{ id?: string; amount?: number; notes?: string | null; paidAt?: Date | string }>;
   groups?: Array<{ id: string; active?: boolean }>;
+  groupIds?: string[];
+  groupNames?: string | null;
   group?: {
     id: string;
     name: string;
@@ -196,7 +198,7 @@ export function SwimStarterDesk({ members, onRecordPayment, onRequestMissingPhon
       amount: m.debt > 0 ? m.debt : m.effectivePriceDA,
       subscriptionEnd: m.subEnd,
       nextMonthLabel: nextMonthInfo.monthLabel,
-      groupName: m.group?.name || null,
+      groupName: m.groupNames || m.group?.name || null,
       paymentOption: "both",
       locale,
     });
@@ -436,7 +438,7 @@ export function SwimStarterDesk({ members, onRecordPayment, onRequestMissingPhon
                   <td className="px-3 py-2.5">
                     {m.group ? (
                       <div>
-                        <span className="font-semibold text-slate-200">{m.group.name}</span>
+                        <span className="font-semibold text-slate-200">{m.groupNames || m.group.name}</span>
                         {m.group.schedule && (
                           <div className="text-[10px] text-slate-400 truncate max-w-[150px]" title={m.group.schedule}>
                             {m.group.schedule}

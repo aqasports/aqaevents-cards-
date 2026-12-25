@@ -50,6 +50,8 @@ export interface PaymentRequestMemberRow {
   effectivelyUnassigned?: boolean;
   notes?: string | null;
   payments?: Array<{ id?: string; amount?: number; notes?: string | null; paidAt?: Date | string }>;
+  groupIds?: string[];
+  groupNames?: string | null;
   group?: {
     id: string;
     name: string;
@@ -303,19 +305,23 @@ export function SwimPaymentRequestsDesk({
       locale === "ar" ? "بدون فوج" : locale === "fr" ? "Sans groupe" : "Unassigned";
 
     eligibleMembers.forEach((m) => {
-      const gId = m.group?.id || "unassigned";
-      const existing = map.get(gId);
-      if (existing) {
-        existing.members.push(m);
-      } else {
-        map.set(gId, {
-          id: gId,
-          name: m.group?.name || unassignedLabel,
-          coachName: m.group?.coachName,
-          schedule: m.group?.schedule,
-          members: [m],
-        });
-      }
+      // A swimmer with several groups is listed under each of them.
+      const known = (m.groupIds ?? []).filter((id) => map.has(id));
+      const ids = known.length > 0 ? known : [m.group?.id || "unassigned"];
+      ids.forEach((gId) => {
+        const existing = map.get(gId);
+        if (existing) {
+          existing.members.push(m);
+        } else {
+          map.set(gId, {
+            id: gId,
+            name: m.group?.name || unassignedLabel,
+            coachName: m.group?.coachName,
+            schedule: m.group?.schedule,
+            members: [m],
+          });
+        }
+      });
     });
 
     return Array.from(map.values()).filter((g) => g.members.length > 0);
@@ -372,7 +378,7 @@ export function SwimPaymentRequestsDesk({
         (m.displayPhone && m.displayPhone.toLowerCase().includes(q)) ||
         m.swimId.toLowerCase().includes(q) ||
         (m.formula && m.formula.toLowerCase().includes(q)) ||
-        (m.group?.name && m.group.name.toLowerCase().includes(q));
+        (m.groupNames || m.group?.name || "").toLowerCase().includes(q);
 
       if (!matchSearch) return false;
 
@@ -384,8 +390,8 @@ export function SwimPaymentRequestsDesk({
       if (statusFilter === "sent" && !m.parsedSent) return false;
 
       if (selectedGroupFilter !== "all") {
-        const gId = m.group?.id || "unassigned";
-        if (gId !== selectedGroupFilter) return false;
+        const ids = m.groupIds?.length ? m.groupIds : [m.group?.id || "unassigned"];
+        if (!ids.includes(selectedGroupFilter)) return false;
       }
 
       return true;
@@ -467,7 +473,7 @@ export function SwimPaymentRequestsDesk({
       amount: m.amountDue,
       subscriptionEnd: m.subEnd,
       nextMonthLabel: nextMonthInfo.monthLabel,
-      groupName: m.group?.name || null,
+      groupName: m.groupNames || m.group?.name || null,
       paymentOption: opt,
       baridimobRip,
       locale: msgLocale,
@@ -514,7 +520,7 @@ export function SwimPaymentRequestsDesk({
       amount: amountDue,
       subscriptionEnd: modalMember.subEnd,
       nextMonthLabel: nextMonthInfo.monthLabel,
-      groupName: modalMember.group?.name || null,
+      groupName: modalMember.groupNames || modalMember.group?.name || null,
       paymentOption: modalOption,
       baridimobRip,
       locale: msgLocale,
@@ -607,7 +613,7 @@ export function SwimPaymentRequestsDesk({
       amount: amountDue,
       subscriptionEnd: modalMember.subEnd,
       nextMonthLabel: nextMonthInfo.monthLabel,
-      groupName: modalMember.group?.name || null,
+      groupName: modalMember.groupNames || modalMember.group?.name || null,
       paymentOption: modalOption,
       baridimobRip,
       locale: msgLocale,
@@ -1054,8 +1060,8 @@ export function SwimPaymentRequestsDesk({
                       </Link>
                       <div className="text-[10px] text-slate-400 font-mono">{m.swimId}</div>
                       {m.group && (
-                        <div className="text-[10px] text-cyan-400/80 truncate max-w-[160px]" title={m.group.name}>
-                          {m.group.name}
+                        <div className="text-[10px] text-cyan-400/80 truncate max-w-[160px]" title={m.groupNames || m.group.name}>
+                          {m.groupNames || m.group.name}
                         </div>
                       )}
                     </td>

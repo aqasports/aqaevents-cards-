@@ -41,6 +41,7 @@ import type {
 } from "../../src/contract";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { findScannedSwimmer, hasEvaluationChange, serverMessageKey } from "../../src/contract/rules";
 
 const T = AqaTokens;
 // The camera reports the same card many times per second; ignore repeats inside this window.
@@ -51,6 +52,7 @@ interface SwimmerSessionState {
   swimId: string;
   name: string;
   cardCode?: string | null;
+  publicToken?: string | null;
   level?: string | null;
   status: AttendanceStatus;
   method: AttendanceMethod;
@@ -84,6 +86,10 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const insets = useSafeAreaInsets();
   const lastQrScanRef = useRef<{ code: string; at: number } | null>(null);
+  // Rows as first loaded, so that only what the coach changed becomes an evaluation.
+  const loadedRef = useRef(new Map<string, SwimmerSessionState>());
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -142,6 +148,8 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
     if (!id) return;
     (async () => {
       try {
+        setLoading(true);
+        setLoadError(false);
         const detail = await coachApiClient.getSessionDetail(id);
         const sessObj =
           detail.session && typeof detail.session === "object"
@@ -213,6 +221,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
             swimId: String(m.swimId || ""),
             name: String(m.fullName || m.name || "Nageur"),
             cardCode: typeof m.cardCode === "string" ? m.cardCode : null,
+            publicToken: typeof m.publicToken === "string" ? m.publicToken : null,
             level:
               typeof m.badgeLabel === "string"
                 ? m.badgeLabel
@@ -243,6 +252,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
         });
 
         setRows(parsedRows);
+        loadedRef.current = new Map(parsedRows.map((r) => [r.memberId, r]));
         const firstPresent = parsedRows.find((r) => r.status === "present");
         setSelectedBilanMemberId(
           firstPresent?.memberId ?? parsedRows[0]?.memberId ?? null
@@ -282,11 +292,13 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
             setSummary(existingRating.summary);
           }
         }
+      } catch {
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     })();
-  }, [id]);
+  }, [id, reloadKey]);
 
   const updateRow = (
     memberId: string,
@@ -315,12 +327,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
     const last = lastQrScanRef.current;
     if (last && last.code === code && now - last.at < QR_REPEAT_IGNORE_MS) return;
     lastQrScanRef.current = { code, at: now };
-    const matched = rows.find(
-      (r) =>
-        (r.cardCode && r.cardCode.toLowerCase() === code) ||
-        (r.swimId && r.swimId.toLowerCase() === code) ||
-        r.memberId.toLowerCase() === code
-    );
+    const matched = findScannedSwimmer(rows, data);
     if (matched) {
       updateRow(matched.memberId, (r) => ({
         ...r,
@@ -339,40 +346,39 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
     if (selectedClubSwimmerId) {
       const found = clubSwimmers.find((c) => c.id === selectedClubSwimmerId);
       if (found && !rows.some((r) => r.memberId === found.id)) {
-        setRows((prev) => [
-          ...prev,
-          {
-            memberId: found.id,
-            swimId: "",
-            name: found.fullName,
-            level: found.level || "Club",
-            status: "present",
-            method: "manual",
-            isGuest: true,
-            isNewClient: false,
-            bars: {
-              basics: 0,
-              crawl: 0,
-              backstroke: 0,
-              breaststroke: 0,
-              butterfly: 0,
-            },
-            lastTouchedBar: "basics",
-            showAllBars: false,
-            storedTotalDistanceMeters: 0,
-            sessionVolumeMeters: "",
-            observation: "",
-            record50m: "",
-            recordApnea: "",
-            recordsUnlocked: false,
-            weightKg: "",
-            heightCm: "",
-            badgeKey: null,
-            badgeLabel: null,
-            honorRequestType: null,
-            wordFromCoach: "",
+        const added: SwimmerSessionState = {
+          memberId: found.id,
+          swimId: "",
+          name: found.fullName,
+          level: found.level || "Club",
+          status: "present",
+          method: "manual",
+          isGuest: true,
+          isNewClient: false,
+          bars: {
+            basics: 0,
+            crawl: 0,
+            backstroke: 0,
+            breaststroke: 0,
+            butterfly: 0,
           },
-        ]);
+          lastTouchedBar: "basics",
+          showAllBars: false,
+          storedTotalDistanceMeters: 0,
+          sessionVolumeMeters: "",
+          observation: "",
+          record50m: "",
+          recordApnea: "",
+          recordsUnlocked: false,
+          weightKg: "",
+          heightCm: "",
+          badgeKey: null,
+          badgeLabel: null,
+          honorRequestType: null,
+          wordFromCoach: "",
+        };
+        loadedRef.current.set(added.memberId, added);
+        setRows((prev) => [...prev, added]);
       }
       setSelectedClubSwimmerId(null);
       setGuestModalOpen(false);
@@ -422,6 +428,10 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
   // Closing a session is final on the server, so confirm with the counts first.
   const confirmCloseSession = () => {
     if (!id || saving || isViewOnly) return;
+    if (rows.length === 0) {
+      Alert.alert(t("common.error"), t("errors.empty_attendance"));
+      return;
+    }
     const present = rows.filter((r) => r.status === "present").length;
     Alert.alert(
       t("attendance.confirm_close_title"),
@@ -441,7 +451,11 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
     setSaving(true);
     try {
       const presentRealSwimmers = rows.filter(
-        (r) => r.status === "present" && !r.memberId.startsWith("guest-")
+        (r) => {
+          if (r.status !== "present" || r.memberId.startsWith("guest-")) return false;
+          const loaded = loadedRef.current.get(r.memberId);
+          return !loaded || hasEvaluationChange(r, loaded);
+        }
       );
 
       const quickEvolutions = presentRealSwimmers.map((r) => {
@@ -507,9 +521,10 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
       );
       router.back();
     } catch (err) {
+      const key = serverMessageKey((err as { code?: unknown }).code);
       Alert.alert(
         t("common.error"),
-        err instanceof Error ? err.message : t("common.error")
+        key ? t(key) : err instanceof Error ? err.message : t("common.error")
       );
     } finally {
       setSaving(false);
@@ -521,6 +536,25 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
       <AqaAmbientBackground>
         <View style={styles.center}>
           <ActivityIndicator size="large" color={aqaColors.accent} />
+        </View>
+      </AqaAmbientBackground>
+    );
+  }
+
+  if (loadError) {
+    // Never show an empty roster after a failed load: it could be closed as a held session.
+    return (
+      <AqaAmbientBackground>
+        <View style={styles.center}>
+          <Text style={{ color: aqaColors.textPrimary, textAlign: "center", marginBottom: 16, paddingHorizontal: 24 }}>
+            {t("errors.load_failed")}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => setReloadKey((k) => k + 1)} hitSlop={12}>
+            <Text style={{ color: aqaColors.accent, fontWeight: "700", marginBottom: 20 }}>{t("common.retry")}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={12}>
+            <Text style={{ color: aqaColors.textPrimary }}>{t("common.cancel")}</Text>
+          </Pressable>
         </View>
       </AqaAmbientBackground>
     );
@@ -1431,7 +1465,10 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
                   {t("attendance.pick_club_swimmer")}
                 </Text>
                 <ScrollView style={{ marginTop: 6 }} accessibilityRole="radiogroup">
-                  {clubSwimmers.slice(0, 25).map((cs) => {
+                  {clubSwimmers
+                    .filter((cs) => cs.fullName.toLowerCase().includes(guestNameInput.trim().toLowerCase()))
+                    .slice(0, 25)
+                    .map((cs) => {
                     const selected = selectedClubSwimmerId === cs.id;
                     return (
                       <Pressable

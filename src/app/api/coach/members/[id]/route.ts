@@ -24,6 +24,7 @@ import {
   getNewClientSwimmerIds,
 } from "@/lib/swim-coach-notifications";
 import { logger } from "@/lib/logger";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -180,7 +181,7 @@ export async function GET(
           duration: member.duration,
           cardCode: member.card?.cardCode ?? null,
           groupId: member.group?.id ?? member.groupId ?? null,
-          groupName: member.group?.name ?? "Non assigne",
+          groupName: (await withGroupNames([member]))[0].groupNames ?? "Non assigne",
           subscriptionStart: member.subscriptionStart,
           subscriptionEnd: member.subscriptionEnd,
           paymentStatus: member.paymentStatus,

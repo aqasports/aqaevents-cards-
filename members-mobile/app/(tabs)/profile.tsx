@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   Alert,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -20,6 +21,7 @@ import {
   AqaScreenTitle,
   LanguageSwitcherPill,
 } from "../../src/components/AqaUi";
+import { resolveMediaUrl } from "../../src/api/client";
 import { useMemberStore } from "../../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
@@ -100,6 +102,13 @@ export default function ProfileScreen() {
                     ]}
                   >
                     {active ? <View style={styles.activeBar} /> : null}
+                    {swimmer.photoUrl ? (
+                      <Image
+                        source={{ uri: resolveMediaUrl(swimmer.photoUrl) }}
+                        style={styles.photo}
+                        accessibilityIgnoresInvertColors
+                      />
+                    ) : null}
                     <View style={{ flex: 1 }}>
                       <Text style={styles.swimmerName} numberOfLines={1}>
                         {swimmer.fullName}
@@ -228,6 +237,12 @@ const styles = StyleSheet.create({
   list: {
     marginTop: AqaTokens.spacing.sm,
     gap: AqaTokens.touch.gap,
+  },
+  photo: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: aqaColors.surface,
   },
   swimmerRow: {
     flexDirection: "row",

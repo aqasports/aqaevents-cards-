@@ -9,3 +9,13 @@ web-build/
 *.mobileprovision
 *.orig.*
 .env.local
+
+# Signing keys, Firebase settings and native build output: never commit (the repo is public).
+*.keystore
+credentials.json
+google-services.json
+GoogleService-Info.plist
+android/
+ios/
+*.apk
+*.aab

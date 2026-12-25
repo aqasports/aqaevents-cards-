@@ -233,6 +233,8 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     coachApiClient.onUnauthorized = () => {
+      // The next coach on this phone must not see the cached swimmers.
+      void AsyncStorage.removeItem(BOOTSTRAP_CACHE_KEY);
       setUser(null);
       setBootstrap(null);
       resetChat();
@@ -259,11 +261,13 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         setLocalRemindersEnabledState(remPref !== "false");
 
         let sessionReminderOn = true;
+        let pushOn = true;
         if (rawNotify) {
           try {
             const parsed = JSON.parse(rawNotify) as Partial<CoachNotificationSettings>;
             setNotifySettings({ ...DEFAULT_NOTIFY_SETTINGS, ...parsed });
             sessionReminderOn = parsed.notifySessionReminder !== false;
+            pushOn = parsed.isAuthorized !== false;
           } catch {
             // Keep default settings
           }
@@ -285,7 +289,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
           }
           await reloadQueues();
           void refreshWorkspace();
-          void registerCoachPushNotifications();
+          if (pushOn) void registerCoachPushNotifications();
         }
       } finally {
         setIsBooting(false);
@@ -351,6 +355,9 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
 
   const updateNotifySettings = useCallback(
     async (patch: Partial<CoachNotificationSettings>) => {
+      // The server pushes to whatever token it holds, so the main switch has to remove it.
+      if (patch.isAuthorized === false) void coachApiClient.registerPushToken(null).catch(() => {});
+      if (patch.isAuthorized === true) void registerCoachPushNotifications();
       setNotifySettings((prev) => {
         const next = { ...prev, ...patch };
         void AsyncStorage.setItem(NOTIFY_SETTINGS_KEY, JSON.stringify(next));
@@ -440,9 +447,9 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       const loggedIn = await coachApiClient.login({ email, password });
       setUser(loggedIn);
       await refreshWorkspace();
-      void registerCoachPushNotifications();
+      if (notifySettings.isAuthorized) void registerCoachPushNotifications();
     },
-    [refreshWorkspace]
+    [refreshWorkspace, notifySettings.isAuthorized]
   );
 
   const signOut = useCallback(async () => {

@@ -27,6 +27,7 @@ import { SwimFinanceGoalsTab } from "./SwimFinanceGoalsTab";
 import { SwimFinanceMembersTab } from "./SwimFinanceMembersTab";
 import { SwimFinanceStatementTab } from "./SwimFinanceStatementTab";
 import { financeLang, makeFinanceT } from "./swim-finance-labels";
+import { createVersionedSaver } from "@/lib/versioned-save";
 
 interface SwimFinanceDeskProps {
   members?: FinanceMemberInput[];
@@ -63,9 +64,18 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const [saver] = useState(() => createVersionedSaver("/api/admin/swim/finance"));
+  const [reloadKey, setReloadKey] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+
   useEffect(() => {
     if (propMembers !== undefined) setMembers(propMembers);
   }, [propMembers]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3200);
+  }, []);
 
   // One fetch on mount: ledger, coaches, invoices, bordereaux, equipment sales (members when the parent has none).
   useEffect(() => {
@@ -73,7 +83,9 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
     fetch(`/api/admin/swim/finance${needMembers ? "?includeMembers=true" : ""}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        setLoadFailed(!data);
         if (!data) return;
+        saver.setVersion(data.ledgerVersion ?? null);
         if (data.ledger) setLedger(data.ledger);
         if (Array.isArray(data.coaches)) setCoaches(data.coaches);
         if (Array.isArray(data.invoices)) setInvoices(data.invoices);
@@ -82,13 +94,8 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
         if (Array.isArray(data.equipmentSales)) setEquipmentSales(data.equipmentSales);
         if (needMembers && Array.isArray(data.members)) setMembers(data.members);
       })
-      .catch(() => {});
-  }, [propMembers, props.needGroups]);
-
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3200);
-  }, []);
+      .catch(() => setLoadFailed(true));
+  }, [propMembers, props.needGroups, saver, reloadKey]);
 
   const persistLedgerUpdate = useCallback(
     async (partial: Partial<SwimFinanceLedgerState>) => {
@@ -102,23 +109,24 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
           ? "Save failed, the change was not recorded"
           : "Enregistrement echoue, la modification n'a pas ete prise en compte";
       try {
-        const res = await fetch("/api/admin/swim/finance", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(partial),
-        });
-        if (!res.ok) {
-          setLedger(previousLedger);
-          showToast(failNotice);
-        }
-      } catch {
+        const result = await saver.save(partial as Record<string, unknown>);
+        if (result === "saved") return;
         setLedger(previousLedger);
-        showToast(failNotice);
+        if (result === "failed") return showToast(failNotice);
+        // Someone else saved first: show their copy so this change can be made again on top of it.
+        setReloadKey((k) => k + 1);
+        showToast(
+          lang === "ar"
+            ? "تغيرت البيانات من جهاز آخر، لم يحفظ التغيير. اعد ادخاله"
+            : lang === "en"
+            ? "Changed elsewhere, so this was not saved. Please redo it"
+            : "Modifie ailleurs, rien n'a ete enregistre. Veuillez refaire la saisie"
+        );
       } finally {
         setSaving(false);
       }
     },
-    [ledger, showToast, lang]
+    [ledger, showToast, lang, saver]
   );
 
   const inputs: DeptInputs = useMemo(
@@ -195,6 +203,15 @@ function SwimFinanceDeskInner(props: { locale: string; propMembers?: FinanceMemb
 
   return (
     <div className="space-y-6" dir={isRtl ? "rtl" : "ltr"}>
+      {loadFailed && (
+        <div role="alert" className="rounded-2xl border border-rose-500/40 bg-rose-950/90 p-4 text-sm font-semibold text-rose-200">
+          {lang === "ar"
+            ? "تعذر تحميل البيانات المالية. الارقام المعروضة غير صحيحة، اعد تحميل الصفحة."
+            : lang === "en"
+            ? "The finance data could not be loaded. The figures shown are not real: reload the page."
+            : "Les donnees financieres n'ont pas pu etre chargees. Les chiffres affiches sont faux : rechargez la page."}
+        </div>
+      )}
       <div className="rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-slate-900 via-slate-900/95 to-sky-950/30 p-5 space-y-4 print:hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>

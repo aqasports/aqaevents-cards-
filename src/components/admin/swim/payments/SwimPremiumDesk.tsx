@@ -36,6 +36,8 @@ export interface PremiumMemberRow {
   isAssigned?: boolean;
   effectivelyUnassigned?: boolean;
   groups?: Array<{ id: string; active?: boolean }>;
+  groupIds?: string[];
+  groupNames?: string | null;
   group?: {
     id: string;
     name: string;
@@ -498,7 +500,7 @@ export function SwimPremiumDesk({ members, onReload }: SwimPremiumDeskProps) {
                     <div className="text-[10px] text-slate-500">{m.phone}</div>
                     {m.group && (
                       <div className="text-[10px] text-cyan-400/80 mt-0.5 truncate max-w-[160px]">
-                        {m.group.name}
+                        {m.groupNames || m.group.name}
                       </div>
                     )}
                   </td>

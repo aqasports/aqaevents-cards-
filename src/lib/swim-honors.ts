@@ -5,6 +5,7 @@ import {
   aggregateSwimmerCumulativeBilan,
   SwimmerStrokeBars,
 } from "@/lib/swim-skills";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export type HonorBadgeType = "swimmer_of_the_month" | "swimmer_of_the_year";
 
@@ -232,7 +233,7 @@ export async function submitSwimmerHonorNomination(params: {
       memberId: member.id,
       memberName: member.fullName,
       swimId: member.swimId,
-      groupName: member.group?.name || "Groupe AQA",
+      groupName: (await withGroupNames([member]))[0].groupNames || "Groupe AQA",
       coachId: params.coachId,
       coachName: params.coachName,
       bars: params.bars,

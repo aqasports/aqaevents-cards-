@@ -20,6 +20,8 @@ export async function POST(request: NextRequest) {
   const { session, error } = await requireAdminSession();
   if (error || !session) return error;
 
+  // Puts the lead back if the swimmer could not be saved.
+  let release: (() => Promise<unknown>) | null = null;
   try {
     const body = await request.json();
     const {
@@ -85,18 +87,17 @@ export async function POST(request: NextRequest) {
     }
 
     const isAssigned = orderedTargetGroups.length > 0;
+    // A price stored on the lead may have come from the website: only an admin's own figure or the tariff.
     const finalPrice =
       priceDA !== undefined && priceDA !== null
         ? parseInt(String(priceDA), 10)
-        : leadDetails.demographics.priceDA !== undefined && leadDetails.demographics.priceDA !== null
-        ? leadDetails.demographics.priceDA
-        : (isAssigned
-            ? calculateSwimPrice({
-                category,
-                groupTypes: orderedTargetGroups.map((g) => g.level),
-                duration,
-              })
-            : 0);
+        : isAssigned
+        ? calculateSwimPrice({
+            category,
+            groupTypes: orderedTargetGroups.map((g) => g.level),
+            duration,
+          })
+        : 0;
 
     // Check if this lead belongs to an existing SwimMember (Old Member flow)
     let existingMember = null;
@@ -109,17 +110,20 @@ export async function POST(request: NextRequest) {
     if (!existingMember && leadDetails.demographics.personalId) {
       const cleanUpper = leadDetails.demographics.personalId.trim().toUpperCase();
       existingMember = await prisma.swimMember.findFirst({
-        where: {
-          OR: [
-            { swimId: { equals: cleanUpper, mode: "insensitive" } },
-            ...(cleanUpper.length >= 4
-              ? [{ swimId: { endsWith: cleanUpper, mode: "insensitive" as const } }]
-              : []),
-          ],
-        },
+        where: { swimId: { equals: cleanUpper, mode: "insensitive" } },
         include: { card: true },
       });
     }
+
+    // Claim the lead first, so a double click cannot create the swimmer twice.
+    const claimed = await prisma.swimLead.updateMany({
+      where: { id: leadId, status: { not: "confirmed" } },
+      data: { status: "confirmed" },
+    });
+    if (claimed.count === 0) {
+      return NextResponse.json({ error: "This request was already confirmed." }, { status: 409 });
+    }
+    release = async () => prisma.swimLead.update({ where: { id: leadId }, data: { status: lead.status } });
 
     if (existingMember) {
       const primaryGroupId =
@@ -134,9 +138,8 @@ export async function POST(request: NextRequest) {
         data: {
           groupId: primaryGroupId,
           notes: updatedNotes,
-          formula,
-          duration,
-          priceDA: finalPrice,
+          // With no group chosen there is nothing new to bill: keep what the swimmer has.
+          ...(validTargetGroupIds.length > 0 ? { formula, duration, priceDA: finalPrice } : {}),
           groupStatus:
             validTargetGroupIds.length > 0
               ? "accepted"
@@ -146,6 +149,8 @@ export async function POST(request: NextRequest) {
             : {}),
         },
       });
+
+      release = null;
 
       const prevExistingGroupIds = decodeMemberGroupIds(
         existingMember.notes,
@@ -182,11 +187,6 @@ export async function POST(request: NextRequest) {
           },
         });
       }
-
-      await prisma.swimLead.update({
-        where: { id: leadId },
-        data: { status: "confirmed" },
-      });
 
       return NextResponse.json(
         {
@@ -237,6 +237,8 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    release = null;
+
     if (validTargetGroupIds.length > 0) {
       await recordSwimmerGroupChangeNotification({
         memberId: member.id,
@@ -264,14 +266,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Update lead status to confirmed
-    await prisma.swimLead.update({
-      where: { id: leadId },
-      data: { status: "confirmed" },
-    });
-
     return NextResponse.json({ member, swimId, updatedExisting: false }, { status: 201 });
   } catch (err: unknown) {
+    await release?.().catch((releaseError) => logger.error("Could not reopen the swim lead:", releaseError));
     logger.error("POST promote swim lead error:", err);
     return NextResponse.json({ error: "Failed to promote lead to member" }, { status: 500 });
   }

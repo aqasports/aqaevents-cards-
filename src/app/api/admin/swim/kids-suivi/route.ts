@@ -16,6 +16,7 @@ import {
   toggleKidsAssessmentPublish,
   upsertKidsAssessment,
 } from "@/lib/swim-kids-physical-server";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,8 @@ export async function GET() {
         duration: true,
         groupStatus: true,
         dateOfStart: true,
+        groupId: true,
+        notes: true,
         group: {
           select: { id: true, name: true, coachName: true, schedule: true },
         },
@@ -71,7 +74,7 @@ export async function GET() {
       orderBy: { fullName: "asc" },
     });
 
-    const rows = members.map((m) => {
+    const rows = (await withGroupNames(members)).map((m) => {
       const profile = profilesMap.get(m.id) ?? {
         childProfile: createDefaultChildProfile(),
         assessments: [],
@@ -91,6 +94,8 @@ export async function GET() {
         duration: m.duration,
         groupStatus: m.groupStatus,
         group: m.group,
+        groupIds: m.groupIds,
+        groupNames: m.groupNames,
         card: m.card,
         childProfile: evaluated.childProfile,
         assessments: evaluated.assessments,

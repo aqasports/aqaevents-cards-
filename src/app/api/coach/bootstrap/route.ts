@@ -19,7 +19,7 @@ import {
   computeSwimmerSuiviProgression,
 } from "@/lib/swim-skills";
 import { getCurrentHonorLockStatus } from "@/lib/swim-honors";
-import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { countSecondaryByGroup, decodeMemberGroupIds } from "@/lib/swim-groups";
 import {
   computeIsNewClientSwimmer,
   loadCoachSwimmerBootstrapData,
@@ -74,7 +74,8 @@ export async function GET(req: NextRequest) {
     const memberScopeWhere: Prisma.SwimMemberWhereInput = {
       OR: [
         { groupId: { in: groupIds } },
-        { notes: { contains: "[GROUPS:" } },
+        // Second groups are only listed in notes: match this coach's group ids, not every tagged swimmer.
+        ...groupIds.map((id) => ({ notes: { contains: id } })),
       ],
       groupStatus: { not: "rejected" },
     };
@@ -93,6 +94,7 @@ export async function GET(req: NextRequest) {
       honorLockStatus,
       attendanceGroups,
       chatUnread,
+      multiGroupRows,
     ] =
       await Promise.all([
         prisma.swimGroup.findMany({
@@ -218,7 +220,6 @@ export async function GET(req: NextRequest) {
                 },
               },
               orderBy: { fullName: "asc" },
-              take: 350,
             })
           : Promise.resolve([]),
         prisma.platformSetting.findMany({
@@ -238,6 +239,13 @@ export async function GET(req: NextRequest) {
           : Promise.resolve([] as Array<{ memberId: string; status: string; _count: { _all: number } }>),
         // Messages badge in the header (one query, never fails the bootstrap).
         loadCoachChatUnread(coach.id),
+        // Second groups are not in the database count.
+        groupIds.length > 0
+          ? prisma.swimMember.findMany({
+              where: { groupId: { not: null }, notes: { contains: "[GROUPS:" }, groupStatus: { not: "rejected" } },
+              select: { groupId: true, notes: true },
+            })
+          : Promise.resolve([]),
       ]);
 
     // present + late count as present; absent + excused count as absent (same rule as before).
@@ -312,9 +320,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const secondary = countSecondaryByGroup(multiGroupRows ?? []);
     const groupCountById = new Map<string, number>();
     for (const g of groups) {
-      groupCountById.set(g.id, g._count.swimmers);
+      groupCountById.set(g.id, g._count.swimmers + (secondary[g.id] ?? 0));
     }
 
     const todayStr = today.toISOString().split("T")[0];
@@ -331,7 +340,7 @@ export async function GET(req: NextRequest) {
       const meta = extractGroupScheduleMeta(s.group.schedule);
       const endTime = computeEndTime(s.startTime, 60);
       const pool = s.location || meta.pool || "Piscine AQA";
-      const totalMembers = s.group._count.swimmers || groupCountById.get(s.groupId) || 0;
+      const totalMembers = s.group._count.swimmers + (secondary[s.groupId] ?? 0) || groupCountById.get(s.groupId) || 0;
       const sessionRating = ratingBySessionId.get(s.id) || null;
 
       const isCoveredByOtherCoach =
@@ -422,8 +431,8 @@ export async function GET(req: NextRequest) {
         capacity: g.capacity,
         active: g.active,
         coachName: g.coachName || g.staff[0]?.coach.name || coach.name,
-        swimmerCount: g._count.swimmers,
-        activeMembersCount: g._count.swimmers,
+        swimmerCount: groupCountById.get(g.id) ?? 0,
+        activeMembersCount: groupCountById.get(g.id) ?? 0,
         roleInGroup,
         canEdit: role !== "assistant",
         staff: g.staff.map((s) => ({

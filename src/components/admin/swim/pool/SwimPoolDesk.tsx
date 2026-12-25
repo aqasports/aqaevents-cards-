@@ -52,6 +52,11 @@ import { PoolAddGroupBulkModal } from "./PoolAddGroupBulkModal";
 import { PoolPaymentConfirmationModal } from "./PoolPaymentConfirmationModal";
 import { PoolMergeClientsModal } from "./PoolMergeClientsModal";
 import { PoolPaymentAuditPanel } from "./PoolPaymentAuditPanel";
+import { createVersionedSaver } from "@/lib/versioned-save";
+
+const STALE_NOTICE = "Modifie ailleurs, rien n'a ete enregistre. Veuillez refaire la saisie.";
+const FAILED_NOTICE = "Enregistrement echoue, la modification n'est pas sur le serveur.";
+const LOAD_NOTICE = "Chargement impossible. Les modifications ne seront pas enregistrees.";
 
 interface SwimPoolDeskProps {
   members?: SwimMemberReference[];
@@ -239,26 +244,22 @@ export function SwimPoolDesk({
     return set;
   }, [activeBordereau.month, monthLabel, rawMembers, bordereaux]);
 
-  const saveBordereaux = useCallback((updatedList: PoolBordereau[]) => {
-    setBordereaux(updatedList);
-    try {
-      localStorage.setItem(STORAGE_KEYS.BORDEREAUX, JSON.stringify(updatedList));
-    } catch {
-      // ignore
-    }
-    fetch("/api/admin/swim/pool/bordereaux", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bordereaux: updatedList }),
-    }).catch(() => {});
+  const [bordereauxSaver] = useState(() => createVersionedSaver("/api/admin/swim/pool/bordereaux"));
+  const [preReservationsSaver] = useState(() => createVersionedSaver("/api/admin/swim/pool/prereservations"));
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
   }, []);
 
-  // Fetch persisted bordereaux from server on mount
-  useEffect(() => {
+  const loadBordereaux = useCallback(() => {
     fetch("/api/admin/swim/pool/bordereaux")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data && Array.isArray(data.bordereaux) && data.bordereaux.length > 0) {
+        if (!data) return showToast(LOAD_NOTICE);
+        bordereauxSaver.setVersion(data.version ?? null);
+        if (Array.isArray(data.bordereaux) && data.bordereaux.length > 0) {
           setBordereaux(data.bordereaux);
           try {
             localStorage.setItem(STORAGE_KEYS.BORDEREAUX, JSON.stringify(data.bordereaux));
@@ -267,8 +268,27 @@ export function SwimPoolDesk({
           }
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => showToast(LOAD_NOTICE));
+  }, [bordereauxSaver, showToast]);
+
+  // Fetch persisted bordereaux from server on mount
+  useEffect(() => {
+    loadBordereaux();
+  }, [loadBordereaux]);
+
+  const saveBordereaux = useCallback((updatedList: PoolBordereau[]) => {
+    setBordereaux(updatedList);
+    try {
+      localStorage.setItem(STORAGE_KEYS.BORDEREAUX, JSON.stringify(updatedList));
+    } catch {
+      // ignore
+    }
+    bordereauxSaver.save({ bordereaux: updatedList }).then((result) => {
+      if (result === "saved") return;
+      showToast(result === "stale" ? STALE_NOTICE : FAILED_NOTICE);
+      if (result === "stale") loadBordereaux();
+    });
+  }, [bordereauxSaver, loadBordereaux, showToast]);
 
   const handleSelectBordereau = (id: string) => {
     setActiveBordereauId(id);
@@ -359,26 +379,13 @@ export function SwimPoolDesk({
     saveBordereaux(updated);
   };
 
-  const savePreReservations = useCallback((updatedList: PoolPreReservation[]) => {
-    setPreReservations(updatedList);
-    try {
-      localStorage.setItem(STORAGE_KEYS.PRE_RESERVATIONS, JSON.stringify(updatedList));
-    } catch {
-      // ignore
-    }
-    fetch("/api/admin/swim/pool/prereservations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preReservations: updatedList }),
-    }).catch(() => {});
-  }, []);
-
-  // Fetch persisted pre-reservations from server on mount
-  useEffect(() => {
+  const loadPreReservations = useCallback(() => {
     fetch("/api/admin/swim/pool/prereservations")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data && Array.isArray(data.preReservations) && data.preReservations.length > 0) {
+        if (!data) return showToast(LOAD_NOTICE);
+        preReservationsSaver.setVersion(data.version ?? null);
+        if (Array.isArray(data.preReservations) && data.preReservations.length > 0) {
           setPreReservations(data.preReservations);
           try {
             localStorage.setItem(
@@ -390,8 +397,27 @@ export function SwimPoolDesk({
           }
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => showToast(LOAD_NOTICE));
+  }, [preReservationsSaver, showToast]);
+
+  // Fetch persisted pre-reservations from server on mount
+  useEffect(() => {
+    loadPreReservations();
+  }, [loadPreReservations]);
+
+  const savePreReservations = useCallback((updatedList: PoolPreReservation[]) => {
+    setPreReservations(updatedList);
+    try {
+      localStorage.setItem(STORAGE_KEYS.PRE_RESERVATIONS, JSON.stringify(updatedList));
+    } catch {
+      // ignore
+    }
+    preReservationsSaver.save({ preReservations: updatedList }).then((result) => {
+      if (result === "saved") return;
+      showToast(result === "stale" ? STALE_NOTICE : FAILED_NOTICE);
+      if (result === "stale") loadPreReservations();
+    });
+  }, [preReservationsSaver, loadPreReservations, showToast]);
 
   const handleSelectPreReservation = (id: string) => {
     setActivePreReservationId(id);
@@ -633,26 +659,6 @@ export function SwimPoolDesk({
       rawMembers,
       monthOverrides
     );
-    const res = await fetch("/api/admin/swim/pool/confirm-payment", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        memberIds: activeBordereau.memberIds,
-        memberMonths: memberMonthsMap,
-        bordereauId: activeBordereau.id,
-        bordereauRef: activeBordereau.referenceNumber,
-        poolId: activeBordereau.poolId,
-        month: activeMonth,
-        action: "confirm",
-      }),
-    });
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}));
-      showToast(d.error || "Erreur lors de la confirmation du paiement");
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
     const paidSnapshot: PoolPaidSnapshotEntry[] = baseFinalRows
       .filter((r) => !r.isCustom)
       .map((r) => ({
@@ -664,6 +670,28 @@ export function SwimPoolDesk({
         hoursConsumed: r.billingMode === "session" ? r.hoursConsumed : undefined,
         priceDA: r.poolPriceDA,
       }));
+    const res = await fetch("/api/admin/swim/pool/confirm-payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        memberIds: activeBordereau.memberIds,
+        memberMonths: memberMonthsMap,
+        bordereauId: activeBordereau.id,
+        bordereauRef: activeBordereau.referenceNumber,
+        poolId: activeBordereau.poolId,
+        month: activeMonth,
+        action: "confirm",
+        paidSnapshot,
+      }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Erreur lors de la confirmation du paiement");
+      return;
+    }
+    const { bordereauSaved } = await res.json().catch(() => ({}));
+
+    const nowIso = new Date().toISOString();
     const updated = bordereaux.map((b) => {
       if (b.id === activeBordereau.id) {
         return {
@@ -676,7 +704,8 @@ export function SwimPoolDesk({
       }
       return b;
     });
-    saveBordereaux(updated);
+    if (bordereauSaved) loadBordereaux();
+    else saveBordereaux(updated);
 
     // Reflect [POOLPAID:Month] on rawMembers in state
     setRawMembers((prev) =>
@@ -727,6 +756,7 @@ export function SwimPoolDesk({
       showToast(d.error || "Erreur lors de l'annulation du paiement");
       return;
     }
+    const { bordereauSaved } = await res.json().catch(() => ({}));
 
     const nowIso = new Date().toISOString();
     const updated = bordereaux.map((b) => {
@@ -741,7 +771,8 @@ export function SwimPoolDesk({
       }
       return b;
     });
-    saveBordereaux(updated);
+    if (bordereauSaved) loadBordereaux();
+    else saveBordereaux(updated);
 
     // Reflect removal of [POOLPAID:Month] on rawMembers in state
     setRawMembers((prev) =>
@@ -1310,12 +1341,6 @@ export function SwimPoolDesk({
   const [collapsedMergeIds, setCollapsedMergeIds] = useState<Set<string>>(new Set());
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
   const [editingMerge, setEditingMerge] = useState<PoolClientMerge | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  }, []);
 
   // Keep merge selection valid as bordereau or eligible rows change
   useEffect(() => {

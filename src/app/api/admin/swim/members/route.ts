@@ -12,6 +12,7 @@ import {
 } from "@/lib/swim-subscription";
 import { decodeMemberGroupIds, getMemberPaymentSituation } from "@/lib/swim-groups";
 import { recordSwimmerGroupChangeNotification } from "@/lib/swim-coach-notifications";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,10 @@ export async function GET(request: NextRequest) {
       ];
     }
     if (level && level !== "all") where.level = level;
-    if (groupId && groupId !== "all") where.groupId = groupId;
+    if (groupId && groupId !== "all") {
+      // Second groups are only listed in notes: narrow here, decide below with the decoder.
+      where.AND = [{ OR: [{ groupId }, { notes: { contains: groupId } }] }];
+    }
     if (category && category !== "all") where.category = category;
 
     const members = await prisma.swimMember.findMany({
@@ -69,7 +73,11 @@ export async function GET(request: NextRequest) {
 
     const now = new Date();
     // Enrich each member with effectiveGroup, effectivelyUnassigned, and effective paymentStatus (25th cutoff rule)
-    const enriched = members
+    const inGroup =
+      groupId && groupId !== "all"
+        ? members.filter((m) => decodeMemberGroupIds(m.notes, m.groupId).includes(groupId))
+        : members;
+    const enriched = (await withGroupNames(inGroup))
       .map((m) => {
         const effectivelyUnassigned = !!(m.groupId && m.group && !m.group.active);
         const effectiveGroup = effectivelyUnassigned ? null : m.group;

@@ -9,6 +9,8 @@ import { Prisma } from "@prisma/client";
 import { eventBus, EVENTS } from "@/lib/events";
 import { getCreditRate } from "@/lib/settings";
 import { logger } from "@/lib/logger";
+import { CreditRow, invoiceHeld, lastTakenBack, netOf, notedCredits, withCorrections } from "./invoice-credits";
+import { refundWalkInInvoice } from "./walkin-invoice";
 
 
 export class BillingService {
@@ -33,6 +35,18 @@ export class BillingService {
     } catch {
       return null;
     }
+  }
+
+  /** Credits a cancelled booking still owes back. Read before its ledger rows are unlinked. */
+  private async bookingRefund(tx: any, redemption: { id: string; clientId: string; creditsUsed: number }) {
+    const rows: CreditRow[] =
+      typeof tx.ledgerEntry?.findMany === "function"
+        ? await tx.ledgerEntry.findMany({ where: { clientId: redemption.clientId } })
+        : [];
+    const linked = rows.filter((row) => row.redemptionId === redemption.id);
+    // Old bookings have no linked row: the booking's own figure is all there is.
+    if (linked.length === 0) return redemption.creditsUsed;
+    return Math.max(0, -netOf(withCorrections(rows, linked)));
   }
 
   private generateInvoiceCode(): string {
@@ -446,11 +460,39 @@ export class BillingService {
 
       if (data.status) {
         updateData.status = data.status;
+        const packageLike = lockedInvoice.category !== "adhoc" && lockedInvoice.category !== "sale";
+        const changed = data.status !== lockedInvoice.status;
+        const rows: CreditRow[] =
+          packageLike && changed
+            ? await tx.ledgerEntry.findMany({
+                where: { clientId: lockedInvoice.clientId },
+                orderBy: { createdAt: "asc" },
+                select: { id: true, delta: true, reason: true },
+              })
+            : [];
+        const held = invoiceHeld(rows, lockedInvoice.invoiceCode, lockedInvoice.status, notedCredits(lockedInvoice.notes));
+        const takenBack = lastTakenBack(rows, lockedInvoice.invoiceCode);
+
         if (data.status === "paid" && lockedInvoice.status !== "paid") {
           if (data.paidAt === undefined) {
             updateData.paidAt = new Date();
           }
-          if (lockedInvoice.notes) {
+          if (packageLike && (takenBack > 0 || held > 0)) {
+            // Paying again gives back what was taken; credits already on the balance are not granted twice.
+            if (takenBack > 0 && held <= 0) {
+              await tx.ledgerEntry.create({
+                data: {
+                  clientId: lockedInvoice.clientId,
+                  cardId: lockedInvoice.client.cards[0]?.id ?? null,
+                  delta: takenBack,
+                  type: "credit",
+                  reason: `Restored: Invoice ${lockedInvoice.invoiceCode} paid again`,
+                  createdById: validAdminId,
+                },
+              });
+              compensatingLedgerDetails = `Restored ${takenBack} credits`;
+            }
+          } else if (lockedInvoice.notes) {
             let metadata: any = null;
             try {
               metadata = JSON.parse(lockedInvoice.notes);
@@ -513,51 +555,26 @@ export class BillingService {
           updateData.paidAt = null;
         }
 
-        // Refund/Unpaid reversal logic
-        if ((data.status === "refunded" || data.status === "unpaid") && lockedInvoice.status === "paid") {
-          const actionWord = data.status === "refunded" ? "Refund" : "Unpaid";
-          if (lockedInvoice.category !== "adhoc" && lockedInvoice.category !== "sale") {
-            const matchingEntry = await tx.ledgerEntry.findFirst({
-              where: {
+        // Refund/Unpaid reversal logic: a package invoice gives up whatever it still holds, which
+        // includes credits granted while it was unpaid.
+        const actionWord = data.status === "refunded" ? "Refund" : "Unpaid";
+        const reverses =
+          changed && (data.status === "refunded" || (data.status === "unpaid" && lockedInvoice.status === "paid"));
+        if (reverses && packageLike) {
+          if (held > 0) {
+            await tx.ledgerEntry.create({
+              data: {
                 clientId: lockedInvoice.clientId,
-                delta: { gt: 0 },
-                reason: { contains: lockedInvoice.invoiceCode },
+                cardId: lockedInvoice.client.cards[0]?.id ?? null,
+                delta: -held,
+                type: "debit",
+                reason: `${actionWord}: Invoice ${lockedInvoice.invoiceCode} reversed`,
+                createdById: validAdminId,
               },
-              orderBy: { createdAt: "desc" },
             });
-
-            let creditsToReverse = matchingEntry && matchingEntry.delta > 0 ? matchingEntry.delta : 0;
-            if (creditsToReverse === 0 && lockedInvoice.notes) {
-              try {
-                const parsedNotes = JSON.parse(lockedInvoice.notes);
-                if (
-                  parsedNotes &&
-                  (parsedNotes.type === "package" || parsedNotes.type === "custom") &&
-                  typeof parsedNotes.credits === "number" &&
-                  Number.isFinite(parsedNotes.credits) &&
-                  parsedNotes.credits > 0
-                ) {
-                  creditsToReverse = parsedNotes.credits;
-                }
-              } catch {
-                // Ignore non-JSON notes
-              }
-            }
-
-            if (creditsToReverse > 0) {
-              await tx.ledgerEntry.create({
-                data: {
-                  clientId: lockedInvoice.clientId,
-                  cardId: lockedInvoice.client.cards[0]?.id ?? null,
-                  delta: -creditsToReverse,
-                  type: "debit",
-                  reason: `${actionWord}: Invoice ${lockedInvoice.invoiceCode} reversed`,
-                  createdById: validAdminId,
-                },
-              });
-              compensatingLedgerDetails = `Reversed ${creditsToReverse} credits`;
-            }
-          } else if (lockedInvoice.category === "sale" && lockedInvoice.notes) {
+            compensatingLedgerDetails = `Reversed ${held} credits`;
+          }
+        } else if (reverses && lockedInvoice.status === "paid" && lockedInvoice.category === "sale" && lockedInvoice.notes) {
             let parsed: any = null;
             try {
               parsed = JSON.parse(lockedInvoice.notes);
@@ -584,7 +601,6 @@ export class BillingService {
               });
               compensatingLedgerDetails = `Refunded ${cardCreditsToRefund} credits`;
             }
-          }
         }
       }
 
@@ -703,6 +719,27 @@ export class BillingService {
           refundCreated = true;
         }
       }
+      if (lockedInvoice.category !== "adhoc" && lockedInvoice.category !== "sale") {
+        const rows: CreditRow[] = await tx.ledgerEntry.findMany({
+          where: { clientId: lockedInvoice.clientId },
+          orderBy: { createdAt: "asc" },
+          select: { id: true, delta: true, reason: true },
+        });
+        const held = invoiceHeld(rows, lockedInvoice.invoiceCode, lockedInvoice.status, notedCredits(lockedInvoice.notes));
+        if (held > 0) {
+          await tx.ledgerEntry.create({
+            data: {
+              clientId: lockedInvoice.clientId,
+              cardId: lockedInvoice.client.cards[0]?.id ?? null,
+              delta: -held,
+              type: "debit",
+              reason: `Cancelled Invoice: ${lockedInvoice.invoiceCode} deleted`,
+              createdById: await this.resolveTxAdminId(tx, adminId),
+            },
+          });
+          refundCreated = true;
+        }
+      }
       await tx.invoice.delete({ where: { id } });
 
       return lockedInvoice;
@@ -714,7 +751,7 @@ export class BillingService {
           userId: adminId,
           action: "DELETE_INVOICE",
           target: `Invoice ${deletedInfo.invoiceCode}`,
-          details: `Deleted invoice ${deletedInfo.invoiceCode}. Amount: ${deletedInfo.amount} DA, Category: ${deletedInfo.category}, Status at deletion: ${deletedInfo.status}. Refund ledger entry created: ${refundCreated ? "Yes" : "No"}.`,
+          details: `Deleted invoice ${deletedInfo.invoiceCode}. Amount: ${deletedInfo.amount} DA, Category: ${deletedInfo.category}, Status at deletion: ${deletedInfo.status}. Compensating ledger entry created: ${refundCreated ? "Yes" : "No"}.`,
         },
       });
     }
@@ -962,10 +999,16 @@ export class BillingService {
         }
       }
 
-      const reversalDelta = Math.round((-entry.delta) * 100) / 100;
+      const rows: CreditRow[] =
+        typeof db.ledgerEntry?.findMany === "function"
+          ? await db.ledgerEntry.findMany({ where: { clientId: entry.clientId } })
+          : [];
+      const chain = withCorrections(rows, [entry]);
+      const reversalDelta = Math.round(-netOf(chain) * 100) / 100;
       const validAdminId = await this.resolveTxAdminId(db, adminId);
 
-      if (reversalDelta !== 0 && typeof db.ledgerEntry?.create === "function") {
+      // Only a lone zero entry is removed outright: deleting a corrected one would strand its corrections.
+      if ((entry.delta !== 0 || chain.length > 1) && typeof db.ledgerEntry?.create === "function") {
         await db.ledgerEntry.create({
           data: {
             clientId: entry.clientId,
@@ -1184,6 +1227,7 @@ export class BillingService {
                   activityName: activity.name,
                   paidAmount,
                   creditsEquivalent,
+                  redemptionId: redemption.id,
                 }),
                 status: "paid",
                 paidAt: new Date(),
@@ -1316,6 +1360,7 @@ export class BillingService {
         }
       }
 
+      const refund = await this.bookingRefund(tx, redemption);
       if (typeof (tx as any).ledgerEntry?.updateMany === "function") {
         await (tx as any).ledgerEntry.updateMany({
           where: { redemptionId: id },
@@ -1323,23 +1368,25 @@ export class BillingService {
         });
       }
       const validAdminId = await this.resolveTxAdminId(tx, adminId);
-      if (!isWalkIn && redemption.creditsUsed > 0 && typeof (tx as any).ledgerEntry?.create === "function") {
+      if (!isWalkIn && refund > 0 && typeof (tx as any).ledgerEntry?.create === "function") {
         await (tx as any).ledgerEntry.create({
           data: {
             clientId: redemption.clientId,
-            delta: redemption.creditsUsed,
+            delta: refund,
             type: "credit",
             reason: `Refund: ${redemption.activity?.name ?? "Activity"} (Redemption ${id})`,
             createdById: validAdminId,
           },
         });
       }
+      const invoiceFound = isWalkIn ? await refundWalkInInvoice(tx, redemption) : true;
       await tx.checkIn.deleteMany({ where: { redemptionId: id } });
       await tx.redemption.delete({ where: { id } });
 
       const eventPayload: any = {
         clientId: redemption.clientId,
         redemption,
+        creditsRestored: isWalkIn ? 0 : refund,
         adminId,
         tx,
         postCommitActions: [],
@@ -1349,6 +1396,7 @@ export class BillingService {
 
       return {
         postCommitActions: eventPayload.postCommitActions,
+        invoiceFound,
       };
     });
 
@@ -1360,7 +1408,8 @@ export class BillingService {
 
     const newBalance = await getClientBalance(redemption.clientId);
 
-    return { success: true, balance: newBalance };
+    if (!result.invoiceFound) logger.warn(`Walk-in ${id} cancelled, but its invoice was not found.`);
+    return { success: true, balance: newBalance, walkInInvoiceNotFound: !result.invoiceFound };
   }
 
   async bulkRefundSession(sessionId: string, adminId: string) {
@@ -1395,6 +1444,7 @@ export class BillingService {
           }
         }
 
+        const refund = await this.bookingRefund(tx, redemption);
         if (typeof (tx as any).ledgerEntry?.updateMany === "function") {
           await (tx as any).ledgerEntry.updateMany({
             where: { redemptionId: redemption.id },
@@ -1402,16 +1452,19 @@ export class BillingService {
           });
         }
         const validAdminId = await this.resolveTxAdminId(tx, adminId);
-        if (!isWalkIn && redemption.creditsUsed > 0 && typeof (tx as any).ledgerEntry?.create === "function") {
+        if (!isWalkIn && refund > 0 && typeof (tx as any).ledgerEntry?.create === "function") {
           await (tx as any).ledgerEntry.create({
             data: {
               clientId: redemption.clientId,
-              delta: redemption.creditsUsed,
+              delta: refund,
               type: "credit",
               reason: `Session Refund: ${redemption.activity?.name ?? "Activity"} (Session ${sessionId})`,
               createdById: validAdminId,
             },
           });
+        }
+        if (isWalkIn && !(await refundWalkInInvoice(tx, redemption))) {
+          logger.warn(`Walk-in ${redemption.id} cancelled, but its invoice was not found.`);
         }
         await tx.checkIn.deleteMany({ where: { redemptionId: redemption.id } });
         await tx.redemption.delete({ where: { id: redemption.id } });
@@ -1419,6 +1472,7 @@ export class BillingService {
         const eventPayload: any = {
           clientId: redemption.clientId,
           redemption,
+          creditsRestored: isWalkIn ? 0 : refund,
           adminId,
           tx,
           postCommitActions: [],
@@ -1426,7 +1480,7 @@ export class BillingService {
 
         await eventBus.emit(EVENTS.REDEMPTION_DELETED, eventPayload);
 
-        return { skipped: false, postCommitActions: eventPayload.postCommitActions };
+        return { skipped: false, postCommitActions: eventPayload.postCommitActions, restored: isWalkIn ? 0 : refund };
       });
 
       if (!result.skipped) {
@@ -1437,9 +1491,7 @@ export class BillingService {
         }
 
         refundedCount += 1;
-        if (!isWalkIn) {
-          totalCreditsRestored += redemption.creditsUsed;
-        }
+        totalCreditsRestored += result.restored ?? 0;
       }
     }
 

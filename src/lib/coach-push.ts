@@ -47,6 +47,7 @@ export async function sendCoachPushNotification(payload: CoachPushPayload): Prom
     const messages = tokens.map((to) => ({
       to,
       sound: "default",
+      channelId: "aqa-coaches-events",
       title: payload.title,
       body: payload.body,
       data: payload.data ?? {},

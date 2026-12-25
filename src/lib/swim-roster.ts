@@ -20,6 +20,7 @@ export interface ResolvedGroupMember {
   paymentStatus: string;
   groupStatus: string;
   cardCode: string | null;
+  publicToken: string | null;
   cardStatus: string | null;
   subscriptionStart: Date | null;
   subscriptionEnd: Date | null;
@@ -42,7 +43,7 @@ export async function getGroupRoster(groupId: string): Promise<ResolvedGroupMemb
     },
     include: {
       card: {
-        select: { cardCode: true, status: true },
+        select: { cardCode: true, status: true, publicToken: true },
       },
       payments: {
         select: { id: true, amount: true, notes: true, paidAt: true },
@@ -60,7 +61,7 @@ export async function getGroupRoster(groupId: string): Promise<ResolvedGroupMemb
     },
     include: {
       card: {
-        select: { cardCode: true, status: true },
+        select: { cardCode: true, status: true, publicToken: true },
       },
       payments: {
         select: { id: true, amount: true, notes: true, paidAt: true },
@@ -95,6 +96,7 @@ export async function getGroupRoster(groupId: string): Promise<ResolvedGroupMemb
       paymentStatus: effStatus.effectiveStatus,
       groupStatus: m.groupStatus,
       cardCode: m.card?.cardCode ?? null,
+      publicToken: m.card?.publicToken ?? null,
       cardStatus: m.card?.status ?? null,
       subscriptionStart: m.subscriptionStart,
       subscriptionEnd: subEnd,
@@ -127,6 +129,7 @@ export async function getGroupRoster(groupId: string): Promise<ResolvedGroupMemb
         paymentStatus: effStatus.effectiveStatus,
         groupStatus: m.groupStatus,
         cardCode: m.card?.cardCode ?? null,
+      publicToken: m.card?.publicToken ?? null,
         cardStatus: m.card?.status ?? null,
         subscriptionStart: m.subscriptionStart,
         subscriptionEnd: subEnd,

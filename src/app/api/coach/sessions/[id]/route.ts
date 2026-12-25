@@ -87,7 +87,6 @@ export async function GET(
           groupId: true,
         },
         orderBy: { fullName: "asc" },
-        take: 150,
       }),
       getCurrentHonorLockStatus(),
     ]);
@@ -201,6 +200,7 @@ export async function GET(
         heightCm: cumulative.heightCm,
         wordFromCoach: cumulative.wordFromCoach,
         cardCode: m.cardCode,
+        publicToken: m.publicToken,
         paymentStatus: m.paymentStatus,
         isMultiGroup: m.isMultiGroup,
         isNewClient,
@@ -257,6 +257,7 @@ export async function GET(
             heightCm: cumulative.heightCm,
             wordFromCoach: cumulative.wordFromCoach,
             cardCode: null,
+            publicToken: null,
             paymentStatus: "paid",
             isMultiGroup: false,
             isNewClient: false,

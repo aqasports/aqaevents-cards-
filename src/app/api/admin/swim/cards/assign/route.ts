@@ -126,17 +126,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check if member already has a different card and unlink it
-    await prisma.swimCard.updateMany({
-      where: { memberId: member.id, id: { not: card.id } },
-      data: { memberId: null },
-    });
+    if (card.status !== "active") {
+      return NextResponse.json({ error: "This card has been voided" }, { status: 400 });
+    }
 
-    const updatedCard = await prisma.swimCard.update({
-      where: { id: card.id },
-      data: { memberId: member.id },
-      include: { member: true },
-    });
+    // A replaced card is voided, so a lost printed card never goes back to the blank pool.
+    // One transaction: the old card must not be voided unless the new one is linked.
+    const [, updatedCard] = await prisma.$transaction([
+      prisma.swimCard.updateMany({
+        where: { memberId: member.id, id: { not: card.id } },
+        data: { memberId: null, status: "voided" },
+      }),
+      prisma.swimCard.update({
+        where: { id: card.id },
+        data: { memberId: member.id },
+        include: { member: true },
+      }),
+    ]);
 
     return NextResponse.json(updatedCard);
   } catch (err: unknown) {

@@ -830,7 +830,7 @@ export function SaleFormModal({
                             </div>
                             <div className="text-[10px] text-[var(--muted)] flex items-center gap-2 mt-0.5">
                               <span className="font-mono" dir="ltr">{m.phone || "-"}</span>
-                              {m.group?.name ? <span>| {m.group.name}</span> : null}
+                              {m.group?.name ? <span>| {m.groupNames || m.group.name}</span> : null}
                               {tier === "gold" || tier === "diamond" ? (
                                 <span className="text-amber-400 font-bold uppercase">{tier}</span>
                               ) : null}

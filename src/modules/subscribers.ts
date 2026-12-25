@@ -574,7 +574,7 @@ eventBus.on(EVENTS.REDEMPTION_DELETED, async (payload: any) => {
         userId: auditUserId,
         action: "DELETE_REDEMPTION",
         target: `Client ${client.fullName}`,
-        details: `Deleted redemption of "${payload.redemption.activity.name}" for ${client.fullName}. Credits restored: +${payload.redemption.creditsUsed}. New Balance: ${newBalance} credits.`,
+        details: `Deleted redemption of "${payload.redemption.activity.name}" for ${client.fullName}. Credits restored: +${payload.creditsRestored ?? payload.redemption.creditsUsed}. New Balance: ${newBalance} credits.`,
       },
     });
   });

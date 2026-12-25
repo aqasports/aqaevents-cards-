@@ -5,6 +5,7 @@ const { db, adminSession, audit, push } = vi.hoisted(() => ({
   db: {
     swimGroupChangeRequest: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     swimGroup: { findMany: vi.fn() },
+    swimMember: { findMany: vi.fn() },
   },
   adminSession: vi.fn(),
   audit: vi.fn(),
@@ -51,6 +52,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   adminSession.mockResolvedValue({ session: { user: { id: "admin_1" } }, error: null });
   db.swimGroupChangeRequest.updateMany.mockResolvedValue({ count: 1 });
+  // One swimmer holds grp_b as a second group, so it has one place less than the database count says.
+  db.swimMember.findMany.mockResolvedValue([{ groupId: "grp_x", notes: "[GROUPS:grp_x,grp_b]" }]);
   db.swimGroup.findMany.mockResolvedValue([
     { id: "grp_a", name: "Kids Dauphins" },
     { id: "grp_b", name: "Kids Requins" },
@@ -88,7 +91,7 @@ describe("admin group requests", () => {
     expect(body.requests[0]).toMatchObject({
       currentGroups: [{ id: "grp_a", name: "Kids Dauphins" }],
       fromGroup: { id: "grp_a", name: "Kids Dauphins" },
-      toGroup: { id: "grp_b", placesLeft: 3 },
+      toGroup: { id: "grp_b", placesLeft: 2 },
       requestedByPhone: "213555123456",
     });
     expect(JSON.stringify(body)).not.toContain("DEBT");

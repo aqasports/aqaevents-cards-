@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { STALE_SETTING_ERROR, writeSettingIfUnchanged } from "@/lib/setting-store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ const preReservationItemSchema = z.object({
 });
 
 const savePreReservationsSchema = z.object({
+  baseVersion: z.string().nullable().optional(),
   preReservations: z.array(preReservationItemSchema),
 });
 
@@ -40,12 +42,12 @@ export async function GET() {
     });
 
     if (!setting?.value) {
-      return NextResponse.json({ preReservations: [] });
+      return NextResponse.json({ preReservations: [], version: setting?.updatedAt?.toISOString() ?? null });
     }
 
     const parsed = JSON.parse(setting.value);
     const validList = Array.isArray(parsed) ? parsed : [];
-    return NextResponse.json({ preReservations: validList });
+    return NextResponse.json({ preReservations: validList, version: setting.updatedAt?.toISOString() ?? null });
   } catch (err: unknown) {
     logger.error("GET swim pool pre-reservations error:", err);
     return NextResponse.json({ error: "Failed to fetch pre-reservations" }, { status: 500 });
@@ -69,18 +71,16 @@ export async function POST(request: NextRequest) {
 
     const { preReservations } = parsed.data;
 
-    await prisma.platformSetting.upsert({
-      where: { key: PRERESERVATIONS_SETTING_KEY },
-      create: {
-        key: PRERESERVATIONS_SETTING_KEY,
-        value: JSON.stringify(preReservations),
-      },
-      update: {
-        value: JSON.stringify(preReservations),
-      },
-    });
+    const version = await writeSettingIfUnchanged(
+      PRERESERVATIONS_SETTING_KEY,
+      JSON.stringify(preReservations),
+      parsed.data.baseVersion ?? null
+    );
+    if (version === null) {
+      return NextResponse.json({ error: STALE_SETTING_ERROR }, { status: 409 });
+    }
 
-    return NextResponse.json({ success: true, count: preReservations.length });
+    return NextResponse.json({ success: true, count: preReservations.length, version });
   } catch (err: unknown) {
     logger.error("POST swim pool pre-reservations error:", err);
     return NextResponse.json({ error: "Failed to save pre-reservations" }, { status: 500 });

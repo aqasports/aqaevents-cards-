@@ -4,12 +4,12 @@ import { NextRequest } from "next/server";
 import { POST } from "./route";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
-import { getStoredCallRecords, saveStoredCallRecords } from "@/lib/swim-calls-server";
+import { updateCallRecords } from "@/lib/swim-calls-server";
 import { logAdminAction } from "@/lib/audit";
 
 vi.mock("@/lib/api-auth", () => ({ requireAdminSession: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ logAdminAction: vi.fn() }));
-vi.mock("@/lib/swim-calls-server", () => ({ getStoredCallRecords: vi.fn(), saveStoredCallRecords: vi.fn() }));
+vi.mock("@/lib/swim-calls-server", () => ({ updateCallRecords: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   isSqlite: true,
   prisma: {
@@ -53,8 +53,7 @@ describe("renewal", () => {
       error: null,
     });
     vi.mocked(logAdminAction).mockResolvedValue({} as any);
-    vi.mocked(getStoredCallRecords).mockResolvedValue({});
-    vi.mocked(saveStoredCallRecords).mockResolvedValue(undefined as any);
+    vi.mocked(updateCallRecords).mockImplementation(async (change) => void change({}));
     vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(swimmer as any);
     (vi.mocked(prisma.swimGroup.findMany) as any).mockImplementation(async ({ where }: any) =>
       groups.filter((g) => where.id.in.includes(g.id))
@@ -64,6 +63,12 @@ describe("renewal", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("still reports success when only the call log cannot be read", async () => {
+    vi.mocked(updateCallRecords).mockRejectedValue(new Error("db timeout"));
+    const res = await renew({ groupId: "b", startDate: "2027-01-10", formula: "2x G10", duration: "9m" });
+    expect(res.status).toBe(200);
   });
 
   it("keeps both groups, uses the chosen date and starts a new unpaid term", async () => {

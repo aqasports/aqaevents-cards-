@@ -675,7 +675,8 @@ export default function CoachTerminalPage({
       0
     );
     const totalEmpty = Math.max(0, totalCapacity - totalAssigned);
-    const allSwimmers = data.groups.flatMap((g) => g.swimmers);
+    // Places are counted per group above; payments are per person, so a two-group swimmer counts once.
+    const allSwimmers = [...new Map(data.groups.flatMap((g) => g.swimmers).map((s) => [s.swimId, s])).values()];
     return {
       groups: data.groups.length,
       assigned: totalAssigned,

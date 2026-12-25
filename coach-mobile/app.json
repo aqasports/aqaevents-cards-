@@ -4,6 +4,7 @@
     "slug": "aqa-coaches-pro",
     "version": "2.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/coach_logo.png",
     "scheme": "aqacoaches",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#030712",
@@ -18,8 +19,13 @@
     },
     "android": {
       "package": "com.aqasports.aqa_coaches",
+      "versionCode": 1,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#030712"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#000000"
       },
       "permissions": [
         "CAMERA",
@@ -47,6 +53,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#0ea5e9"
         }
       ]
@@ -56,6 +63,15 @@
       "apiBaseUrl": "https://delightful-torte-bcca6a.netlify.app",
       "eas": {
         "projectId": "89d6141d-ed09-410c-bb25-b9f092e6d230"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/89d6141d-ed09-410c-bb25-b9f092e6d230",
+      "requestHeaders": {
+        "expo-channel-name": "production"
       }
     },
     "owner": "aqaaqa123"

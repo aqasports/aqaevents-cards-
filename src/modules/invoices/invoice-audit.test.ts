@@ -14,6 +14,7 @@ vi.mock("@/lib/prisma", () => ({
       ledgerEntry: {
         create: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
       },
     })),
     invoice: {
@@ -65,7 +66,7 @@ describe("BillingService Invoice Audit Logging", () => {
     vi.mocked(prisma.invoice.findUnique).mockResolvedValue(existingInvoice as any);
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       return cb({
-        ledgerEntry: { create: vi.fn().mockResolvedValue({}) },
+        ledgerEntry: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}) },
         invoice: { update: vi.fn().mockResolvedValue(updatedInvoice) },
       });
     });
@@ -103,7 +104,7 @@ describe("BillingService Invoice Audit Logging", () => {
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       return cb({
         ledgerEntry: {
-          findFirst: vi.fn().mockResolvedValue({ id: "leg-1", delta: 5 }),
+          findMany: vi.fn().mockResolvedValue([{ id: "leg-1", delta: 5, reason: "Pack (Invoice INV-1002)" }]),
           create: vi.fn().mockResolvedValue({}),
         },
         invoice: { update: vi.fn().mockResolvedValue(updatedInvoice) },
@@ -143,7 +144,7 @@ describe("BillingService Invoice Audit Logging", () => {
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       return cb({
         ledgerEntry: {
-          findFirst: vi.fn().mockResolvedValue({ id: "leg-1", delta: 5 }),
+          findMany: vi.fn().mockResolvedValue([{ id: "leg-1", delta: 5, reason: "Pack (Invoice INV-1003)" }]),
           create: vi.fn().mockResolvedValue({}),
         },
         invoice: { update: vi.fn().mockResolvedValue(updatedInvoice) },
@@ -178,7 +179,7 @@ describe("BillingService Invoice Audit Logging", () => {
     vi.mocked(prisma.invoice.findUnique).mockResolvedValue(existingInvoice as any);
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       return cb({
-        ledgerEntry: { create: vi.fn().mockResolvedValue({}) },
+        ledgerEntry: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}) },
         invoice: { delete: vi.fn().mockResolvedValue(existingInvoice) },
       });
     });
@@ -221,7 +222,7 @@ describe("BillingService Invoice Audit Logging", () => {
           findUnique: vi.fn().mockResolvedValue(alreadyPaidInTx),
           update: vi.fn().mockResolvedValue(alreadyPaidInTx),
         },
-        ledgerEntry: { create: ledgerCreate },
+        ledgerEntry: { findMany: vi.fn().mockResolvedValue([]), create: ledgerCreate },
       });
     });
 
@@ -251,7 +252,7 @@ describe("BillingService Invoice Audit Logging", () => {
           update: vi.fn().mockResolvedValue({ ...legacyPaidInvoice, status: "refunded" }),
         },
         ledgerEntry: {
-          findFirst: vi.fn().mockResolvedValue(null),
+          findMany: vi.fn().mockResolvedValue([]),
           create: ledgerCreate,
         },
       });

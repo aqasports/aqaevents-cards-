@@ -44,6 +44,7 @@ export interface EquipmentSaleItem {
 }
 
 export interface SwimMemberForStore {
+  groupNames?: string | null;
   id: string;
   swimId: string;
   fullName: string;

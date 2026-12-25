@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { countSecondaryByGroup, decodeMemberGroupIds } from "@/lib/swim-groups";
 import { toGroupOption, toMemberGroupRequest } from "@/lib/swim-group-requests";
 import { memberError, memberJson, requireMemberAuth } from "@/lib/member-auth";
 
@@ -33,7 +33,7 @@ export async function GET(
   if (!id || id.length > 64) return memberError("NOT_FOUND", 404);
 
   try {
-    const [member, activeGroups, requests] = await Promise.all([
+    const [member, activeGroups, requests, multiGroup] = await Promise.all([
       prisma.swimMember.findFirst({
         where: { id, appAccountLinks: { some: { accountId: auth.accountId } } },
         // notes is read only to find secondary groups; never returned.
@@ -60,6 +60,10 @@ export async function GET(
           toGroup: { select: { name: true } },
         },
       }),
+      prisma.swimMember.findMany({
+        where: { groupId: { not: null }, notes: { contains: "[GROUPS:" } },
+        select: { groupId: true, notes: true },
+      }),
     ]);
     if (!member) return memberError("NOT_FOUND", 404);
 
@@ -75,13 +79,17 @@ export async function GET(
       for (const g of archived) byId.set(g.id, g);
     }
 
+    const extra = countSecondaryByGroup(multiGroup);
+    const toOption = (g: (typeof activeGroups)[number]) =>
+      toGroupOption({ ...g, _count: { swimmers: g._count.swimmers + (extra[g.id] ?? 0) } });
+
     const current = currentIds
       .map((gid) => byId.get(gid))
       .filter((g): g is NonNullable<typeof g> => Boolean(g))
-      .map(toGroupOption);
+      .map(toOption);
     const options = activeGroups
       .filter((g) => g.category === member.category && !currentIds.includes(g.id))
-      .map(toGroupOption);
+      .map(toOption);
     const nameById = new Map(Array.from(byId.values()).map((g) => [g.id, g.name]));
 
     return memberJson({

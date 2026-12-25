@@ -10,6 +10,7 @@ import {
 } from "@/lib/swim-groups";
 import { getEffectiveSubscriptionEnd } from "@/lib/swim-subscription";
 import { getSwimCardUrl } from "@/lib/swim-id";
+import { withGroupNames } from "@/lib/swim-group-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
 
     // Member enrichment: calculate effectiveGroup, effectivelyUnassigned, and paymentSituation
     const now = new Date();
-    const members = rawMembers.map((m) => {
+    const members = (await withGroupNames(rawMembers)).map((m) => {
       const effectivelyUnassigned = Boolean(m.groupId && m.group && !m.group.active);
       const effectiveGroup = effectivelyUnassigned ? null : m.group;
       const effectiveSubEnd = getEffectiveSubscriptionEnd(m);
