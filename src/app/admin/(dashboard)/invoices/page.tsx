@@ -1196,6 +1196,7 @@ export default function InvoicesPage() {
   
   // Invoice states
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -1330,13 +1331,19 @@ export default function InvoicesPage() {
     loadInvoices(); // update expense stats in header
   };
 
-  async function markPaid(id: string) {
-    setActionLoading(id + "-paid");
-    await fetch(`/api/admin/invoices/${id}`, {
+  async function changeStatus(id: string, status: "paid" | "unpaid" | "refunded") {
+    setActionError(null);
+    const res = await fetch(`/api/admin/invoices/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "paid" }),
+      body: JSON.stringify({ status }),
     });
+    if (!res.ok) setActionError((await res.json().catch(() => ({}))).error ?? "Failed to update invoice.");
+  }
+
+  async function markPaid(id: string) {
+    setActionLoading(id + "-paid");
+    await changeStatus(id, "paid");
     setActionLoading(null);
     loadInvoices();
   }
@@ -1347,11 +1354,7 @@ export default function InvoicesPage() {
       "Refund this invoice? This will reverse any credited balance.",
       async () => {
         setActionLoading(id + "-refund");
-        await fetch(`/api/admin/invoices/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "refunded" }),
-        });
+        await changeStatus(id, "refunded");
         setActionLoading(null);
         loadInvoices();
       },
@@ -1365,11 +1368,7 @@ export default function InvoicesPage() {
       "Mark this invoice as unpaid? This will reverse any credited balance.",
       async () => {
         setActionLoading(id + "-unpaid");
-        await fetch(`/api/admin/invoices/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "unpaid" }),
-        });
+        await changeStatus(id, "unpaid");
         setActionLoading(null);
         loadInvoices();
       },
@@ -1475,6 +1474,11 @@ export default function InvoicesPage() {
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--warning-bg)] px-4 py-3 text-sm font-bold text-[var(--warning-text)]">
+          {actionError}
+        </p>
+      )}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>

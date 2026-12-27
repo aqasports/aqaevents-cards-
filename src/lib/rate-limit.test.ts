@@ -7,7 +7,7 @@ vi.mock("./prisma", () => ({
   prisma: {
     rateLimitBucket: {
       findUnique: vi.fn(),
-      create: vi.fn(),
+      upsert: vi.fn(),
       update: vi.fn(),
     },
     $transaction: vi.fn((cb: any) => cb(prisma)),
@@ -21,16 +21,15 @@ describe("checkAndIncrement", () => {
 
   it("should create a new bucket on first hit and return limited: false", async () => {
     vi.mocked(prisma.rateLimitBucket.findUnique).mockResolvedValue(null);
-    vi.mocked(prisma.rateLimitBucket.create).mockResolvedValue({} as any);
+    vi.mocked(prisma.rateLimitBucket.upsert).mockResolvedValue({ count: 1 } as any);
 
     const result = await checkAndIncrement("test-key-1", { windowMs: 60000, max: 5 });
 
     expect(result.limited).toBe(false);
-    expect(prisma.rateLimitBucket.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        key: "test-key-1",
-        count: 1,
-      }),
+    expect(prisma.rateLimitBucket.upsert).toHaveBeenCalledWith({
+      where: { key: "test-key-1" },
+      create: expect.objectContaining({ key: "test-key-1", count: 1 }),
+      update: { count: { increment: 1 } },
     });
   });
 
@@ -57,6 +56,7 @@ describe("checkAndIncrement", () => {
       lockUntil: null,
     } as any);
 
+    vi.mocked(prisma.rateLimitBucket.upsert).mockResolvedValue({ count: 6 } as any);
     vi.mocked(prisma.rateLimitBucket.update).mockResolvedValue({} as any);
 
     const result = await checkAndIncrement("test-key-3", { windowMs: 60000, max: 5, lockoutMs: 900000 });
@@ -65,10 +65,7 @@ describe("checkAndIncrement", () => {
     expect(result.retryAfterSeconds).toBe(900); // 15 mins
     expect(prisma.rateLimitBucket.update).toHaveBeenCalledWith({
       where: { key: "test-key-3" },
-      data: expect.objectContaining({
-        count: 6,
-        lockUntil: expect.any(Date),
-      }),
+      data: { lockUntil: expect.any(Date) },
     });
   });
 });

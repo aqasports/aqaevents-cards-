@@ -30,101 +30,44 @@ export async function checkAndIncrement(
       where: { key },
     });
 
-    if (!bucket) {
-      try {
-        await tx.rateLimitBucket.create({
-          data: {
-            key,
-            count: 1,
-            windowStart: now,
-            lockUntil: null,
-          },
-        });
-        return { limited: false };
-      } catch (createErr: any) {
-        if (createErr?.code !== "P2002") {
-          throw createErr;
-        }
-        const existing = await tx.rateLimitBucket.findUnique({ where: { key } });
-        if (!existing) {
-          throw createErr;
-        }
-        const nextCount = existing.count + 1;
-        const isLimited = nextCount > opts.max;
-        const retryAfterSeconds = isLimited
-          ? opts.lockoutMs
-            ? Math.ceil(opts.lockoutMs / 1000)
-            : Math.max(
-                1,
-                Math.ceil((opts.windowMs - (now.getTime() - existing.windowStart.getTime())) / 1000)
-              )
-          : undefined;
-        await tx.rateLimitBucket.update({
-          where: { key },
-          data: {
-            count: nextCount,
-            ...(isLimited && opts.lockoutMs
-              ? { lockUntil: new Date(now.getTime() + opts.lockoutMs) }
-              : {}),
-          },
-        });
-        return isLimited ? { limited: true, retryAfterSeconds } : { limited: false };
-      }
-    }
-
     // Check if bucket is currently locked out
-    if (bucket.lockUntil && now < bucket.lockUntil) {
+    if (bucket?.lockUntil && now < bucket.lockUntil) {
       const retryAfterSeconds = Math.ceil(
         (bucket.lockUntil.getTime() - now.getTime()) / 1000
       );
       return { limited: true, retryAfterSeconds };
     }
 
-    // Check if window has expired
-    if (now.getTime() - bucket.windowStart.getTime() > opts.windowMs) {
-      await tx.rateLimitBucket.update({
-        where: { key },
-        data: {
-          count: 1,
-          windowStart: now,
-          lockUntil: null,
-        },
+    const expired = !!bucket && now.getTime() - bucket.windowStart.getTime() > opts.windowMs;
+    if (expired) {
+      // Matches for one of several parallel requests only, so the new window is reset once.
+      await tx.rateLimitBucket.updateMany({
+        where: { key, windowStart: bucket.windowStart },
+        data: { count: 0, windowStart: now, lockUntil: null },
       });
-      return { limited: false };
     }
 
-    // Within window
-    const newCount = bucket.count + 1;
-    if (newCount > opts.max) {
-      let lockUntil: Date | null = bucket.lockUntil;
-      let retryAfterSeconds = Math.ceil(
-        (opts.windowMs - (now.getTime() - bucket.windowStart.getTime())) / 1000
-      );
-
-      if (opts.lockoutMs) {
-        lockUntil = new Date(now.getTime() + opts.lockoutMs);
-        retryAfterSeconds = Math.ceil(opts.lockoutMs / 1000);
-      }
-
-      await tx.rateLimitBucket.update({
-        where: { key },
-        data: {
-          count: newCount,
-          lockUntil,
-        },
-      });
-
-      return { limited: true, retryAfterSeconds };
-    }
-
-    await tx.rateLimitBucket.update({
+    // The database does the adding, so parallel requests are all counted.
+    const counted = await tx.rateLimitBucket.upsert({
       where: { key },
-      data: {
-        count: newCount,
-      },
+      create: { key, count: 1, windowStart: now, lockUntil: null },
+      update: { count: { increment: 1 } },
     });
+    if ((counted?.count ?? (bucket?.count ?? 0) + 1) <= opts.max) return { limited: false };
 
-    return { limited: false };
+    if (opts.lockoutMs) {
+      await tx.rateLimitBucket.update({
+        where: { key },
+        data: { lockUntil: new Date(now.getTime() + opts.lockoutMs) },
+      });
+      return { limited: true, retryAfterSeconds: Math.ceil(opts.lockoutMs / 1000) };
+    }
+
+    const windowStart = !bucket || expired ? now : bucket.windowStart;
+    return {
+      limited: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((opts.windowMs - (now.getTime() - windowStart.getTime())) / 1000)),
+    };
   };
 
   try {

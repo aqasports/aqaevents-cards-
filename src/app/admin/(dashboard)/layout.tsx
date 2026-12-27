@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { AdminNav } from "@/components/admin/admin-nav";
 import { AuthProvider } from "@/components/providers/session-provider";
+import { passwordStamp } from "@/lib/password-stamp";
 
 // Server component — runs before any child page fetches data.
 // This is the second-layer auth guard: even if middleware fails (e.g. missing env var),
@@ -25,10 +26,10 @@ export default async function DashboardLayout({
 
   const adminExists = await prisma.adminUser.findUnique({
     where: { id: session.user.id },
-    select: { id: true },
+    select: { id: true, passwordHash: true },
   });
 
-  if (!adminExists) {
+  if (!adminExists || session.user.pwv !== passwordStamp(adminExists.passwordHash)) {
     redirect("/admin/login");
   }
 

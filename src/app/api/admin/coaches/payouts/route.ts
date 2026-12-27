@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminSession } from "@/lib/api-auth";
+import { requireAdminSession, requireSuperAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { logAdminAction } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -72,8 +73,10 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const inputPayouts: CoachPayout[] = Array.isArray(body) ? body : [body];
 
-    const savedPayouts: CoachPayout[] = [];
+    const isSuperAdmin = session.user.role === "super_admin";
+    const saves: { payout: CoachPayout; logId?: string }[] = [];
 
+    // Check the whole batch before writing any of it.
     for (const payout of inputPayouts) {
       if (!payout.invoiceCode || !payout.coachId) continue;
 
@@ -85,27 +88,33 @@ export async function POST(request: NextRequest) {
       });
 
       if (!existing) {
-        await prisma.auditLog.create({
-          data: {
-            userId: session.user.id,
-            action: "COACH_PAYOUT_INVOICE",
-            target: payout.invoiceCode,
-            details: JSON.stringify(payout),
-          },
-        });
-        savedPayouts.push(payout);
+        saves.push({ payout: isSuperAdmin ? payout : { ...payout, status: "unpaid", paidAt: undefined } });
+        continue;
+      }
+      if (JSON.parse(existing.details || "{}").status === "paid") {
+        return NextResponse.json(
+          { error: `Payout ${payout.invoiceCode} is already paid and cannot be overwritten.` },
+          { status: 409 }
+        );
+      }
+      if (!isSuperAdmin) {
+        return NextResponse.json({ error: "Only a super admin can change a payout." }, { status: 403 });
+      }
+      saves.push({ payout, logId: existing.id });
+    }
+
+    for (const { payout, logId } of saves) {
+      const details = JSON.stringify(payout);
+      if (logId) {
+        await prisma.auditLog.update({ where: { id: logId }, data: { details } });
       } else {
-        await prisma.auditLog.update({
-          where: { id: existing.id },
-          data: {
-            details: JSON.stringify(payout),
-          },
+        await prisma.auditLog.create({
+          data: { userId: session.user.id, action: "COACH_PAYOUT_INVOICE", target: payout.invoiceCode, details },
         });
-        savedPayouts.push(payout);
       }
     }
 
-    return NextResponse.json({ success: true, count: savedPayouts.length }, { status: 201 });
+    return NextResponse.json({ success: true, count: saves.length }, { status: 201 });
   } catch (err: unknown) {
     logger.error("POST coach payouts error:", err);
     return NextResponse.json({ error: "Failed to save coach payouts" }, { status: 500 });
@@ -113,7 +122,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const { session, error } = await requireAdminSession();
+  const { session, error } = await requireSuperAdminSession();
   if (error || !session) return error;
 
   try {
@@ -166,6 +175,8 @@ export async function PATCH(request: NextRequest) {
       },
     });
 
+    await logAdminAction(session.user.id, "UPDATE_COACH_PAYOUT", targetLog.target ?? targetLog.id, `Status: ${updatedPayout.status}.`);
+
     return NextResponse.json(updatedPayout);
   } catch (err: unknown) {
     logger.error("PATCH coach payouts error:", err);
@@ -174,7 +185,7 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const { session, error } = await requireAdminSession();
+  const { session, error } = await requireSuperAdminSession();
   if (error || !session) return error;
 
   const invoiceId = request.nextUrl.searchParams.get("id");
@@ -209,6 +220,7 @@ export async function DELETE(request: NextRequest) {
 
     if (targetLogId) {
       await prisma.auditLog.delete({ where: { id: targetLogId } });
+      await logAdminAction(session.user.id, "DELETE_COACH_PAYOUT", invoiceCode ?? invoiceId ?? targetLogId, "Deleted a coach payout.");
     }
 
     return NextResponse.json({ success: true });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { logAdminAction } from "@/lib/audit";
 
 const createUserSchema = z.object({
   name: z.string().min(2),
@@ -84,6 +85,8 @@ export async function POST(request: NextRequest) {
       createdAt: true,
     },
   });
+
+  await logAdminAction(session.user.id, "CREATE_ADMIN_USER", user.email, `Role ${user.role}.`);
 
   return NextResponse.json(user, { status: 201 });
 }

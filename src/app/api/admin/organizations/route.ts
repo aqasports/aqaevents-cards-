@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { OrganizationsService } from "@/modules/organizations/service";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
+    const refused = overStaffLimit(session.user.role, Number(body.sharedCreditPool) || 0);
+    if (refused) return refused;
     const org = await orgsService.createOrganization(body, session.user.id);
     return NextResponse.json(org, { status: 201 });
   } catch (err: unknown) {

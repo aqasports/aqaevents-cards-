@@ -6,6 +6,7 @@ import { getEventCardUrl } from "@/lib/tokens";
 import { sendSimulatedNotification } from "@/lib/notifications";
 import { eventBus, EVENTS } from "@/lib/events";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
 
 export const dynamic = "force-dynamic";
 const clientsService = new ClientsService();
@@ -52,6 +53,11 @@ export async function POST(request: NextRequest) {
 
     if (demand.status !== "pending") {
       return NextResponse.json({ error: "Demand is already processed" }, { status: 400 });
+    }
+
+    if (demand.creditType !== "package") {
+      const refused = overStaffLimit(session.user.role, demand.amount ?? 0);
+      if (refused) return refused;
     }
 
     const normalizedCardCode = cardCode.trim().toUpperCase();

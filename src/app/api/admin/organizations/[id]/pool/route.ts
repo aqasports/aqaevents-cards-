@@ -3,6 +3,7 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma, isSqlite } from "@/lib/prisma";
 import { logAdminAction } from "@/lib/audit";
 import { poolAdjustmentSchema } from "@/modules/organizations/validators";
+import { overStaffLimit } from "@/lib/staff-limit";
 
 export async function POST(
   req: NextRequest,
@@ -16,6 +17,8 @@ export async function POST(
   try {
     const body = await req.json();
     const validated = poolAdjustmentSchema.parse(body);
+    const refused = overStaffLimit(session.user.role, validated.delta);
+    if (refused) return refused;
 
     const txResult = await prisma.$transaction(async (tx) => {
       if (!isSqlite && typeof (tx as any).$executeRaw === "function") {

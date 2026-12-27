@@ -10,6 +10,7 @@ declare module "next-auth" {
       role: string;
       organizationId?: string | null;
       userType?: "admin" | "org";
+      pwv?: string;
     };
   }
 

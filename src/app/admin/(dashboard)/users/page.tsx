@@ -95,6 +95,7 @@ interface DatabaseSession {
 
 export default function UsersPage() {
   const { data: session } = useSession();
+  const isSuperAdmin = session?.user?.role === "super_admin";
   const [activeTab, setActiveTab] = useState<"staff" | "coaches" | "reports" | "participation" | "invoices">("staff");
   const [mounted, setMounted] = useState(false);
 
@@ -801,6 +802,7 @@ export default function UsersPage() {
   }
 
   function toggleInvoiceStatus(invoiceId: string) {
+    if (!isSuperAdmin) return;
     const target = payouts.find((p) => p.id === invoiceId);
     if (target) {
       const newStatus = target.status === "paid" ? "unpaid" : "paid";
@@ -1876,14 +1878,16 @@ export default function UsersPage() {
                           >
                             View &amp; Print
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => deleteInvoice(invoice.id)}
-                            className="text-[var(--danger)] hover:bg-red-955/20 cursor-pointer"
-                          >
-                            Delete
-                          </Button>
+                          {isSuperAdmin && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deleteInvoice(invoice.id)}
+                              className="text-[var(--danger)] hover:bg-red-955/20 cursor-pointer"
+                            >
+                              Delete
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -2137,14 +2141,16 @@ export default function UsersPage() {
                 Invoice Details: {selectedInvoice.invoiceCode}
               </h3>
               <div className="flex gap-2">
-                <Button
-                  variant={selectedInvoice.status === "paid" ? "secondary" : "primary"}
-                  size="sm"
-                  onClick={() => toggleInvoiceStatus(selectedInvoice.id)}
-                  className="cursor-pointer"
-                >
-                  Mark as {selectedInvoice.status === "paid" ? "Unpaid" : "Paid"}
-                </Button>
+                {isSuperAdmin && (
+                  <Button
+                    variant={selectedInvoice.status === "paid" ? "secondary" : "primary"}
+                    size="sm"
+                    onClick={() => toggleInvoiceStatus(selectedInvoice.id)}
+                    className="cursor-pointer"
+                  >
+                    Mark as {selectedInvoice.status === "paid" ? "Unpaid" : "Paid"}
+                  </Button>
+                )}
                 <Button variant="primary" size="sm" onClick={() => window.print()} className="cursor-pointer">
                   Print Invoice
                 </Button>

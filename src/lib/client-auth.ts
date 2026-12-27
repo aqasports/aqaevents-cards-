@@ -166,18 +166,16 @@ export async function verifyMagicPin(
   const matches = bucket.count === expectedHash || bucket.count === parseInt(cleanPin, 10);
   if (!matches) {
     try {
-      const attemptBucket = await prisma.rateLimitBucket.findUnique?.({ where: { key: attemptsKey } });
-      const nextAttempts = (attemptBucket?.count ?? 0) + 1;
-      if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+      const attempts = await prisma.rateLimitBucket.upsert?.({
+        where: { key: attemptsKey },
+        create: { key: attemptsKey, count: 1, windowStart: new Date(), lockUntil: bucket.lockUntil },
+        update: { count: { increment: 1 } },
+      });
+      if ((attempts?.count ?? 0) >= MAX_PIN_ATTEMPTS) {
         await prisma.rateLimitBucket.delete({ where: { key } }).catch(() => {});
         await prisma.rateLimitBucket.delete({ where: { key: attemptsKey } }).catch(() => {});
         return { success: false, error: "PIN_EXPIRED_OR_INVALID" };
       }
-      await prisma.rateLimitBucket.upsert?.({
-        where: { key: attemptsKey },
-        create: { key: attemptsKey, count: nextAttempts, windowStart: new Date(), lockUntil: bucket.lockUntil },
-        update: { count: nextAttempts },
-      });
     } catch {
       // ignore if attempts bucket unavailable in mocked tests
     }

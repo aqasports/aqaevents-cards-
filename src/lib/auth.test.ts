@@ -68,7 +68,7 @@ describe("auth utils", () => {
       expect(prisma.rateLimitBucket.upsert).toHaveBeenCalledWith({
         where: { key: "login-email:test@example.com" },
         create: expect.objectContaining({ count: 1 }),
-        update: expect.objectContaining({ count: 1 }),
+        update: { count: { increment: 1 } },
       });
     });
 

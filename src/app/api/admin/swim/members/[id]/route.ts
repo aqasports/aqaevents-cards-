@@ -540,6 +540,14 @@ export async function DELETE(
       return NextResponse.json({ error: "Swimmer profile not found" }, { status: 404 });
     }
 
+    // Deleting cascades to the payments, which are the club's accounts.
+    if (await prisma.swimPayment.count({ where: { memberId: member.id } })) {
+      return NextResponse.json(
+        { error: "This swimmer has recorded payments, so the profile cannot be deleted." },
+        { status: 409 }
+      );
+    }
+
     // Unlink any card associated with this member
     await prisma.swimCard.updateMany({
       where: { memberId: member.id },

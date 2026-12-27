@@ -17,17 +17,16 @@ export async function isCoachLockedOut(email: string): Promise<boolean> {
 export async function recordCoachFailure(email: string): Promise<void> {
   const key = keyFor(email);
   const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    const bucket = await tx.rateLimitBucket.findUnique({ where: { key } });
-    const expired = !!bucket?.lockUntil && now >= bucket.lockUntil;
-    const count = expired ? 1 : (bucket?.count ?? 0) + 1;
-    const lockUntil = count >= MAX_FAILURES ? new Date(now.getTime() + LOCK_MS) : null;
-    await tx.rateLimitBucket.upsert({
-      where: { key },
-      create: { key, count, windowStart: now, lockUntil },
-      update: { count, lockUntil },
-    });
+  // An expired lock starts a fresh count.
+  await prisma.rateLimitBucket.updateMany({ where: { key, lockUntil: { lte: now } }, data: { count: 0, lockUntil: null } });
+  const bucket = await prisma.rateLimitBucket.upsert({
+    where: { key },
+    create: { key, count: 1, windowStart: now, lockUntil: null },
+    update: { count: { increment: 1 } },
   });
+  if ((bucket?.count ?? 0) >= MAX_FAILURES) {
+    await prisma.rateLimitBucket.update({ where: { key }, data: { lockUntil: new Date(now.getTime() + LOCK_MS) } });
+  }
 }
 
 export async function clearCoachFailures(email: string): Promise<void> {

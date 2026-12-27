@@ -3,6 +3,8 @@ import { requireAdminSession, requireSuperAdminSession } from "@/lib/api-auth";
 import { BillingService } from "@/modules/invoices/service";
 import { updateInvoiceSchema } from "@/modules/invoices/validators";
 import { logger } from "@/lib/logger";
+import { prisma } from "@/lib/prisma";
+import { isNotesData, notedMove, overStaffLimit } from "@/lib/staff-limit";
 
 const billingService = new BillingService();
 
@@ -43,6 +45,23 @@ export async function PATCH(
   }
 
   try {
+    const { status, notes } = parsed.data;
+    if (session.user.role !== "super_admin" && (status || notes)) {
+      const current = await prisma.invoice.findUnique({
+        where: { id },
+        select: { status: true, notes: true, amount: true },
+      });
+      // The service only replaces stored notes that are not data, so only then could new data take over.
+      const storedIsData = !!current?.notes?.startsWith("{") && current.notes.endsWith("}") && isNotesData(current.notes);
+      if (notes && isNotesData(notes) && !storedIsData) {
+        return NextResponse.json({ error: "Only a super admin can write credit data into invoice notes." }, { status: 403 });
+      }
+      if (current && status && status !== current.status) {
+        const refused = overStaffLimit(session.user.role, await notedMove(current));
+        if (refused) return refused;
+      }
+    }
+
     const result = await billingService.updateInvoiceWithCredits(id, parsed.data, session.user.id);
     return NextResponse.json(result);
   } catch (err: unknown) {

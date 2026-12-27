@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { logAdminAction } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { passwordStamp } from "@/lib/password-stamp";
 
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
@@ -189,6 +190,7 @@ export const authOptions: NextAuthOptions = {
           role: adminUser.role,
           organizationId: null,
           userType: "admin" as const,
+          pwv: passwordStamp(adminUser.passwordHash),
         };
       },
     }),
@@ -200,6 +202,7 @@ export const authOptions: NextAuthOptions = {
         token.role = (user as { role?: string }).role ?? "staff";
         token.organizationId = (user as { organizationId?: string | null }).organizationId ?? null;
         token.userType = (user as { userType?: "admin" | "org" }).userType ?? "admin";
+        token.pwv = (user as { pwv?: string }).pwv;
       }
       return token;
     },
@@ -209,6 +212,7 @@ export const authOptions: NextAuthOptions = {
         session.user.role = token.role as string;
         session.user.organizationId = (token.organizationId as string) || null;
         session.user.userType = (token.userType as "admin" | "org") || "admin";
+        session.user.pwv = token.pwv as string | undefined;
       }
       return session;
     },

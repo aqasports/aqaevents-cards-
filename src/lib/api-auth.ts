@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "./auth-options";
 import { prisma } from "./prisma";
 import { logger } from "@/lib/logger";
+import { passwordStamp } from "@/lib/password-stamp";
 
 export async function requireAdminSession() {
   try {
@@ -14,11 +15,11 @@ export async function requireAdminSession() {
 
     // Verify that the user still exists in the database and sync live role.
     // This catches stale sessions from database resets or role demotions.
-    let userExists: { id: string; role?: string } | null = null;
+    let userExists: { id: string; role?: string; passwordHash?: string } | null = null;
     try {
       userExists = await prisma.adminUser.findUnique({
         where: { id: session.user.id },
-        select: { id: true, role: true },
+        select: { id: true, role: true, passwordHash: true },
       });
     } catch (dbErr) {
       logger.error("[api-auth] Database error verifying user:", dbErr);
@@ -38,6 +39,14 @@ export async function requireAdminSession() {
           { error: "Stale session. If you recently reset the database, please log out of the admin panel and log back in." },
           { status: 401 }
         ),
+      };
+    }
+
+    // A session with no stamp predates this check and would otherwise renew itself for ever.
+    if (userExists.passwordHash && session.user.pwv !== passwordStamp(userExists.passwordHash)) {
+      return {
+        session: null,
+        error: NextResponse.json({ error: "Your password was changed. Please sign in again." }, { status: 401 }),
       };
     }
 

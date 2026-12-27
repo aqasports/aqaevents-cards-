@@ -3,6 +3,7 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { BillingService } from "@/modules/invoices/service";
 import { createInvoiceSchema } from "@/modules/invoices/validators";
 import { logger } from "@/lib/logger";
+import { notedMove, overStaffLimit } from "@/lib/staff-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (parsed.data.category === "sale") {
+      const sale = { notes: parsed.data.notes ?? null, amount: parsed.data.amount };
+      const refused = overStaffLimit(session.user.role, await notedMove(sale));
+      if (refused) return refused;
+    }
+
     const result = await billingService.createInvoiceWithCredits(parsed.data, session.user.id);
     return NextResponse.json(result, { status: 201 });
   } catch (err: unknown) {

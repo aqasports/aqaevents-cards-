@@ -3,6 +3,8 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { generateCardCode, generatePublicToken } from "@/lib/tokens";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
+import { logAdminAction } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +67,8 @@ export async function POST(
             { status: 400 }
           );
         }
+        const refused = overStaffLimit(session.user.role, rawCredits);
+        if (refused) return refused;
       }
     }
 
@@ -203,6 +207,13 @@ export async function POST(
         cardsGenerated,
       };
     });
+
+    await logAdminAction(
+      session.user.id,
+      "BULK_IMPORT_CLIENTS",
+      org.name,
+      `Created ${result.createdCount}, updated ${result.updatedCount}, granted ${result.totalCreditsGranted} credits.`
+    );
 
     return NextResponse.json(result, { status: 201 });
   } catch (err: unknown) {

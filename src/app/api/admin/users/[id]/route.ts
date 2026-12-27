@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { logAdminAction } from "@/lib/audit";
 
 const updateUserSchema = z.object({
   name: z.string().min(2).optional(),
@@ -42,6 +43,9 @@ export async function PATCH(
     select: { id: true, name: true, email: true, role: true, createdAt: true },
   });
 
+  const changed = [data.name && "name", data.role && `role ${data.role}`, data.passwordHash && "password reset"].filter(Boolean);
+  await logAdminAction(session.user.id, "UPDATE_ADMIN_USER", user.email, `Changed: ${changed.join(", ")}.`);
+
   return NextResponse.json(user);
 }
 
@@ -67,6 +71,7 @@ export async function DELETE(
   }
 
   await prisma.adminUser.delete({ where: { id } });
+  await logAdminAction(session.user.id, "DELETE_ADMIN_USER", id, "Deleted an admin account.");
 
   return NextResponse.json({ ok: true });
 }

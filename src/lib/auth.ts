@@ -120,17 +120,17 @@ export async function recordFailedAttempt(email: string): Promise<void> {
     const key = `login-email:${email.toLowerCase()}`;
     const now = new Date();
 
-    await prisma.$transaction(async (tx) => {
-      const bucket = await tx.rateLimitBucket.findUnique({ where: { key } });
-      const currentCount = (bucket?.count ?? 0) + 1;
-      const lockUntil = currentCount >= 5 ? new Date(now.getTime() + 15 * 60 * 1000) : null;
-
-      await tx.rateLimitBucket.upsert({
-        where: { key },
-        create: { key, count: 1, windowStart: now, lockUntil },
-        update: { count: currentCount, lockUntil },
-      });
+    const bucket = await prisma.rateLimitBucket.upsert({
+      where: { key },
+      create: { key, count: 1, windowStart: now, lockUntil: null },
+      update: { count: { increment: 1 } },
     });
+    if ((bucket?.count ?? 0) >= 5) {
+      await prisma.rateLimitBucket.update({
+        where: { key },
+        data: { lockUntil: new Date(now.getTime() + 15 * 60 * 1000) },
+      });
+    }
   } catch (err) {
     if (isTableMissingError(err)) return; // degrade gracefully
     throw err;

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession, requireSuperAdminSession } from "@/lib/api-auth";
 import { OrganizationsService } from "@/modules/organizations/service";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +45,11 @@ export async function PATCH(
   const { id } = await params;
   try {
     const body = await request.json();
+    if (typeof body.sharedCreditPool === "number" && session.user.role !== "super_admin") {
+      const current = await prisma.organization.findUnique({ where: { id }, select: { sharedCreditPool: true } });
+      const refused = overStaffLimit(session.user.role, body.sharedCreditPool - (current?.sharedCreditPool ?? 0));
+      if (refused) return refused;
+    }
     const updated = await orgsService.updateOrganization(id, body, session.user.id);
     return NextResponse.json(updated);
   } catch (err: unknown) {

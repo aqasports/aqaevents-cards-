@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getEffectiveCreditRateForClient } from "@/lib/organizations";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +107,8 @@ export async function POST(
     let amount = 0;
     const creditsToTopUp = Number(totalCreditsPurchased) || 0;
     const specifiedCustomAmount = Number(customAmount) || 0;
+    const refused = overStaffLimit(session.user.role, creditsToTopUp);
+    if (refused) return refused;
 
     if (specifiedCustomAmount > 0) {
       amount = Math.round(specifiedCustomAmount);

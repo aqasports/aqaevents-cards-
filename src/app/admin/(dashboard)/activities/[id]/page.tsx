@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 import { formatDate, useLocale } from "@/lib/i18n";
 import {
   Alert,
@@ -743,6 +744,7 @@ function getNextFourDates(selectedDays: number[], timeStr: string): Date[] {
 import { useCreditRate } from "@/lib/use-credit-rate";
 
 export default function ActivityDetailPage() {
+  const isSuperAdmin = useSession().data?.user?.role === "super_admin";
   const params = useParams<{ id: string }>();
   const router = useRouter();
 
@@ -1584,9 +1586,11 @@ export default function ActivityDetailPage() {
                       <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setEditingSession(session); }} className="text-[var(--primary)] hover:opacity-80 font-bold">
                         Edit
                       </Button>
-                      <Button variant="ghost" size="sm" loading={deletingSessionId === session.id} onClick={(e) => { e.stopPropagation(); handleDeleteEvent(session.id, session.redemptions.length); }} className="text-red-400 hover:text-red-300 font-bold">
-                        Cancel
-                      </Button>
+                      {isSuperAdmin && (
+                        <Button variant="ghost" size="sm" loading={deletingSessionId === session.id} onClick={(e) => { e.stopPropagation(); handleDeleteEvent(session.id, session.redemptions.length); }} className="text-red-400 hover:text-red-300 font-bold">
+                          Cancel
+                        </Button>
+                      )}
                     </div>
                   </div>
                   {expandedEventId === session.id && (
@@ -2477,22 +2481,24 @@ export default function ActivityDetailPage() {
                       </div>
 
                       {/* Permanently delete */}
-                      <div className="flex justify-end">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          loading={deletingSessionId === session.id}
-                          onClick={() => handleHardDeleteEvent(session.id, session.redemptions.length)}
-                          className="text-red-400 hover:text-red-300 hover:bg-red-500/15 font-bold"
-                        >
-                          <span className="flex items-center gap-1">
-                            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                            </svg>
-                            Erase Permanently
-                          </span>
-                        </Button>
-                      </div>
+                      {isSuperAdmin && (
+                        <div className="flex justify-end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            loading={deletingSessionId === session.id}
+                            onClick={() => handleHardDeleteEvent(session.id, session.redemptions.length)}
+                            className="text-red-400 hover:text-red-300 hover:bg-red-500/15 font-bold"
+                          >
+                            <span className="flex items-center gap-1">
+                              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                              </svg>
+                              Erase Permanently
+                            </span>
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

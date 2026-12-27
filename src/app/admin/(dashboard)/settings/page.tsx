@@ -162,8 +162,9 @@ export default function SettingsPage() {
     const data = await res.json();
 
     if (res.ok) {
-      setMessage({ text: "Password updated successfully.", tone: "success" });
+      setMessage({ text: "Password updated. Please sign in again.", tone: "success" });
       (event.target as HTMLFormElement).reset();
+      signOut({ callbackUrl: "/admin/login" });
     } else {
       setMessage({ text: data.error ?? "Failed to update password.", tone: "danger" });
     }

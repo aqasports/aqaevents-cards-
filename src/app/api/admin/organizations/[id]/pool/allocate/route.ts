@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
+import { overStaffLimit } from "@/lib/staff-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,8 @@ export async function POST(
   try {
     const body = await request.json();
     const { clientId, amount, reason } = allocateSchema.parse(body);
+    const refused = overStaffLimit(session.user.role, amount);
+    if (refused) return refused;
 
     const result = await prisma.$transaction(async (tx) => {
       const org = await tx.organization.findUnique({

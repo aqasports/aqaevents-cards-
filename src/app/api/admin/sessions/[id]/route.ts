@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminSession } from "@/lib/api-auth";
+import { requireAdminSession, requireSuperAdminSession } from "@/lib/api-auth";
 import { ActivitiesService } from "@/modules/activities/service";
 import { BillingService } from "@/modules/invoices/service";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { logAdminAction } from "@/lib/audit";
 
 const activitiesService = new ActivitiesService();
 const billingService = new BillingService();
@@ -60,7 +61,7 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { session, error } = await requireAdminSession();
+  const { session, error } = await requireSuperAdminSession();
   if (error || !session) return error;
 
   const { id } = await params;
@@ -75,6 +76,7 @@ export async function DELETE(
     }
 
     const result = await activitiesService.deleteSession(id, hard);
+    await logAdminAction(session.user.id, hard ? "DELETE_SESSION" : "CANCEL_SESSION", `Session ${id}`, hard ? "Permanently deleted." : "Cancelled and refunded.");
     return NextResponse.json(hard ? { deleted: true, session: result } : result);
   } catch (err: unknown) {
     logger.error("DELETE session API error:", err);
@@ -93,6 +95,14 @@ export async function PATCH(
   const body = await request.json();
 
   try {
+    // Turning an active session off is a cancellation.
+    if (body.active === false && session.user.role !== "super_admin") {
+      const current = await prisma.activitySession.findUnique({ where: { id }, select: { active: true } });
+      if (current?.active) {
+        return NextResponse.json({ error: "Only a super admin can cancel a session." }, { status: 403 });
+      }
+    }
+
     const result = await activitiesService.updateSession(id, {
       location: body.location !== undefined ? body.location : undefined,
       capacity: body.capacity !== undefined ? body.capacity : undefined,
@@ -102,6 +112,9 @@ export async function PATCH(
       sessionDate: body.sessionDate ? new Date(body.sessionDate) : undefined,
       active: body.active !== undefined ? body.active : undefined,
     });
+    if (body.active === false) {
+      await logAdminAction(session.user.id, "CANCEL_SESSION", `Session ${id}`, "Set inactive by an edit; nobody was refunded.");
+    }
     return NextResponse.json(result);
   } catch (err: unknown) {
     logger.error("PATCH session API error:", err);
