@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Alert, Button, Card, PageHeader, Badge, EmptyState } from "@/components/admin/ui";
+import { useTranslations } from "@/lib/i18n";
 
 type Proposal = {
   id: string;
@@ -10,10 +11,22 @@ type Proposal = {
   reasoning: string;
   status: "pending" | "approved" | "rejected";
   reviewedBy: string | null;
+  executedAt: string | null;
   createdAt: string;
 };
 
+/** What the change does in plain words. Only proposals from AI apps carry it. */
+function proposalSummary(payload: string): string | null {
+  try {
+    const summary = JSON.parse(payload)?.summary;
+    return typeof summary === "string" ? summary : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function AiProposalsPage() {
+  const { t } = useTranslations("aiProposalsPage");
   const [loading, setLoading] = useState(true);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [message, setMessage] = useState<{ text: string; tone: "success" | "danger" } | null>(null);
@@ -102,6 +115,15 @@ export default function AiProposalsPage() {
                 </div>
                 <span className="text-xs text-[var(--muted)]">{new Date(item.createdAt).toLocaleString()}</span>
               </div>
+
+              {proposalSummary(item.proposedPayload) && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">{t("effect")}</h4>
+                  <p className="text-sm font-semibold text-[var(--foreground)] mt-1" dir="auto">{proposalSummary(item.proposedPayload)}</p>
+                </div>
+              )}
+
+              {item.status === "approved" && !item.executedAt && <Alert tone="danger">{t("notConfirmed")}</Alert>}
 
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">AI Reasoning:</h4>

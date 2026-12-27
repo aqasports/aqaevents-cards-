@@ -3,13 +3,19 @@ import { requireSuperAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
+import { CUSTOMER_SEGMENTS, leadStatusPayload, moveSwimmerPayload } from "@/lib/ai-actions";
+import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { POST as assignSwimmer } from "@/app/api/admin/swim/groups/[id]/assign/route";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_CUSTOMER_SEGMENTS = ["Standard", "High-Value", "VIP", "Inactive"] as const;
+const CHANGED = "This record changed since the proposal was made. Reject it and ask for a new one.";
+
+/** Thrown inside the transaction so that the approval is undone too. */
+class RecordChanged extends Error {}
 
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { session, error } = await requireSuperAdminSession();
@@ -46,7 +52,7 @@ export async function POST(
         const segment = typeof payload.customerSegment === "string" ? payload.customerSegment : "";
         if (
           !clientId ||
-          !ALLOWED_CUSTOMER_SEGMENTS.includes(segment as (typeof ALLOWED_CUSTOMER_SEGMENTS)[number])
+          !CUSTOMER_SEGMENTS.includes(segment as (typeof CUSTOMER_SEGMENTS)[number])
         ) {
           return {
             ok: false as const,
@@ -64,6 +70,23 @@ export async function POST(
             error: "Invalid PROVISION_CREDITS payload: clientId and positive amount <= 500 are required",
           };
         }
+      } else if (queueItem.actionType === "UPDATE_LEAD_STATUS") {
+        if (!leadStatusPayload.safeParse(payload).success) {
+          return { ok: false as const, status: 400, error: "Invalid UPDATE_LEAD_STATUS payload" };
+        }
+      } else if (queueItem.actionType === "MOVE_SWIMMER_GROUP") {
+        const move = moveSwimmerPayload.safeParse(payload);
+        if (!move.success) {
+          return { ok: false as const, status: 400, error: "Invalid MOVE_SWIMMER_GROUP payload" };
+        }
+        const member = await tx.swimMember.findUnique({
+          where: { id: move.data.memberId },
+          select: { groupId: true, notes: true },
+        });
+        const groupIds = member ? decodeMemberGroupIds(member.notes, member.groupId) : null;
+        if (groupIds?.join() !== move.data.fromGroupIds.join()) {
+          return { ok: false as const, status: 409, error: CHANGED };
+        }
       } else {
         return {
           ok: false as const,
@@ -79,7 +102,8 @@ export async function POST(
           status: "approved",
           reviewedBy: session.user.id,
           reviewedAt: now,
-          executedAt: now,
+          // A group move runs after this transaction, and is marked done only once it worked.
+          executedAt: queueItem.actionType === "MOVE_SWIMMER_GROUP" ? null : now,
         },
       });
 
@@ -105,6 +129,10 @@ export async function POST(
             createdById: session.user.id,
           },
         });
+      } else if (queueItem.actionType === "UPDATE_LEAD_STATUS") {
+        const { leadId, status, fromStatus } = leadStatusPayload.parse(payload);
+        const changed = await tx.swimLead.updateMany({ where: { id: leadId, status: fromStatus }, data: { status } });
+        if (changed.count === 0) throw new RecordChanged();
       }
 
       const updated = await tx.aiActionQueue.findUnique({ where: { id } });
@@ -112,6 +140,7 @@ export async function POST(
       return {
         ok: true as const,
         actionType: queueItem.actionType,
+        payload,
         queueItem: updated ?? {
           ...queueItem,
           status: "approved",
@@ -126,6 +155,30 @@ export async function POST(
       return NextResponse.json({ error: txOutcome.error }, { status: txOutcome.status });
     }
 
+    if (txOutcome.actionType === "MOVE_SWIMMER_GROUP") {
+      // The group page's own route: same capacity, price and notification rules, as this super admin.
+      const { memberId, toGroupId } = moveSwimmerPayload.parse(txOutcome.payload);
+      const moved = await assignSwimmer(
+        new NextRequest(new URL(`/api/admin/swim/groups/${toGroupId}/assign`, request.url), {
+          method: "POST",
+          body: JSON.stringify({ memberId }),
+        }),
+        { params: Promise.resolve({ id: toGroupId }) }
+      );
+      if (!moved?.ok) {
+        await prisma.aiActionQueue.updateMany({
+          where: { id, status: "approved", executedAt: null },
+          data: { status: "pending", reviewedBy: null, reviewedAt: null },
+        });
+        const reply = await moved?.json().catch(() => null);
+        return NextResponse.json(
+          { error: reply?.error ?? "The swimmer could not be moved." },
+          { status: moved?.status ?? 500 }
+        );
+      }
+      txOutcome.queueItem = await prisma.aiActionQueue.update({ where: { id }, data: { executedAt: new Date() } });
+    }
+
     await logAdminAction(
       session.user.id,
       "APPROVE_AI_ACTION",
@@ -138,6 +191,7 @@ export async function POST(
       queueItem: txOutcome.queueItem,
     });
   } catch (err: unknown) {
+    if (err instanceof RecordChanged) return NextResponse.json({ error: CHANGED }, { status: 409 });
     logger.error("POST approve AI action error:", err);
     const details = err instanceof Error ? err.message : String(err);
     return NextResponse.json(

@@ -6,6 +6,10 @@ export type Locale = "en" | "fr" | "ar";
 
 const dictionaries = {
   en: {
+    aiProposalsPage: {
+      effect: "If you approve",
+      notConfirmed: "Approved, but the ERP did not confirm the change was made. Check the record before proposing it again.",
+    },
     clubsEmpty: {
       title: "No partner clubs yet",
       description: "Create your first partner club to get started.",
@@ -2505,6 +2509,10 @@ const dictionaries = {
 
 
   fr: {
+    aiProposalsPage: {
+      effect: "Si vous approuvez",
+      notConfirmed: "Approuvée, mais l'ERP n'a pas confirmé la modification. Vérifiez la fiche avant de la proposer à nouveau.",
+    },
     clubsEmpty: {
       title: "Aucun club partenaire pour le moment",
       description: "Créez votre premier club partenaire pour commencer.",
@@ -5003,6 +5011,10 @@ const dictionaries = {
   },
 
   ar: {
+    aiProposalsPage: {
+      effect: "عند الموافقة",
+      notConfirmed: "تمت الموافقة، لكن النظام لم يؤكد تنفيذ التغيير. تحقق من السجل قبل اقتراحه من جديد.",
+    },
     clubsEmpty: {
       title: "لا توجد أندية شريكة بعد",
       description: "أنشئ أول نادٍ شريك للبدء.",

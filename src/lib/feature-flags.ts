@@ -37,6 +37,12 @@ export const FLAG_REGISTRY: FlagDefinition[] = [
       "Enable AQA Coaches API and Mobile App access.",
     default: true,
   },
+  {
+    key: "mcp_enabled",
+    description:
+      "Let AI apps with a valid key (Claude Code, Antigravity) read the ERP and propose changes. Turning this off stops them at once.",
+    default: false,
+  },
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
