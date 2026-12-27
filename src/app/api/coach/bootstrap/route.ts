@@ -17,6 +17,7 @@ import {
   AQA_STROKE_BAR_DEFS,
   aggregateSwimmerCumulativeBilan,
   computeSwimmerSuiviProgression,
+  totalDistanceFromRecent,
 } from "@/lib/swim-skills";
 import { getCurrentHonorLockStatus } from "@/lib/swim-honors";
 import { countSecondaryByGroup, decodeMemberGroupIds } from "@/lib/swim-groups";
@@ -52,23 +53,13 @@ export async function GET(req: NextRequest) {
       coachName: coach.name,
     });
 
-    // 2. Materialize sessions for the upcoming 7 days on-demand (fast gate)
+    // 2. Create or update the sessions of the upcoming 7 days
     const now = new Date();
     const today = toMidnightUTC(now);
     const nextWeek = new Date(today);
     nextWeek.setDate(nextWeek.getDate() + 7);
 
-    if (groupIds.length > 0) {
-      const existingCount = await prisma.swimSession.count({
-        where: {
-          groupId: { in: groupIds },
-          sessionDate: { gte: today, lte: nextWeek },
-        },
-      });
-      if (existingCount === 0) {
-        await ensureSessions(groupIds, today, nextWeek);
-      }
-    }
+    await ensureSessions(groupIds, today, nextWeek);
 
     // Same swimmer scope for the roster query and the attendance counts below.
     const memberScopeWhere: Prisma.SwimMemberWhereInput = {
@@ -205,11 +196,13 @@ export async function GET(req: NextRequest) {
                 groupId: true,
                 notes: true,
                 group: { select: { id: true, name: true } },
+                _count: { select: { techReviews: true } },
                 // Attendance history is no longer downloaded here: it grew every week and was only
                 // used for counts, which now come from the SQL groupBy below.
                 techReviews: {
                   orderBy: { createdAt: "desc" },
-                  take: 2,
+                  // The newest ones carry the running totals: the full history is not downloaded here.
+                  take: 5,
                   select: {
                     skills: true,
                     metrics: true,
@@ -369,10 +362,10 @@ export async function GET(req: NextRequest) {
         canEditSession = true;
       } else if (role === "assistant") {
         canEditSession = false;
-      } else if (isCoveredByOtherCoach) {
-        canEditSession = false;
       } else if (s.actualCoachId === coach.id) {
         canEditSession = true;
+      } else if (isCoveredByOtherCoach) {
+        canEditSession = false;
       } else {
         canEditSession = true;
       }
@@ -504,7 +497,7 @@ export async function GET(req: NextRequest) {
       const latestRev = m.techReviews[0];
       const prog = computeSwimmerSuiviProgression(
         latestRev?.skills || null,
-        m.techReviews.length
+        m._count.techReviews
       );
       const cumulative = aggregateSwimmerCumulativeBilan(m.techReviews);
 
@@ -533,11 +526,11 @@ export async function GET(req: NextRequest) {
         totalPresences: presences,
         totalAbsences: absences,
         attendanceRate,
-        reviewCount: m.techReviews.length,
+        reviewCount: m._count.techReviews,
         avgSkillScore: prog.avgSkillScore,
         bars: cumulative.bars,
         lastTouchedBar: cumulative.lastTouchedBar,
-        totalDistanceMeters: cumulative.totalDistanceMeters,
+        totalDistanceMeters: totalDistanceFromRecent(m.techReviews),
         record50m: cumulative.record50m,
         recordApnea: cumulative.recordApnea,
         weightKg: cumulative.weightKg,

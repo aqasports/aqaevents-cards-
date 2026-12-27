@@ -6,14 +6,16 @@ import { canManageTechReview } from "@/lib/coach-rbac";
 import { logAdminAction } from "@/lib/audit";
 import {
   aggregateSwimmerCumulativeBilan,
+  mergeStrokeBars,
+  resolveReviewBadge,
   StrokeBarKey,
-  SwimmerStrokeBars,
 } from "@/lib/swim-skills";
 import {
   HonorBadgeType,
   submitSwimmerHonorNomination,
 } from "@/lib/swim-honors";
 import { logger } from "@/lib/logger";
+import { strokeBarsInputSchema } from "@/lib/coach-contract";
 import { scheduleMemberProgressPush } from "@/lib/member-push";
 
 export const dynamic = "force-dynamic";
@@ -28,20 +30,12 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: corsHeaders });
 }
 
-const barsSchema = z.object({
-  basics: z.number().min(0).max(200).default(0),
-  crawl: z.number().min(0).max(200).default(0),
-  backstroke: z.number().min(0).max(200).default(0),
-  breaststroke: z.number().min(0).max(200).default(0),
-  butterfly: z.number().min(0).max(200).default(0),
-});
-
 const reviewSchema = z.object({
   clientMutationId: z.string().optional().nullable(),
   memberId: z.string().optional().nullable(),
   kind: z.enum(["assessment", "observation"]).default("assessment"),
   sessionId: z.string().optional().nullable(),
-  bars: barsSchema.optional().nullable(),
+  bars: strokeBarsInputSchema.optional().nullable(),
   lastTouchedBar: z
     .enum(["basics", "crawl", "backstroke", "breaststroke", "butterfly"])
     .optional()
@@ -148,20 +142,11 @@ export async function POST(
     const existingReviews = await prisma.swimTechReview.findMany({
       where: { memberId },
       orderBy: { createdAt: "desc" },
-      take: 50,
       select: { skills: true, metrics: true, strengths: true },
     });
     const cumulative = aggregateSwimmerCumulativeBilan(existingReviews);
 
-    const bars: SwimmerStrokeBars = data.bars
-      ? {
-          basics: Math.round(data.bars.basics),
-          crawl: Math.round(data.bars.crawl),
-          backstroke: Math.round(data.bars.backstroke),
-          breaststroke: Math.round(data.bars.breaststroke),
-          butterfly: Math.round(data.bars.butterfly),
-        }
-      : cumulative.bars;
+    const bars = mergeStrokeBars(cumulative.bars, data.bars);
 
     const lastTouchedBar: StrokeBarKey =
       data.lastTouchedBar || cumulative.lastTouchedBar || "basics";
@@ -202,12 +187,15 @@ export async function POST(
     const chosenBadgeKey =
       data.awardedBadgeKey?.trim() || data.badgeKey?.trim() || null;
 
-    const honorType: HonorBadgeType | null =
-      data.honorRequestType ||
-      (chosenBadgeKey === "swimmer_of_the_month" ||
-      chosenBadgeKey === "swimmer_of_the_year"
-        ? chosenBadgeKey
-        : null);
+    // Only an explicit request counts: the badge key also carries the badge the swimmer already has.
+    const honorType: HonorBadgeType | null = data.honorRequestType ?? null;
+
+    // Stored under its one standard name, whatever language the phone uses.
+    const badge = resolveReviewBadge(chosenBadgeKey, existingReviews);
+    const finalRecommendedLevel =
+      (chosenBadgeKey ? null : data.recommendedLevel?.trim() || data.overallLevel?.trim()) ||
+      badge?.label ||
+      null;
 
     const newTotalDistanceMeters =
       cumulative.totalDistanceMeters + (sessionVolumeMeters || 0);
@@ -259,14 +247,9 @@ export async function POST(
         weightKg,
         heightCm,
         wordFromCoach,
-        awardedBadgeKey:
-          honorType ? null : chosenBadgeKey, // Honor badge is awarded upon ERP admin approval
+        awardedBadgeKey: badge?.key ?? null, // An honor badge is awarded upon ERP admin approval
         honorRequestType: honorType,
-        recommendedLevel:
-          data.recommendedLevel ||
-          data.overallLevel ||
-          (honorType ? null : chosenBadgeKey) ||
-          null,
+        recommendedLevel: finalRecommendedLevel,
         chrono25mFreestyle: data.chrono25mFreestyle ?? null,
         chrono50mFreestyle: record50m,
         maxDistanceMeters: sessionVolumeMeters,
@@ -279,12 +262,6 @@ export async function POST(
         skillsPayload[k] = s.score;
       }
     }
-
-    const finalRecommendedLevel =
-      data.recommendedLevel ||
-      data.overallLevel ||
-      (!honorType ? chosenBadgeKey : null) ||
-      null;
 
     const review = await prisma.swimTechReview.create({
       data: {
@@ -303,12 +280,8 @@ export async function POST(
       },
     });
 
-    if (finalRecommendedLevel && finalRecommendedLevel.trim().length > 0) {
-      await prisma.swimMember.update({
-        where: { id: memberId },
-        data: { level: finalRecommendedLevel.trim() },
-      });
-    }
+    // SwimMember.level is left alone: it says old or new member, which the ERP filters and the public
+    // profile depend on. The badge lives on the review.
 
     await logAdminAction(
       null,

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCoachSession } from "@/lib/coach-auth";
-import { canViewSession } from "@/lib/coach-rbac";
+import { canEditAttendance, canViewSession } from "@/lib/coach-rbac";
 import { getGroupRoster } from "@/lib/swim-roster";
 import { computeEndTime, extractGroupScheduleMeta } from "@/lib/swim-sessions";
 import {
@@ -65,7 +65,7 @@ export async function GET(
       );
     }
 
-    const [roster, ratingLog, otherSwimmers, honorLockStatus] = await Promise.all([
+    const [roster, ratingLog, otherSwimmers, honorLockStatus, editAuth] = await Promise.all([
       getGroupRoster(session.groupId),
       prisma.auditLog.findFirst({
         where: {
@@ -89,6 +89,7 @@ export async function GET(
         orderBy: { fullName: "asc" },
       }),
       getCurrentHonorLockStatus(),
+      canEditAttendance({ coachId: coach.id, role, coachName: coach.name }, session),
     ]);
 
     let sessionRating: Record<string, unknown> | null = null;
@@ -288,7 +289,7 @@ export async function GET(
     const meta = extractGroupScheduleMeta(session.group.schedule);
     const endTime = computeEndTime(session.startTime, 60);
     const pool = session.location || meta.pool || "Piscine AQA";
-    const isViewOnly = role === "assistant" || session.status === "cancelled";
+    const isViewOnly = !editAuth.allowed;
 
     return NextResponse.json(
       {

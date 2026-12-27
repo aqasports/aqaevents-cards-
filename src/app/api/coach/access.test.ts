@@ -23,9 +23,11 @@ vi.mock("@/lib/prisma", () => ({
   isSqlite: true,
   prisma: {
     swimMember: { findUnique: vi.fn() },
+    swimAttendance: { groupBy: vi.fn().mockResolvedValue([]) },
     swimSession: { findUnique: vi.fn(), findMany: vi.fn() },
     swimCoachAbsence: { create: vi.fn() },
-    swimReplacement: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    swimReplacement: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), createMany: vi.fn() },
+    coach: { findFirst: vi.fn().mockResolvedValue({ id: "coach-2" }) },
     $transaction: vi.fn(),
   },
 }));
@@ -64,6 +66,24 @@ describe("a coach only reaches his own groups", () => {
     const res = await declareAbsence(json({ startDate: "2027-01-05", substituteCoachId: "coach-1" }));
     expect(res.status).toBe(400);
     expect(prisma.swimCoachAbsence.create).not.toHaveBeenCalled();
+  });
+
+  it("asks for a substitute on every session of the absence, and only on his own", async () => {
+    vi.mocked(requireCoachSession).mockResolvedValue({
+      error: null,
+      coach: { id: "coach-1", name: "Sami" },
+      role: "head_coach",
+    } as any);
+    vi.mocked(prisma.swimCoachAbsence.create).mockResolvedValue({ id: "a1", reason: "other" } as any);
+    vi.mocked(prisma.swimSession.findMany).mockResolvedValue(Array.from({ length: 15 }, (_, i) => ({ id: `s${i}` })) as any);
+    const res = await declareAbsence(json({ startDate: "2027-01-05", endDate: "2027-01-30" }));
+    expect((await res.json()).replacementsCreated).toBe(15);
+    const query = vi.mocked(prisma.swimSession.findMany).mock.calls[0][0] as any;
+    expect(query.where.actualCoachId).toBe("coach-1");
+    expect(query.take).toBeUndefined();
+    const rows = (prisma.swimReplacement as any).createMany.mock.calls[0][0].data;
+    expect(rows).toHaveLength(15);
+    expect(rows[0]).toMatchObject({ absenceId: "a1", originalCoachId: "coach-1", status: "proposed" });
   });
 
   it("cannot answer a replacement request twice", async () => {

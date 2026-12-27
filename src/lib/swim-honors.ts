@@ -440,7 +440,6 @@ export async function decideHonorNominationByAdmin(params: {
   const existingReviews = await prisma.swimTechReview.findMany({
     where: { memberId },
     orderBy: { createdAt: "desc" },
-    take: 50,
     select: { skills: true, metrics: true, strengths: true },
   });
   const cumulative = aggregateSwimmerCumulativeBilan(existingReviews);

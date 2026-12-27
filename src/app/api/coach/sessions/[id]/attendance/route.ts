@@ -6,6 +6,8 @@ import { canEditAttendance } from "@/lib/coach-rbac";
 import { logAdminAction } from "@/lib/audit";
 import {
   aggregateSwimmerCumulativeBilan,
+  mergeStrokeBars,
+  resolveReviewBadge,
   StrokeBarKey,
   SwimmerStrokeBars,
 } from "@/lib/swim-skills";
@@ -14,6 +16,8 @@ import {
   submitSwimmerHonorNomination,
 } from "@/lib/swim-honors";
 import { logger } from "@/lib/logger";
+import { scheduleMemberProgressPush } from "@/lib/member-push";
+import { strokeBarsInputSchema } from "@/lib/coach-contract";
 
 export const dynamic = "force-dynamic";
 
@@ -53,17 +57,9 @@ const sessionRatingSchema = z.object({
   summary: z.string().optional().nullable(),
 });
 
-const barsSchema = z.object({
-  basics: z.number().min(0).max(200).default(0),
-  crawl: z.number().min(0).max(200).default(0),
-  backstroke: z.number().min(0).max(200).default(0),
-  breaststroke: z.number().min(0).max(200).default(0),
-  butterfly: z.number().min(0).max(200).default(0),
-});
-
 const quickEvolutionSchema = z.object({
   memberId: z.string(),
-  bars: barsSchema.optional().nullable(),
+  bars: strokeBarsInputSchema.optional().nullable(),
   lastTouchedBar: z
     .enum(["basics", "crawl", "backstroke", "breaststroke", "butterfly"])
     .optional()
@@ -232,7 +228,7 @@ export async function PUT(
       reviewsByMember.set(r.memberId, list);
     }
 
-    // Validate honor nominations before running transaction
+    // Honor nominations are sent once the session is saved: a refused one must not lose the attendance.
     const honorRequestsToSubmit: Array<{
       honorType: HonorBadgeType;
       memberId: string;
@@ -247,26 +243,14 @@ export async function PUT(
     }> = [];
 
     for (const evo of quickEvolutions) {
-      const chosenBadge = evo.badgeKey?.trim() || null;
-      const honorType: HonorBadgeType | null =
-        evo.honorRequestType ||
-        (chosenBadge === "swimmer_of_the_month" || chosenBadge === "swimmer_of_the_year"
-          ? chosenBadge
-          : null);
+      // Only an explicit request counts: badgeKey also carries the badge the swimmer already has.
+      const honorType: HonorBadgeType | null = evo.honorRequestType ?? null;
 
       if (honorType) {
         const cumulative = aggregateSwimmerCumulativeBilan(
           reviewsByMember.get(evo.memberId) || []
         );
-        const bars: SwimmerStrokeBars = evo.bars
-          ? {
-              basics: Math.round(evo.bars.basics),
-              crawl: Math.round(evo.bars.crawl),
-              backstroke: Math.round(evo.bars.backstroke),
-              breaststroke: Math.round(evo.bars.breaststroke),
-              butterfly: Math.round(evo.bars.butterfly),
-            }
-          : cumulative.bars;
+        const bars = mergeStrokeBars(cumulative.bars, evo.bars);
         const lastTouchedBar: StrokeBarKey =
           evo.lastTouchedBar || cumulative.lastTouchedBar || "basics";
         const canHaveVolume =
@@ -298,24 +282,7 @@ export async function PUT(
       }
     }
 
-    for (const hReq of honorRequestsToSubmit) {
-      const res = await submitSwimmerHonorNomination({
-        ...hReq,
-        coachId: coach.id,
-        coachName: coach.name,
-      });
-      if (!res.allowed) {
-        return NextResponse.json(
-          {
-            error:
-              res.reason ||
-              "Ce badge honorifique est verrouille pour la periode en cours.",
-            code: "HONOR_BADGE_LOCKED",
-          },
-          { status: 400, headers: corsHeaders }
-        );
-      }
-    }
+    const reviewedMemberIds: string[] = [];
 
     // Perform upsert inside a single transaction
     await prisma.$transaction(async (tx) => {
@@ -356,13 +323,15 @@ export async function PUT(
       }
 
       for (const evo of quickEvolutions) {
+        const cumulative = aggregateSwimmerCumulativeBilan(
+          reviewsByMember.get(evo.memberId) || []
+        );
+        const bars = mergeStrokeBars(cumulative.bars, evo.bars);
+
+        // A bar brought back to 0 is a change too; all zeros for a new swimmer is not.
         const hasBars =
-          evo.bars &&
-          (evo.bars.basics > 0 ||
-            evo.bars.crawl > 0 ||
-            evo.bars.backstroke > 0 ||
-            evo.bars.breaststroke > 0 ||
-            evo.bars.butterfly > 0);
+          Object.values(evo.bars ?? {}).some((v) => (v ?? 0) > 0) ||
+          (Object.keys(bars) as StrokeBarKey[]).some((k) => bars[k] !== cumulative.bars[k]);
         const hasBilanData =
           hasBars ||
           (evo.sessionVolumeMeters && evo.sessionVolumeMeters > 0) ||
@@ -382,20 +351,6 @@ export async function PUT(
         if (!hasBilanData) {
           continue;
         }
-
-        const cumulative = aggregateSwimmerCumulativeBilan(
-          reviewsByMember.get(evo.memberId) || []
-        );
-
-        const bars: SwimmerStrokeBars = evo.bars
-          ? {
-              basics: Math.round(evo.bars.basics),
-              crawl: Math.round(evo.bars.crawl),
-              backstroke: Math.round(evo.bars.backstroke),
-              breaststroke: Math.round(evo.bars.breaststroke),
-              butterfly: Math.round(evo.bars.butterfly),
-            }
-          : cumulative.bars;
 
         const lastTouchedBar: StrokeBarKey =
           evo.lastTouchedBar || cumulative.lastTouchedBar || "basics";
@@ -425,17 +380,10 @@ export async function PUT(
         const observation =
           evo.observation?.trim() || evo.note?.trim() || null;
 
-        const chosenBadgeKey = evo.badgeKey?.trim() || null;
-        const isHonorRequest =
-          evo.honorRequestType != null ||
-          chosenBadgeKey === "swimmer_of_the_month" ||
-          chosenBadgeKey === "swimmer_of_the_year";
-        const honorType: HonorBadgeType | null =
-          evo.honorRequestType ||
-          (chosenBadgeKey === "swimmer_of_the_month" ||
-          chosenBadgeKey === "swimmer_of_the_year"
-            ? chosenBadgeKey
-            : null);
+        // Stored under its one standard name, whatever language the phone uses.
+        const badge = resolveReviewBadge(evo.badgeKey, reviewsByMember.get(evo.memberId) || []);
+        const recommendedLevel =
+          (evo.badgeKey?.trim() ? null : evo.recommendedLevel?.trim()) || badge?.label || null;
 
         const totalDistanceMeters =
           cumulative.totalDistanceMeters + (sessionVolumeMeters || 0);
@@ -455,10 +403,9 @@ export async function PUT(
             weightKg,
             heightCm,
             wordFromCoach,
-            awardedBadgeKey: isHonorRequest ? null : chosenBadgeKey,
-            honorRequestType: honorType,
-            recommendedLevel:
-              evo.recommendedLevel || (!isHonorRequest ? chosenBadgeKey : null) || null,
+            awardedBadgeKey: badge?.key ?? null,
+            honorRequestType: evo.honorRequestType ?? null,
+            recommendedLevel,
             chrono50mFreestyle: record50m,
             maxDistanceMeters: sessionVolumeMeters,
           },
@@ -474,11 +421,11 @@ export async function PUT(
             skills: skillsPayload,
             strengths: observation || wordFromCoach || null,
             nextGoals: wordFromCoach || null,
-            recommendedLevel:
-              evo.recommendedLevel || (!isHonorRequest ? chosenBadgeKey : null) || null,
+            recommendedLevel,
             status: "final",
           },
         });
+        reviewedMemberIds.push(evo.memberId);
       }
 
       if (parsed.data.closeSession) {
@@ -492,6 +439,28 @@ export async function PUT(
         });
       }
     }, { maxWait: 10_000, timeout: 30_000 });
+
+    // The session is saved from here on: a refused or failed nomination must not report a failure.
+    let honorRefusedReason: string | null = null;
+    for (const hReq of honorRequestsToSubmit) {
+      try {
+        const res = await submitSwimmerHonorNomination({
+          ...hReq,
+          coachId: coach.id,
+          coachName: coach.name,
+        });
+        if (!res.allowed) {
+          honorRefusedReason =
+            res.reason || "Ce badge honorifique est verrouille pour la periode en cours.";
+        }
+      } catch (err) {
+        logger.error("Honor nomination failed after the session was saved:", err);
+        honorRefusedReason = "La nomination n'a pas pu etre envoyee.";
+      }
+    }
+
+    // Tell the families in the members app, after this response is sent.
+    for (const memberId of reviewedMemberIds) scheduleMemberProgressPush(memberId);
 
     if (parsed.data.sessionRating) {
       await logAdminAction(
@@ -530,6 +499,7 @@ export async function PUT(
         walkInGuestsCount: walkInGuests.length,
         quickEvolutionsCount: quickEvolutions.length,
         honorNominationsCount: honorRequestsToSubmit.length,
+        honorRefusedReason,
         closed: parsed.data.closeSession,
       },
       { headers: corsHeaders }

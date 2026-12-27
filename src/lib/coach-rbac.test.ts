@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { resolveCoachGroupIds } from "./coach-rbac";
+import { canEditAttendance, resolveCoachGroupIds } from "./coach-rbac";
 import { prisma } from "@/lib/prisma";
 
 vi.mock("@/lib/prisma", () => ({
@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     swimReplacement: {
       findMany: vi.fn(),
+      findFirst: vi.fn(),
     },
     swimSession: {
       findMany: vi.fn(),
@@ -59,5 +60,30 @@ describe("resolveCoachGroupIds RBAC fail-closed behavior", () => {
     });
 
     expect(result).toEqual(["grp-1", "grp-2"]);
+  });
+
+  it("looks at recent covered sessions only", async () => {
+    vi.mocked(prisma.swimGroup.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.swimGroupStaff.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.swimReplacement.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.swimSession.groupBy).mockResolvedValue([] as never);
+    await resolveCoachGroupIds({ coachId: "c1", role: "coach", coachName: "Sam" });
+    const eightDaysAgo = new Date(Date.now() - 8 * 86_400_000);
+    const covered = vi.mocked(prisma.swimReplacement.findMany).mock.calls[0][0] as never as {
+      where: { session: { sessionDate: { gte: Date } } };
+    };
+    const taught = vi.mocked(prisma.swimSession.groupBy).mock.calls[0][0] as never as {
+      where: { sessionDate: { gte: Date } };
+    };
+    expect(covered.where.session.sessionDate.gte > eightDaysAgo).toBe(true);
+    expect(taught.where.sessionDate.gte > eightDaysAgo).toBe(true);
+  });
+
+  it("lets the coach named on the session save it, whatever replacements came before", async () => {
+    vi.mocked(prisma.swimReplacement.findFirst).mockResolvedValue({ id: "old", substituteCoachId: "c2" } as never);
+    const session = { id: "s1", groupId: "g1", plannedCoachId: "c3", actualCoachId: "c1", status: "scheduled" };
+    const ask = (coachId: string) => canEditAttendance({ coachId, role: "coach", coachName: "X" }, session as never);
+    expect((await ask("c1")).allowed).toBe(true);
+    expect((await ask("c3")).allowed).toBe(false);
   });
 });

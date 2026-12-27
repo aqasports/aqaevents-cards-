@@ -222,7 +222,11 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       setHasUnreadChat(fresh.chatUnread);
       await AsyncStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(fresh));
       if (remindersOnRef.current) {
-        await scheduleLocalSessionReminders(fresh.sessions, fresh.todayDate, localeRef.current);
+        await scheduleLocalSessionReminders(
+          fresh.sessions,
+          Number(fresh.appConfig.reminderMinutes) || 10,
+          localeRef.current
+        );
       }
     } catch {
       await reloadQueues();
@@ -235,6 +239,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     coachApiClient.onUnauthorized = () => {
       // The next coach on this phone must not see the cached swimmers.
       void AsyncStorage.removeItem(BOOTSTRAP_CACHE_KEY);
+      void Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
       setUser(null);
       setBootstrap(null);
       resetChat();
@@ -455,6 +460,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
   const signOut = useCallback(async () => {
     await coachApiClient.logout();
     await AsyncStorage.removeItem(BOOTSTRAP_CACHE_KEY);
+    await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
     setUser(null);
     setBootstrap(null);
     setOutboxItems([]);

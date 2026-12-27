@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { AQA_SUIVI_BADGES } from "@/lib/swim-skills";
 
 const { db } = vi.hoisted(() => ({
   db: {
@@ -19,7 +20,11 @@ vi.mock("@/lib/coach-rbac", () => ({ canEditAttendance: vi.fn().mockResolvedValu
 vi.mock("@/lib/audit", () => ({ logAdminAction: vi.fn() }));
 vi.mock("@/lib/swim-honors", () => ({ submitSwimmerHonorNomination: vi.fn().mockResolvedValue({ allowed: true }) }));
 
+vi.mock("@/lib/member-push", () => ({ scheduleMemberProgressPush: vi.fn() }));
+
 import { PUT } from "./sessions/[id]/attendance/route";
+import { submitSwimmerHonorNomination } from "@/lib/swim-honors";
+import { scheduleMemberProgressPush } from "@/lib/member-push";
 
 const save = (body: unknown) =>
   PUT(
@@ -70,6 +75,69 @@ describe("PUT coach attendance", () => {
     );
     const replay = await save(body);
     expect(replay.status).toBe(200);
+    expect(db.swimTechReview.create).not.toHaveBeenCalled();
+    expect(scheduleMemberProgressPush).toHaveBeenCalledTimes(1);
+  });
+
+  const stored = {
+    memberId: "m1",
+    metrics: null,
+    strengths: null,
+    skills: JSON.stringify({
+      bars: { basics: 120, crawl: 80, backstroke: 40, breaststroke: 0, butterfly: 0 },
+      _meta: { awardedBadgeKey: "crawler", sessionVolumeMeters: 400, totalDistanceMeters: 400 },
+    }),
+  };
+  const present = [{ memberId: "m1", status: "present" }];
+  const savedReview = () => {
+    const { data } = db.swimTechReview.create.mock.calls[0][0];
+    return { data, skills: JSON.parse(data.skills) };
+  };
+
+  it("saves the swimmer of the month without nominating them again", async () => {
+    db.swimTechReview.findMany.mockResolvedValue([stored]);
+    const res = await save({
+      records: present,
+      quickEvolutions: [{ ...evolution, badgeKey: "swimmer_of_the_month", recommendedLevel: "Nageur du mois" }],
+    });
+    expect(res.status).toBe(200);
+    expect(submitSwimmerHonorNomination).not.toHaveBeenCalled();
+    expect(savedReview().skills._meta.awardedBadgeKey).toBe("crawler");
+  });
+
+  it("keeps the session when a nomination is refused, and says so", async () => {
+    vi.mocked(submitSwimmerHonorNomination).mockResolvedValueOnce({
+      allowed: false,
+      locked: true,
+      periodKey: "2026-12",
+      reason: "locked",
+    });
+    const res = await save({
+      records: present,
+      quickEvolutions: [{ ...evolution, honorRequestType: "swimmer_of_the_month" }],
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()).honorRefusedReason).toBe("locked");
+    expect(db.swimAttendance.createMany).toHaveBeenCalled();
+    expect(db.swimTechReview.create).toHaveBeenCalled();
+  });
+
+  it("changes only the bars that were sent, and names the badge the same in every language", async () => {
+    db.swimTechReview.findMany.mockResolvedValue([stored]);
+    await save({
+      records: present,
+      quickEvolutions: [{ memberId: "m1", bars: { crawl: 90 }, badgeKey: "crawler", recommendedLevel: "زاحف" }],
+    });
+    const { data, skills } = savedReview();
+    expect(skills.bars).toEqual({ basics: 120, crawl: 90, backstroke: 40, breaststroke: 0, butterfly: 0 });
+    expect(data.recommendedLevel).toBe(AQA_SUIVI_BADGES.find((b) => b.key === "crawler")?.label);
+  });
+
+  it("does not create an evaluation out of untouched zeros", async () => {
+    await save({
+      records: present,
+      quickEvolutions: [{ memberId: "m1", bars: { basics: 0, crawl: 0, backstroke: 0, breaststroke: 0, butterfly: 0 } }],
+    });
     expect(db.swimTechReview.create).not.toHaveBeenCalled();
   });
 });

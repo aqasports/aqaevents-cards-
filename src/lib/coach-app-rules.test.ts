@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { findScannedSwimmer, hasEvaluationChange, serverMessageKey } from "../../coach-mobile/src/contract/rules";
+import {
+  canHaveVolume,
+  changedBars,
+  findScannedSwimmer,
+  hasEvaluationChange,
+  serverMessageKey,
+} from "../../coach-mobile/src/contract/rules";
 import { normalizeBootstrapPayload } from "../../coach-mobile/src/contract";
 
 const rows = [{ memberId: "m1", swimId: "AQA-7", cardCode: "C-100", publicToken: "Tok3n" }];
@@ -53,5 +59,21 @@ describe("coach app: server messages and absences", () => {
       myAbsences: [{ id: "a1", startsAt: "2026-02-01T00:00:00Z", endsAt: "2026-02-03T00:00:00Z", details: "trip" }],
     });
     expect(data.myAbsences[0]).toMatchObject({ startDate: "2026-02-01", endDate: "2026-02-03", notes: "trip" });
+  });
+});
+
+describe("coach app: bars and distance", () => {
+  const zero = { basics: 0, crawl: 0, backstroke: 0, breaststroke: 0, butterfly: 0 };
+
+  it("sends only the bars the coach moved", () => {
+    expect(changedBars({ ...zero, crawl: 40 }, zero)).toEqual({ crawl: 40 });
+    expect(changedBars(zero, zero)).toEqual({});
+  });
+
+  it("asks for a distance only when the server keeps it", () => {
+    expect(canHaveVolume({ ...zero, basics: 50 }, "basics")).toBe(false);
+    expect(canHaveVolume({ ...zero, basics: 50 }, "crawl")).toBe(true);
+    expect(canHaveVolume({ ...zero, basics: 50, crawl: 10 }, "basics")).toBe(true);
+    expect(canHaveVolume({ ...zero, crawl: 10 }, "crawl")).toBe(false);
   });
 });

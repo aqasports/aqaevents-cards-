@@ -12,7 +12,9 @@ import {
   AQA_SUIVI_STAGES,
   aggregateSwimmerCumulativeBilan,
   computeSwimmerSuiviProgression,
+  totalDistanceFromRecent,
 } from "@/lib/swim-skills";
+import { toMidnightUTC } from "@/lib/swim-sessions";
 import {
   decideHonorNominationByAdmin,
   listHonorNominationsForAdmin,
@@ -83,8 +85,9 @@ export async function GET(req: NextRequest) {
       take: 50,
     });
 
-    // 5. Fetch Recent Sessions with Attendance and Ratings
+    // 5. Fetch Recent Sessions with Attendance and Ratings (the coming weeks already exist as sessions)
     const recentSessions = await prisma.swimSession.findMany({
+      where: { sessionDate: { lte: toMidnightUTC(new Date()) } },
       include: {
         group: { select: { id: true, name: true, category: true } },
         plannedCoach: { select: { id: true, name: true } },
@@ -120,7 +123,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 6. Fetch Sample Swimmers with Suivi Progression
+    // 6. Fetch Swimmers with Suivi Progression
     const swimmers = await prisma.swimMember.findMany({
       where: { groupStatus: { not: "rejected" } },
       select: {
@@ -134,12 +137,11 @@ export async function GET(req: NextRequest) {
         groupId: true,
         notes: true,
         group: { select: { id: true, name: true } },
-        attendances: {
-          select: { status: true },
-        },
+        _count: { select: { techReviews: true } },
         techReviews: {
           orderBy: { createdAt: "desc" },
-          take: 25,
+          // The newest ones carry the running totals and records.
+          take: 5,
           select: {
             skills: true,
             recommendedLevel: true,
@@ -149,8 +151,18 @@ export async function GET(req: NextRequest) {
         },
       },
       orderBy: { fullName: "asc" },
-      take: 100,
     });
+    const attendanceCounts = await prisma.swimAttendance.groupBy({
+      by: ["memberId", "status"],
+      _count: { _all: true },
+    });
+    const attendanceByMember = new Map<string, { present: number; absent: number }>();
+    for (const row of attendanceCounts) {
+      const counts = attendanceByMember.get(row.memberId) ?? { present: 0, absent: 0 };
+      if (row.status === "present" || row.status === "late") counts.present += row._count._all;
+      else if (row.status === "absent" || row.status === "excused") counts.absent += row._count._all;
+      attendanceByMember.set(row.memberId, counts);
+    }
 
     // 7. Fetch Platform Settings for Coach App
     const settings = await prisma.platformSetting.findMany({
@@ -273,24 +285,20 @@ export async function GET(req: NextRequest) {
           presentCount,
           absentCount,
           totalMarked,
-          ratingStars: rating?.stars ?? null,
-          ratingNotes: rating?.notes ?? null,
+          ratingStars: rating?.rating ?? null,
+          ratingNotes: rating?.summary ?? null,
           ratedByCoachName: rating?.coachName ?? null,
         };
       }),
       swimmers: swimmers.map((m) => {
-        const presences = m.attendances.filter(
-          (a) => a.status === "present" || a.status === "late"
-        ).length;
-        const absencesCount = m.attendances.filter(
-          (a) => a.status === "absent" || a.status === "excused"
-        ).length;
+        const presences = attendanceByMember.get(m.id)?.present ?? 0;
+        const absencesCount = attendanceByMember.get(m.id)?.absent ?? 0;
         const total = presences + absencesCount;
         const attendanceRate = total > 0 ? Math.round((presences / total) * 100) : 100;
         const latestRev = m.techReviews[0];
         const prog = computeSwimmerSuiviProgression(
           latestRev?.skills || null,
-          m.techReviews.length
+          m._count.techReviews
         );
         const bilan = aggregateSwimmerCumulativeBilan(m.techReviews);
 
@@ -305,7 +313,7 @@ export async function GET(req: NextRequest) {
           totalPresences: presences,
           totalAbsences: absencesCount,
           attendanceRate,
-          reviewCount: m.techReviews.length,
+          reviewCount: m._count.techReviews,
           avgSkillScore: prog.avgSkillScore,
           badgeKey: prog.badgeKey,
           badgeLabel: prog.badgeLabel,
@@ -315,7 +323,7 @@ export async function GET(req: NextRequest) {
           stageAsset: prog.stageAsset,
           bars: bilan.bars,
           lastTouchedBar: bilan.lastTouchedBar,
-          totalDistanceMeters: bilan.totalDistanceMeters,
+          totalDistanceMeters: totalDistanceFromRecent(m.techReviews),
           record50m: bilan.record50m,
           recordApnea: bilan.recordApnea,
           weightKg: bilan.weightKg,
@@ -432,6 +440,14 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      if (payload.status === "rejected") {
+        // The coach has to come after all: nobody should still be asked to replace them.
+        await prisma.swimReplacement.updateMany({
+          where: { absenceId: payload.absenceId, status: "proposed" },
+          data: { status: "cancelled" },
+        });
+      }
+
       await logAdminAction(
         session.user.id,
         `ADMIN_ABSENCE_${payload.status.toUpperCase()}`,
@@ -497,13 +513,6 @@ export async function POST(req: NextRequest) {
           strengths: payload.notes || `Badge ${badgeDef.label} attribué par la direction AQA.`,
         },
       });
-
-      if (payload.recommendedLevel && payload.recommendedLevel.trim().length > 0) {
-        await prisma.swimMember.update({
-          where: { id: payload.memberId },
-          data: { level: payload.recommendedLevel.trim() },
-        });
-      }
 
       await logAdminAction(
         session.user.id,

@@ -56,7 +56,7 @@ export async function GET(
   const { id: memberId } = await params;
 
   try {
-    const [member, honorLockStatus, editAuth, movedMemberIds, newClientMemberIds] =
+    const [member, honorLockStatus, editAuth, movedMemberIds, newClientMemberIds, attendanceCounts] =
       await Promise.all([
         prisma.swimMember.findUnique({
           where: { id: memberId },
@@ -87,6 +87,8 @@ export async function GET(
         ),
         getMovedSwimmerIds([memberId]),
         getNewClientSwimmerIds([memberId]),
+        // Counts cover the whole history, as in the members app; the list above stops at 50.
+        prisma.swimAttendance.groupBy({ by: ["status"], where: { memberId }, _count: { _all: true } }),
       ]);
 
     if (!member) {
@@ -125,8 +127,12 @@ export async function GET(
       };
     });
 
-    const presentCount = binaryAttendances.filter((a) => a.status === "PRESENT").length;
-    const absentCount = binaryAttendances.filter((a) => a.status === "ABSENT").length;
+    let presentCount = 0;
+    let absentCount = 0;
+    for (const row of attendanceCounts) {
+      if (normalizeBinaryAttendanceStatus(row.status) === "PRESENT") presentCount += row._count._all;
+      else absentCount += row._count._all;
+    }
     const totalAtt = presentCount + absentCount;
     const attendanceRate =
       totalAtt > 0 ? Math.round((presentCount / totalAtt) * 100) : 100;

@@ -107,6 +107,19 @@ export function hashRefreshToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+/** The ERP saves specialties as typed text; older rows hold a JSON list. */
+export function parseSpecialties(raw: string | null | undefined): string[] {
+  const text = raw?.trim();
+  if (!text) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch {
+    // plain text
+  }
+  return text.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 10);
 }

@@ -5,6 +5,7 @@ import {
   SKILL_SCORE_LABELS,
   AQA_SUIVI_STAGES,
   AQA_SUIVI_BADGES,
+  totalDistanceFromRecent,
 } from "./swim-skills";
 
 describe("swim-skills", () => {
@@ -64,5 +65,21 @@ describe("swim-skills", () => {
       "mosasaurus",
       "tsunami",
     ]);
+  });
+});
+
+describe("totalDistanceFromRecent", () => {
+  const review = (meta: object) => ({ skills: JSON.stringify({ _meta: meta }) });
+
+  it("starts from the running total of the last coach evaluation", () => {
+    const award = review({ awardedBadgeKey: "crawler", adminAwarded: true });
+    expect(totalDistanceFromRecent([award, review({ sessionVolumeMeters: 400, totalDistanceMeters: 5200 })])).toBe(5200);
+  });
+
+  it("adds up the distances when no total was stored, and ignores unreadable rows", () => {
+    expect(
+      totalDistanceFromRecent([review({ sessionVolumeMeters: 300 }), { skills: "{bad" }, review({ sessionVolumeMeters: 200 })])
+    ).toBe(500);
+    expect(totalDistanceFromRecent([])).toBe(0);
   });
 });

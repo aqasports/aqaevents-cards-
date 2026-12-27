@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { decodeSolidNotes, encodeSolidNotes, decodeMemberGroupIds } from "@/lib/swim-groups";
@@ -108,6 +109,24 @@ export async function GET(
   }
 }
 
+/** The coach app reads the lead from SwimGroupStaff, which wins over SwimGroup.coachName. */
+async function setGroupLead(tx: Prisma.TransactionClient, groupId: string, coachName: string | null) {
+  const wanted = coachName?.toLowerCase();
+  const coach = wanted
+    ? (await tx.coach.findMany({ where: { active: true }, select: { id: true, name: true } })).find(
+        (c) => c.name.trim().toLowerCase() === wanted
+      )
+    : undefined;
+  const now = new Date();
+  await tx.swimGroupStaff.updateMany({
+    where: { groupId, endsOn: null, OR: [{ role: "lead" }, ...(coach ? [{ coachId: coach.id }] : [])] },
+    data: { endsOn: now },
+  });
+  if (coach) {
+    await tx.swimGroupStaff.create({ data: { groupId, coachId: coach.id, role: "lead", startsOn: now } });
+  }
+}
+
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -133,23 +152,36 @@ export async function PATCH(
       updatedNotes = encodeSolidNotes(targetNotes, targetSolid);
     }
 
-    const updated = await prisma.swimGroup.update({
-      where: { id },
-      data: {
-        ...(name && { name: name.trim() }),
-        ...(category && { category }),
-        ...(level && { level }),
-        ...(coachName !== undefined && { coachName: coachName?.trim() || null }),
-        ...(schedule !== undefined && {
-          schedule:
-            typeof schedule === "string"
-              ? schedule.replace(/Bassin\s+Olympique|Piscine\s+Olympique/gi, "Azal")
-              : JSON.stringify(schedule).replace(/Bassin\s+Olympique|Piscine\s+Olympique/gi, "Azal"),
-        }),
-        ...(capacity !== undefined && { capacity: parseInt(capacity, 10) }),
-        ...(active !== undefined && { active: Boolean(active) }),
-        ...(updatedNotes !== undefined && { notes: updatedNotes }),
-      },
+    const newCoachName: string | null | undefined =
+      coachName === undefined ? undefined : coachName?.trim() || null;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // The form sends the coach on every save: the staff list only follows a real change.
+      if (newCoachName !== undefined) {
+        const before = await tx.swimGroup.findUnique({ where: { id }, select: { coachName: true } });
+        if (before && (before.coachName?.trim() || null) !== newCoachName) {
+          await setGroupLead(tx, id, newCoachName);
+        }
+      }
+
+      return tx.swimGroup.update({
+        where: { id },
+        data: {
+          ...(name && { name: name.trim() }),
+          ...(category && { category }),
+          ...(level && { level }),
+          ...(newCoachName !== undefined && { coachName: newCoachName }),
+          ...(schedule !== undefined && {
+            schedule:
+              typeof schedule === "string"
+                ? schedule.replace(/Bassin\s+Olympique|Piscine\s+Olympique/gi, "Azal")
+                : JSON.stringify(schedule).replace(/Bassin\s+Olympique|Piscine\s+Olympique/gi, "Azal"),
+          }),
+          ...(capacity !== undefined && { capacity: parseInt(capacity, 10) }),
+          ...(active !== undefined && { active: Boolean(active) }),
+          ...(updatedNotes !== undefined && { notes: updatedNotes }),
+        },
+      });
     });
 
     const { isSolid: decodedSolid, cleanNotes } = decodeSolidNotes(updated.notes);

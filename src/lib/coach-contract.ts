@@ -42,6 +42,14 @@ export const strokeBarsSchema = z.object({
   butterfly: z.number().min(0).max(200).default(0),
 });
 export type StrokeBars = z.infer<typeof strokeBarsSchema>;
+/** An evaluation may send only the bars the coach changed; the server keeps the others. */
+export const strokeBarsInputSchema = z.object({
+  basics: z.number().min(0).max(200).optional(),
+  crawl: z.number().min(0).max(200).optional(),
+  backstroke: z.number().min(0).max(200).optional(),
+  breaststroke: z.number().min(0).max(200).optional(),
+  butterfly: z.number().min(0).max(200).optional(),
+});
 
 export const honorBadgeTypeSchema = z.enum([
   "swimmer_of_the_month",
@@ -88,7 +96,7 @@ export type SessionRatingInput = z.infer<typeof sessionRatingInputSchema>;
 
 export const quickEvolutionInputSchema = z.object({
   memberId: z.string().min(1),
-  bars: strokeBarsSchema.optional().nullable(),
+  bars: strokeBarsInputSchema.optional().nullable(),
   lastTouchedBar: strokeBarKeySchema.optional().nullable(),
   sessionVolumeMeters: z.number().min(0).max(50000).optional().nullable(),
   volume: z.number().min(0).max(50000).optional().nullable(),
@@ -120,7 +128,7 @@ export const submitReviewRequestSchema = z.object({
   memberId: z.string().optional(),
   sessionId: z.string().optional().nullable(),
   kind: z.enum(["assessment", "observation"]).default("assessment"),
-  bars: strokeBarsSchema.optional().nullable(),
+  bars: strokeBarsInputSchema.optional().nullable(),
   lastTouchedBar: strokeBarKeySchema.optional().nullable(),
   sessionVolumeMeters: z.number().min(0).max(50000).optional().nullable(),
   record50m: z.number().min(0).max(1000).optional().nullable(),

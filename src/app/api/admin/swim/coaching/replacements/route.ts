@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/api-auth";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
+import { sendCoachPushNotification } from "@/lib/coach-push";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,7 @@ export async function POST(req: NextRequest) {
 
     const swimSession = await prisma.swimSession.findUnique({
       where: { id: sessionId },
+      include: { group: { select: { name: true } } },
     });
 
     if (!swimSession) {
@@ -44,6 +46,16 @@ export async function POST(req: NextRequest) {
     }
 
     const replacement = await prisma.$transaction(async (tx) => {
+      // One live replacement per session: the new choice takes the place of the earlier ones. A new
+      // request leaves a coach who already accepted in charge until it is answered.
+      await tx.swimReplacement.updateMany({
+        where: {
+          sessionId,
+          status: { in: status === "assigned" ? ["proposed", "accepted", "assigned"] : ["proposed"] },
+        },
+        data: { status: "cancelled" },
+      });
+
       const rec = await tx.swimReplacement.create({
         data: {
           sessionId,
@@ -67,6 +79,14 @@ export async function POST(req: NextRequest) {
       }
 
       return rec;
+    });
+
+    const when = `${swimSession.group.name}, ${swimSession.sessionDate.toISOString().split("T")[0]} a ${swimSession.startTime}`;
+    await sendCoachPushNotification({
+      coachIds: [substituteCoachId],
+      title: status === "assigned" ? "Remplacement AQA" : "Demande de remplacement AQA",
+      body: status === "assigned" ? `Vous assurez la seance : ${when}.` : `Pouvez-vous assurer la seance : ${when} ?`,
+      data: { type: "replacement_requested", replacementId: replacement.id },
     });
 
     await logAdminAction(

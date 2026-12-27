@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { logAdminAction } from "@/lib/audit";
-import { verifyPassword, createCoachAuthSession } from "@/lib/coach-auth";
+import { verifyPassword, createCoachAuthSession, parseSpecialties } from "@/lib/coach-auth";
 import { checkAndIncrement, getClientIp } from "@/lib/rate-limit";
 import { getFlag } from "@/lib/feature-flags";
 import { isCoachLockedOut, recordCoachFailure, clearCoachFailures } from "@/lib/coach-lockout";
@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
           email: account.email,
           phone: account.coach.phone,
           role: account.role,
-          specialties: account.coach.specialties ? JSON.parse(account.coach.specialties) : [],
+          specialties: parseSpecialties(account.coach.specialties),
           status: account.coach.active ? "ACTIVE" : "INACTIVE",
         },
       },

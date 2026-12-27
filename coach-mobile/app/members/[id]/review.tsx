@@ -36,6 +36,7 @@ import {
   type StrokeBarKey,
   type StrokeBars,
 } from "../../../src/contract";
+import { canHaveVolume } from "../../../src/contract/rules";
 import { useCoachStore } from "../../../src/state/CoachStore";
 import { aqaColors } from "../../../src/theme/tokens";
 
@@ -46,6 +47,8 @@ export default function TechReviewAndBilanFormScreen() {
   const { t, locale, refreshWorkspace, isRtl } = useCoachStore();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [swimmerName, setSwimmerName] = useState("Nageur AQA");
@@ -82,6 +85,8 @@ export default function TechReviewAndBilanFormScreen() {
     if (!id) return;
     (async () => {
       try {
+        setLoading(true);
+        setLoadError(false);
         const res = await coachApiClient.getMemberProfile(id);
         const mRaw =
           res.member && typeof res.member === "object"
@@ -119,20 +124,15 @@ export default function TechReviewAndBilanFormScreen() {
             yw && typeof yw.memberName === "string" ? yw.memberName : null
           );
         }
+      } catch {
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     })();
-  }, [id]);
+  }, [id, reloadKey]);
 
-  const isVolumeUnlocked =
-    bars.basics >= 1 &&
-    (lastTouchedBar !== "basics" ||
-      bars.crawl > 0 ||
-      bars.backstroke > 0 ||
-      bars.breaststroke > 0 ||
-      bars.butterfly > 0 ||
-      bars.basics >= 1);
+  const isVolumeUnlocked = canHaveVolume(bars, lastTouchedBar);
 
   const handleSave = async () => {
     if (!id || saving) return;
@@ -186,6 +186,23 @@ export default function TechReviewAndBilanFormScreen() {
         <AqaScreenHeader title={t("common.loading")} />
         <View style={styles.center}>
           <ActivityIndicator size="large" color={aqaColors.accent} />
+        </View>
+      </AqaAmbientBackground>
+    );
+  }
+
+  if (loadError) {
+    // Never show a blank form after a failed load: saving it would replace the real progress.
+    return (
+      <AqaAmbientBackground>
+        <AqaScreenHeader title={t("common.error")} />
+        <View style={styles.center}>
+          <Text style={{ color: aqaColors.textPrimary, textAlign: "center", marginBottom: 16, paddingHorizontal: 24 }}>
+            {t("errors.review_load_failed")}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => setReloadKey((k) => k + 1)} hitSlop={12}>
+            <Text style={{ color: aqaColors.accent, fontWeight: "700" }}>{t("common.retry")}</Text>
+          </Pressable>
         </View>
       </AqaAmbientBackground>
     );

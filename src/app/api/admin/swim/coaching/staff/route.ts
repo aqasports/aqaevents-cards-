@@ -95,7 +95,9 @@ export async function POST(req: NextRequest) {
       JSON.stringify({ coachId, email, role, loginEnabled })
     );
 
-    return NextResponse.json({ success: true, account });
+    const { passwordHash: _hash, ...safeAccount } = account;
+    void _hash;
+    return NextResponse.json({ success: true, account: safeAccount });
   } catch (err: any) {
     logger.error("POST /api/admin/swim/coaching/staff error:", err);
     if (err?.code === "P2002") {

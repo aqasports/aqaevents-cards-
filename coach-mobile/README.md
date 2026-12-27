@@ -13,7 +13,7 @@ Production mobile application (Android + iOS) for AQA Sports swim and apnea coac
 3. **Zero Background Polling (`src/state/CoachStore.tsx` & `src/notifications/push.ts`)**:
    - Complies with the AQA Free-Tier / Serverless Economy rule: no `setInterval` or background timers.
    - Workspace refreshes occur on `AppState === "active"` foreground resume, pull-to-refresh, or event-driven push notification arrival (`POST /api/coach/push-token` + `src/lib/coach-push.ts`).
-   - Session reminders (30 minutes before start) are scheduled 100% locally on the device.
+   - Session reminders (minutes before start set in the ERP, 10 by default) are scheduled 100% locally on the device.
 4. **Trilingual (`fr`, `en`, `ar`) + RTL + Western Arabic Numerals (`0-9`)**:
    - Full localization in `src/i18n/translations.ts` with automatic `toWesternNumerals()` enforcement and RTL layout direction.
 

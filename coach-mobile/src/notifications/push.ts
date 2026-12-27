@@ -61,13 +61,17 @@ export async function registerCoachPushNotifications(): Promise<string | null> {
   }
 }
 
+// iOS keeps at most 64 scheduled notifications per app.
+const MAX_REMINDERS = 50;
+
 /**
- * Schedules on-device local notifications 30 minutes before today's scheduled sessions.
+ * Schedules on-device local notifications before the scheduled sessions of the coming week,
+ * as many minutes ahead as the ERP says.
  * Runs 100% locally on the phone with zero serverless invocations.
  */
 export async function scheduleLocalSessionReminders(
   sessions: SwimSessionSummary[],
-  todayDate: string,
+  minutesBefore: number,
   locale: SupportedLocale = "fr"
 ): Promise<void> {
   try {
@@ -75,23 +79,31 @@ export async function scheduleLocalSessionReminders(
     await ensureAndroidChannel();
     const now = Date.now();
 
-    for (const session of sessions) {
+    const sorted = [...sessions].sort((a, b) =>
+      `${a.sessionDate.slice(0, 10)} ${a.startTime}`.localeCompare(`${b.sessionDate.slice(0, 10)} ${b.startTime}`)
+    );
+    let scheduled = 0;
+
+    for (const session of sorted) {
+      if (scheduled >= MAX_REMINDERS) break;
       if (session.status !== "scheduled") continue;
       const datePrefix = session.sessionDate.slice(0, 10);
-      if (datePrefix !== todayDate) continue;
 
       const [hStr, mStr] = session.startTime.split(":");
       const hh = (hStr || "0").padStart(2, "0");
       const mm = (mStr || "0").padStart(2, "0");
       // Algeria time, same as the server attendance lock.
       const sessionStart = new Date(`${datePrefix}T${hh}:${mm}:00+01:00`);
-      const triggerTime = sessionStart.getTime() - 30 * 60 * 1000;
+      const triggerTime = sessionStart.getTime() - minutesBefore * 60 * 1000;
 
       if (triggerTime <= now) continue;
 
+      scheduled++;
       await Notifications.scheduleNotificationAsync({
+        // One per session, even if two refreshes schedule at the same time.
+        identifier: `session-${session.id}`,
         content: {
-          title: translate(locale, "reminder.title", { group: session.groupName }),
+          title: translate(locale, "reminder.title", { minutes: minutesBefore, group: session.groupName }),
           body: translate(locale, "reminder.body", {
             time: session.startTime,
             location: session.location ? ` - ${session.location}` : "",

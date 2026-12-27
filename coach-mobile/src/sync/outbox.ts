@@ -58,6 +58,11 @@ export class CoachOfflineOutbox {
     await this.writeList(OUTBOX_STORAGE_KEY, deduped);
   }
 
+  /** True when an earlier save of the same page is still waiting: a newer one must go after it. */
+  async hasPending(path: string, ownerId?: string): Promise<boolean> {
+    return (await this.getOutbox()).some((m) => m.path === path && (!m.ownerId || m.ownerId === ownerId));
+  }
+
   /**
    * Replays queued mutations in FIFO order using the supplied authenticated sender.
    * - 2xx: removed from outbox.

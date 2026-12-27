@@ -7,7 +7,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const { db } = vi.hoisted(() => ({
-  db: { swimMember: { findUnique: vi.fn() } },
+  db: {
+    swimMember: { findUnique: vi.fn() },
+    swimAttendance: {
+      groupBy: vi.fn(async () =>
+        ["present", "late", "absent"].map((status) => ({ status, _count: { _all: 1 } }))
+      ),
+    },
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));

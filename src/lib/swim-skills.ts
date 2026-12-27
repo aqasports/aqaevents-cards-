@@ -1765,3 +1765,57 @@ export function aggregateSwimmerCumulativeBilan(
     latestObservation,
   };
 }
+
+/** Bars after an evaluation: the ones the coach sent, over the ones already stored. */
+export function mergeStrokeBars(
+  stored: SwimmerStrokeBars,
+  sent: Partial<SwimmerStrokeBars> | null | undefined
+): SwimmerStrokeBars {
+  const merged = { ...stored };
+  for (const key of Object.keys(stored) as StrokeBarKey[]) {
+    const value = sent?.[key];
+    if (typeof value === "number") merged[key] = Math.round(value);
+  }
+  return merged;
+}
+
+/**
+ * Progression badge to store on a new evaluation: the one the coach chose, else the last one the
+ * swimmer had. Honor badges are never chosen here, they come from an approved nomination.
+ */
+export function resolveReviewBadge(
+  chosenKey: string | null | undefined,
+  reviewsNewestFirst: Array<{ skills?: unknown }>
+) {
+  const find = (key: string | null | undefined) =>
+    AQA_SUIVI_BADGES.find((b) => b.key === key?.trim().toLowerCase()) ?? null;
+  const chosen = find(chosenKey);
+  if (chosen) return chosen;
+  for (const r of reviewsNewestFirst) {
+    const skills = r.skills as string | Record<string, unknown> | null;
+    const previous = find(computeSwimmerSuiviProgression(skills, 1).meta.awardedBadgeKey);
+    if (previous) return previous;
+  }
+  return null;
+}
+
+/**
+ * Distance swum in total, from the newest few reviews: every coach evaluation stores the running
+ * total, so only the distances after it are added.
+ * shortcut: needs one coach evaluation in the rows given, load all reviews if that stops being true.
+ */
+export function totalDistanceFromRecent(reviewsNewestFirst: Array<{ skills?: unknown }>): number {
+  let sum = 0;
+  for (const r of reviewsNewestFirst) {
+    let stored: unknown = null;
+    try {
+      const parsed = typeof r.skills === "string" ? JSON.parse(r.skills) : r.skills;
+      stored = (parsed as { _meta?: { totalDistanceMeters?: unknown } } | null)?._meta?.totalDistanceMeters;
+    } catch {
+      // unreadable row: counts for nothing, as in aggregateSwimmerCumulativeBilan
+    }
+    if (typeof stored === "number" && Number.isFinite(stored)) return sum + stored;
+    sum += aggregateSwimmerCumulativeBilan([r]).totalDistanceMeters;
+  }
+  return sum;
+}

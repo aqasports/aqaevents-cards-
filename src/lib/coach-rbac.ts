@@ -17,6 +17,9 @@ function isCoachNameMatch(groupCoachName: string | null | undefined, coachName: 
   return g === c || c.startsWith(g) || g.startsWith(c);
 }
 
+/** A coach who covered a group keeps access for a week, to finish its evaluations, then loses it. */
+const COVERED_GROUP_ACCESS_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Resolves all visible active SwimGroup IDs for a coach according to RBAC,
  * including SwimGroupStaff assignments, accepted replacements, and legacy SwimGroup.coachName matching.
@@ -29,6 +32,11 @@ export async function resolveCoachGroupIds(ctx: CoachContext): Promise<string[]>
     });
     return allActive.map((g) => g.id);
   }
+
+  const recentSession = {
+    sessionDate: { gte: new Date(Date.now() - COVERED_GROUP_ACCESS_MS) },
+    group: { active: true },
+  };
 
   const coachNamePromise = ctx.coachName
     ? Promise.resolve(ctx.coachName)
@@ -59,6 +67,7 @@ export async function resolveCoachGroupIds(ctx: CoachContext): Promise<string[]>
         where: {
           substituteCoachId: ctx.coachId,
           status: { in: ["accepted", "assigned"] },
+          session: recentSession,
         },
         // Only the group id is needed, not the whole replacement row.
         select: { session: { select: { groupId: true } } },
@@ -69,6 +78,7 @@ export async function resolveCoachGroupIds(ctx: CoachContext): Promise<string[]>
         by: ["groupId"],
         where: {
           actualCoachId: ctx.coachId,
+          ...recentSession,
         },
       }),
     ]);
@@ -99,31 +109,6 @@ export async function canViewSwimGroup(
   groupId: string
 ): Promise<boolean> {
   if (ctx.role === "head_coach") {
-    return true;
-  }
-
-  const staffAssignment = await prisma.swimGroupStaff.findFirst({
-    where: {
-      groupId,
-      coachId: ctx.coachId,
-      endsOn: null,
-    },
-  });
-
-  if (staffAssignment) {
-    return true;
-  }
-
-  // Also allow view if the coach has an active replacement for a session in this group
-  const replacement = await prisma.swimReplacement.findFirst({
-    where: {
-      substituteCoachId: ctx.coachId,
-      status: { in: ["accepted", "assigned"] },
-      session: { groupId },
-    },
-  });
-
-  if (replacement) {
     return true;
   }
 
@@ -182,9 +167,14 @@ export async function canEditAttendance(
     return { allowed: true };
   }
 
+  // The session names this coach: older replacements of other coaches no longer count.
+  if (session.actualCoachId === ctx.coachId) {
+    return { allowed: true };
+  }
+
   // If another coach was assigned as actualCoachId or has an accepted replacement,
   // the original coach has strictly view-only access.
-  if (session.actualCoachId && session.actualCoachId !== ctx.coachId) {
+  if (session.actualCoachId) {
     return {
       allowed: false,
       reason: "Cette seance est couverte par un coach remplacant. Acces en lecture seule.",
@@ -206,11 +196,7 @@ export async function canEditAttendance(
     };
   }
 
-  // Regular coach: must be actualCoachId for this session, accepted substitute, or assigned to the group
-  if (session.actualCoachId === ctx.coachId) {
-    return { allowed: true };
-  }
-
+  // Regular coach: must be the accepted substitute or assigned to the group
   const myAcceptedReplacement = await prisma.swimReplacement.findFirst({
     where: {
       sessionId: session.id,

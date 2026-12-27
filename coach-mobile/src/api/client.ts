@@ -17,6 +17,7 @@ import {
   chatSendResponseSchema,
   chatThreadsResponseSchema,
   coachChatOpenRequestSchema,
+  type CanonicalMutationType,
   type ChatMessage,
   type ChatMessagesResponse,
   type ChatSendRequest,
@@ -42,6 +43,7 @@ const KEY_USER_PROFILE = "aqa_coach_v2_user_profile";
 // At 20 s the app abandoned requests the server was still completing (HTTP 499 in Netlify logs).
 // Lower this again once the database latency is fixed.
 const REQUEST_TIMEOUT_MS = 30_000;
+const RETRY_WINDOW_MS = 10 * 60_000;
 
 export class CoachApiError extends Error {
   readonly status: number | null;
@@ -64,6 +66,7 @@ export class CoachApiClient {
   private memoryRefreshToken: string | null = null;
   private refreshPromise: Promise<string | null> | null = null;
   readonly outbox = new CoachOfflineOutbox();
+  private readonly unconfirmed = new Map<string, { content: string; id: string; at: number }>();
   onUnauthorized?: () => void;
 
   constructor(baseUrl?: string) {
@@ -369,32 +372,12 @@ export class CoachApiClient {
   async submitAttendance(
     sessionId: string,
     input: SubmitAttendanceRequest
-  ): Promise<{ mode: "online" | "offline" }> {
-    const clientMutationId = input.clientMutationId || createMutationId(`att-${sessionId}`);
-    const payload = submitAttendanceRequestSchema.parse({
-      ...input,
-      clientMutationId,
-    });
+  ): Promise<{ mode: "online" | "offline"; honorRefused: boolean }> {
     const path = `/api/coach/sessions/${sessionId}/attendance`;
-
-    try {
-      await this.request(path, { method: "PUT", body: payload });
-      return { mode: "online" };
-    } catch (err) {
-      if (err instanceof CoachApiError && err.isNetworkError) {
-        await this.outbox.enqueue({
-          ownerId: await this.currentCoachId(),
-          id: clientMutationId,
-          type: "ATTENDANCE_BATCH",
-          method: "PUT",
-          path,
-          payload: payload as unknown as Record<string, unknown>,
-          createdAt: new Date().toISOString(),
-        });
-        return { mode: "offline" };
-      }
-      throw err;
-    }
+    const id = this.mutationId(path, `att-${sessionId}`, input);
+    const payload = submitAttendanceRequestSchema.parse({ ...input, clientMutationId: id });
+    const { mode, response } = await this.sendOrQueue("ATTENDANCE_BATCH", "PUT", path, id, payload);
+    return { mode, honorRefused: Boolean(response?.honorRefusedReason) };
   }
 
   /**
@@ -405,32 +388,57 @@ export class CoachApiClient {
     memberId: string,
     input: SubmitReviewRequest
   ): Promise<{ mode: "online" | "offline" }> {
-    const clientMutationId = input.clientMutationId || createMutationId(`rev-${memberId}`);
-    const payload = submitReviewRequestSchema.parse({
-      ...input,
-      memberId,
-      clientMutationId,
-    });
     const path = `/api/coach/members/${memberId}/reviews`;
+    const id = this.mutationId(path, `rev-${memberId}`, input);
+    const payload = submitReviewRequestSchema.parse({ ...input, memberId, clientMutationId: id });
+    const { mode } = await this.sendOrQueue("TECH_REVIEW", "POST", path, id, payload);
+    return { mode };
+  }
 
-    try {
-      await this.request(path, { method: "POST", body: payload });
-      return { mode: "online" };
-    } catch (err) {
-      if (err instanceof CoachApiError && err.isNetworkError) {
-        await this.outbox.enqueue({
-          ownerId: await this.currentCoachId(),
-          id: clientMutationId,
-          type: "TECH_REVIEW",
-          method: "POST",
-          path,
-          payload: payload as unknown as Record<string, unknown>,
-          createdAt: new Date().toISOString(),
-        });
-        return { mode: "offline" };
+  /**
+   * Pressing Save again after a server error sends the same id, so that a save the server had in fact
+   * stored is not counted twice. A changed form, or a later one, gets a new id.
+   */
+  private mutationId(path: string, prefix: string, input: { clientMutationId?: string | null }): string {
+    if (input.clientMutationId) return input.clientMutationId;
+    const content = JSON.stringify(input);
+    const last = this.unconfirmed.get(path);
+    const isRetry = last?.content === content && Date.now() - last.at < RETRY_WINDOW_MS;
+    const id = isRetry ? last.id : createMutationId(prefix);
+    this.unconfirmed.set(path, { content, id, at: Date.now() });
+    return id;
+  }
+
+  private async sendOrQueue(
+    type: CanonicalMutationType,
+    method: "PUT" | "POST",
+    path: string,
+    id: string,
+    payload: Record<string, unknown>
+  ): Promise<{ mode: "online" | "offline"; response?: Record<string, unknown> }> {
+    const ownerId = await this.currentCoachId();
+    // An older save still waiting must reach the server first, or it would overwrite this one later.
+    if (await this.outbox.hasPending(path, ownerId)) await this.flushOutbox();
+    if (!(await this.outbox.hasPending(path, ownerId))) {
+      try {
+        const response = await this.request<Record<string, unknown>>(path, { method, body: payload });
+        this.unconfirmed.delete(path);
+        return { mode: "online", response };
+      } catch (err) {
+        if (!(err instanceof CoachApiError && err.isNetworkError)) throw err;
       }
-      throw err;
     }
+    await this.outbox.enqueue({
+      ownerId,
+      id,
+      type,
+      method,
+      path,
+      payload,
+      createdAt: new Date().toISOString(),
+    });
+    this.unconfirmed.delete(path);
+    return { mode: "offline" };
   }
 
   async respondReplacement(

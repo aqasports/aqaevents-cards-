@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseScheduleSlots, FRENCH_DAYS } from "@/lib/swim-groups";
 import { DEFAULT_EXCLUDED_PERIODS } from "@/lib/swim-subscription";
@@ -91,9 +92,24 @@ export function extractGroupScheduleMeta(schedule: string | null | undefined): {
   };
 }
 
+/** A substitute was asked for or named: the session must not be moved, reassigned or removed. */
+const LIVE_REPLACEMENT = ["proposed", "accepted", "assigned"];
+
+/** Upcoming sessions nobody has worked on yet, so they can still follow the group's coach and timetable. */
+function untouchedSessionWhere(from: Date) {
+  return {
+    status: "scheduled",
+    sessionDate: { gte: from },
+    attendances: { none: {} },
+    techReviews: { none: {} },
+    replacements: { none: { status: { in: LIVE_REPLACEMENT } } },
+  } satisfies Prisma.SwimSessionWhereInput;
+}
+
 /**
- * Materializes sessions for given group IDs within [fromDate, toDate] on-demand.
- * Fully idempotent, skips excluded periods (Ramadan/Eid), and requires zero cron/polling.
+ * Brings the sessions of the given groups within [fromDate, toDate] in line with the ERP on-demand:
+ * creates the missing ones, and moves untouched upcoming ones to the group's current coach, pool and
+ * timetable. Fully idempotent, skips excluded periods (Ramadan/Eid), and requires zero cron/polling.
  */
 export async function ensureSessions(
   groupIds: string[],
@@ -111,7 +127,8 @@ export async function ensureSessions(
   }
 
   // Fetch groups, current active lead coaches, and all active coaches for legacy coachName fallback
-  const [groups, allCoaches, existingSessions] = await Promise.all([
+  const today = toMidnightUTC(new Date());
+  const [groups, allCoaches, existingSessions, untouchedSessions] = await Promise.all([
     prisma.swimGroup.findMany({
       where: {
         id: { in: groupIds },
@@ -139,6 +156,17 @@ export async function ensureSessions(
         startTime: true,
       },
     }),
+    prisma.swimSession.findMany({
+      where: { groupId: { in: groupIds }, ...untouchedSessionWhere(today) },
+      select: {
+        id: true,
+        groupId: true,
+        sessionDate: true,
+        startTime: true,
+        location: true,
+        actualCoachId: true,
+      },
+    }),
   ]);
 
   const existingKeySet = new Set(
@@ -157,8 +185,15 @@ export async function ensureSessions(
     status: string;
   }> = [];
 
+  const staleIds: string[] = [];
+  const changes = new Map<string, { ids: string[]; data: Prisma.SwimSessionUncheckedUpdateManyInput }>();
+
   for (const group of groups) {
-    const slots = parseScheduleSlots(group.schedule || "");
+    const allSlots = parseScheduleSlots(group.schedule || "");
+    const slots = allSlots.filter(
+      (s) => s.time && DAY_NAME_TO_INDEX[(s.day || "").trim().toLowerCase()] !== undefined
+    );
+    // An unreadable timetable says nothing about which sessions are right: leave them alone.
     if (slots.length === 0) continue;
 
     let leadCoachId = group.staff[0]?.coachId || null;
@@ -175,6 +210,31 @@ export async function ensureSessions(
       if (matchedCoach) {
         leadCoachId = matchedCoach.id;
       }
+    }
+
+    for (const s of untouchedSessions.filter((u) => u.groupId === group.id)) {
+      const slot = slots.find(
+        (x) =>
+          x.time === s.startTime &&
+          DAY_NAME_TO_INDEX[x.day.trim().toLowerCase()] === s.sessionDate.getUTCDay()
+      );
+      if (!slot) {
+        // Today's session may already have taken place at the old time.
+        // A slot that cannot be read may be this session's own.
+        if (s.sessionDate > today && slots.length === allSlots.length) staleIds.push(s.id);
+        continue;
+      }
+      // A coach name that matches nobody is not a reason to take the session away from its coach.
+      const coachId = leadCoachId || !group.coachName ? leadCoachId : s.actualCoachId;
+      const location = slot.location || s.location;
+      if (coachId === s.actualCoachId && location === s.location) continue;
+      const key = `${coachId}|${location}`;
+      const change = changes.get(key) ?? {
+        ids: [],
+        data: { location, plannedCoachId: coachId, actualCoachId: coachId },
+      };
+      change.ids.push(s.id);
+      changes.set(key, change);
     }
 
     // Iterate day-by-day from start to end
@@ -206,6 +266,14 @@ export async function ensureSessions(
       }
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
+  }
+
+  // The conditions are checked again by the database: attendance may have arrived in between.
+  if (staleIds.length > 0) {
+    await prisma.swimSession.deleteMany({ where: { id: { in: staleIds }, ...untouchedSessionWhere(today) } });
+  }
+  for (const { ids, data } of changes.values()) {
+    await prisma.swimSession.updateMany({ where: { id: { in: ids }, ...untouchedSessionWhere(today) }, data });
   }
 
   if (sessionEntriesToCreate.length > 0) {

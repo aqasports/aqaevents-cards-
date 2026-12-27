@@ -167,47 +167,48 @@ export async function POST(req: NextRequest) {
       targetSubstituteId = colleague?.id || null;
     }
 
-    const affectedSessions = parsed.data.sessionId
-      ? await prisma.swimSession.findMany({
-          where: { id: parsed.data.sessionId },
-        })
-      : await prisma.swimSession.findMany({
-          where: {
-            groupId: { in: groupIds },
-            sessionDate: { gte: startDay, lte: endDay },
-            status: "scheduled",
+    // Only the sessions this coach was going to take: a head coach sees every group.
+    const affectedSessions = await prisma.swimSession.findMany({
+      where: {
+        ...(parsed.data.sessionId
+          ? { id: parsed.data.sessionId }
+          : {
+              groupId: { in: groupIds },
+              actualCoachId: coach.id,
+              sessionDate: { gte: startDay, lte: endDay },
+              status: "scheduled",
+            }),
+        // Leave out sessions this coach was already asked to be replaced on. One they took over from
+        // a colleague still needs somebody else.
+        replacements: {
+          none: {
+            status: { in: ["proposed", "accepted", "assigned"] },
+            NOT: { substituteCoachId: coach.id, status: { in: ["accepted", "assigned"] } },
           },
-          take: 12,
-        });
-
-    const createdReplacements: string[] = [];
-    for (const sess of affectedSessions) {
-      const existingRep = await prisma.swimReplacement.findFirst({
-        where: {
-          sessionId: sess.id,
-          status: { in: ["proposed", "accepted", "assigned"] },
         },
+      },
+      select: { id: true },
+    });
+    const createdReplacements = affectedSessions.length;
+    if (createdReplacements > 0) {
+      await prisma.swimReplacement.createMany({
+        data: affectedSessions.map((s) => ({
+          sessionId: s.id,
+          absenceId: absence.id,
+          originalCoachId: coach.id,
+          substituteCoachId: targetSubstituteId,
+          status: "proposed",
+          requestedByCoachId: coach.id,
+          note: detailsText || `Absence declaree (${normalizedReason})`,
+        })),
       });
-      if (!existingRep) {
-        const rep = await prisma.swimReplacement.create({
-          data: {
-            sessionId: sess.id,
-            originalCoachId: coach.id,
-            substituteCoachId: targetSubstituteId,
-            status: "proposed",
-            requestedByCoachId: coach.id,
-            note: detailsText || `Absence declaree (${normalizedReason})`,
-          },
-        });
-        createdReplacements.push(rep.id);
-      }
     }
 
-    if (targetSubstituteId && createdReplacements.length > 0) {
+    if (targetSubstituteId && createdReplacements > 0) {
       await sendCoachPushNotification({
         coachIds: [targetSubstituteId],
         title: "Demande de remplacement AQA",
-        body: `${coach.name} a demande un remplacement (${createdReplacements.length} seance(s)).`,
+        body: `${coach.name} a demande un remplacement (${createdReplacements} seance(s)).`,
         data: { type: "replacement_requested", absenceId: absence.id },
       });
     }
@@ -219,7 +220,7 @@ export async function POST(req: NextRequest) {
       JSON.stringify({
         absenceId: absence.id,
         reason: absence.reason,
-        replacementsCreated: createdReplacements.length,
+        replacementsCreated: createdReplacements,
       })
     );
 
@@ -227,7 +228,7 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         absence,
-        replacementsCreated: createdReplacements.length,
+        replacementsCreated: createdReplacements,
       },
       { headers: corsHeaders }
     );

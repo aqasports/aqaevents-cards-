@@ -41,7 +41,13 @@ import type {
 } from "../../src/contract";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors } from "../../src/theme/tokens";
-import { findScannedSwimmer, hasEvaluationChange, serverMessageKey } from "../../src/contract/rules";
+import {
+  canHaveVolume,
+  changedBars,
+  findScannedSwimmer,
+  hasEvaluationChange,
+  serverMessageKey,
+} from "../../src/contract/rules";
 
 const T = AqaTokens;
 // The camera reports the same card many times per second; ignore repeats inside this window.
@@ -459,15 +465,9 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
       );
 
       const quickEvolutions = presentRealSwimmers.map((r) => {
-        const isVolUnlocked =
-          r.bars.basics >= 1 &&
-          (r.lastTouchedBar !== "basics" ||
-            r.bars.crawl > 0 ||
-            r.bars.backstroke > 0 ||
-            r.bars.breaststroke > 0 ||
-            r.bars.butterfly > 0 ||
-            r.bars.basics >= 1);
-        const volNum = isVolUnlocked ? Number(r.sessionVolumeMeters) : 0;
+        const volNum = canHaveVolume(r.bars, r.lastTouchedBar) ? Number(r.sessionVolumeMeters) : 0;
+        const loaded = loadedRef.current.get(r.memberId);
+        const lastBarChanged = !loaded || r.lastTouchedBar !== loaded.lastTouchedBar;
         const r50 = Number(r.record50m);
         const rApnea = Number(r.recordApnea);
         const wKg = Number(r.weightKg);
@@ -475,8 +475,8 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
 
         return {
           memberId: r.memberId,
-          bars: r.bars,
-          lastTouchedBar: r.lastTouchedBar,
+          bars: r.isGuest ? changedBars(r.bars, loaded?.bars) : r.bars,
+          ...(!r.isGuest || lastBarChanged ? { lastTouchedBar: r.lastTouchedBar } : {}),
           ...(volNum > 0 ? { sessionVolumeMeters: volNum } : {}),
           ...(r.observation.trim() ? { observation: r.observation.trim() } : {}),
           ...(r50 > 0 ? { record50m: r50 } : {}),
@@ -515,9 +515,11 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
       await refreshWorkspace();
       Alert.alert(
         t("app.title"),
-        res.mode === "online"
-          ? t("attendance.saved_online")
-          : t("attendance.saved_offline")
+        res.mode === "offline"
+          ? t("attendance.saved_offline")
+          : res.honorRefused
+          ? `${t("attendance.saved_online")}\n\n${t("errors.honor_locked")}`
+          : t("attendance.saved_online")
       );
       router.back();
     } catch (err) {
@@ -1019,11 +1021,13 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
                         {t("session.total_meters", {
                           meters:
                             activeBilanRow.storedTotalDistanceMeters +
-                            (Number(activeBilanRow.sessionVolumeMeters) || 0),
+                            (canHaveVolume(activeBilanRow.bars, activeBilanRow.lastTouchedBar)
+                              ? Number(activeBilanRow.sessionVolumeMeters) || 0
+                              : 0),
                         })}
                       </Text>
                     </View>
-                    {activeBilanRow.bars.basics < 1 ? (
+                    {!canHaveVolume(activeBilanRow.bars, activeBilanRow.lastTouchedBar) ? (
                       <Text style={styles.lockedHint}>
                         {t("suivi.volume_locked_hint")}
                       </Text>

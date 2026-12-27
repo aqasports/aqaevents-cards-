@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { verifyCoachJwt } from "@/lib/coach-auth";
+import { hashRefreshToken, verifyCoachJwt } from "@/lib/coach-auth";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -17,13 +17,22 @@ export async function OPTIONS() {
 
 export async function POST(req: NextRequest) {
   try {
+    // The access token lasts 15 minutes, so most sign-outs are recognised by the refresh token.
+    const body = (await req.json().catch(() => null)) as { refreshToken?: unknown } | null;
+    if (typeof body?.refreshToken === "string" && body.refreshToken.length > 0) {
+      await prisma.coachAuthSession.updateMany({
+        where: { refreshTokenHash: hashRefreshToken(body.refreshToken), revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+
     const authHeader = req.headers.get("authorization");
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.slice(7).trim();
       const payload = verifyCoachJwt(token);
       if (payload?.sessionId) {
-        await prisma.coachAuthSession.update({
-          where: { id: payload.sessionId },
+        await prisma.coachAuthSession.updateMany({
+          where: { id: payload.sessionId, revokedAt: null },
           data: { revokedAt: new Date() },
         });
       }

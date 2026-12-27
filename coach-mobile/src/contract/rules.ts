@@ -64,3 +64,28 @@ const SERVER_MESSAGES: Record<string, string> = {
 export function serverMessageKey(code: unknown): string | null {
   return typeof code === "string" ? SERVER_MESSAGES[code] ?? null : null;
 }
+
+type Bars = EvaluationFields["bars"];
+
+/** Same rule as the server: distance counts once the basics are started and a stroke is worked on. */
+export function canHaveVolume(bars: Bars, lastTouchedBar: string): boolean {
+  return (
+    bars.basics >= 1 &&
+    (lastTouchedBar !== "basics" ||
+      bars.crawl > 0 ||
+      bars.backstroke > 0 ||
+      bars.breaststroke > 0 ||
+      bars.butterfly > 0)
+  );
+}
+
+/**
+ * Only the bars the coach moved. A swimmer added from another group is shown at 0 because their real
+ * scores are not on the phone: sending those zeros would erase them.
+ */
+export function changedBars(now: Bars, loaded: Bars | undefined): Partial<Bars> {
+  if (!loaded) return now;
+  return Object.fromEntries(
+    Object.entries(now).filter(([key, value]) => value !== loaded[key as keyof Bars])
+  ) as Partial<Bars>;
+}
