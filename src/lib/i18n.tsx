@@ -6,6 +6,9 @@ export type Locale = "en" | "fr" | "ar";
 
 const dictionaries = {
   en: {
+    invoiceReminder: {
+      send: "Send a WhatsApp reminder",
+    },
     aiProposalsPage: {
       effect: "If you approve",
       notConfirmed: "Approved, but the ERP did not confirm the change was made. Check the record before proposing it again.",
@@ -2509,6 +2512,9 @@ const dictionaries = {
 
 
   fr: {
+    invoiceReminder: {
+      send: "Envoyer un rappel WhatsApp",
+    },
     aiProposalsPage: {
       effect: "Si vous approuvez",
       notConfirmed: "Approuvée, mais l'ERP n'a pas confirmé la modification. Vérifiez la fiche avant de la proposer à nouveau.",
@@ -5011,6 +5017,9 @@ const dictionaries = {
   },
 
   ar: {
+    invoiceReminder: {
+      send: "إرسال تذكير عبر واتساب",
+    },
     aiProposalsPage: {
       effect: "عند الموافقة",
       notConfirmed: "تمت الموافقة، لكن النظام لم يؤكد تنفيذ التغيير. تحقق من السجل قبل اقتراحه من جديد.",
