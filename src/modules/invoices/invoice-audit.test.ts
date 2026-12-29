@@ -30,7 +30,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 vi.mock("@/lib/crm", () => ({
-  syncClientCRM: vi.fn(),
+  syncClientCRM: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/balance", () => ({

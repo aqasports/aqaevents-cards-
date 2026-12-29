@@ -9,6 +9,7 @@ import { CardsRepository } from "../cards/repository";
 import { BillingRepository } from "../invoices/repository";
 import { ReportingRepository } from "../reports/repository";
 import { eventBus, EVENTS } from "@/lib/events";
+import "@/modules/subscribers"; // records the credits, invoices and logs for the events sent here
 
 export class ClientsService {
   private clientsRepo = new ClientsRepository();

@@ -7,6 +7,7 @@ import { ClientsRepository } from "../clients/repository";
 import { ReportingRepository } from "../reports/repository";
 import { Prisma } from "@prisma/client";
 import { eventBus, EVENTS } from "@/lib/events";
+import "@/modules/subscribers"; // records the credits, invoices and logs for the events sent here
 import { getCreditRate } from "@/lib/settings";
 import { logger } from "@/lib/logger";
 import { CreditRow, invoiceHeld, lastTakenBack, netOf, notedCredits, withCorrections } from "./invoice-credits";

@@ -5,6 +5,7 @@ import { ClientsService } from "@/modules/clients/service";
 import { getEventCardUrl } from "@/lib/tokens";
 import { sendSimulatedNotification } from "@/lib/notifications";
 import { eventBus, EVENTS } from "@/lib/events";
+import "@/modules/subscribers"; // records the credits, invoices and logs for the events sent here
 import { logger } from "@/lib/logger";
 import { overStaffLimit } from "@/lib/staff-limit";
 
