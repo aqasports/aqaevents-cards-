@@ -160,6 +160,11 @@ export interface CoachNotificationItem {
   title: string;
   message?: string;
   createdAt?: string;
+  /** What the ERP sends for a swimmer who joined or changed group; the screen writes the sentence. */
+  event?: "joined" | "transfer" | "multi_group";
+  isNewClient: boolean;
+  groupName: string;
+  fromGroupName: string;
 }
 
 export interface CoachColleague {
@@ -659,9 +664,20 @@ export function normalizeBootstrapPayload(
     .map((n, idx) => ({
       id: asString(n.id, `notif-${idx}`),
       type: asString(n.type, "general"),
-      title: asString(n.title, "AQA Swim"),
+      title: asString(n.title, asString(n.memberName, "AQA Swim")),
       message: asString(n.message, ""),
       createdAt: asString(n.createdAt, ""),
+      event:
+        n.eventType === "NEW_CLIENT"
+          ? "joined"
+          : n.eventType === "MOVEMENT"
+            ? n.movementKind === "multi_group"
+              ? "multi_group"
+              : "transfer"
+            : undefined,
+      isNewClient: n.isNewClientLabelActive === true,
+      groupName: asString(n.groupName, ""),
+      fromGroupName: asString(n.fromGroupName, ""),
     }));
 
   const appConfig =

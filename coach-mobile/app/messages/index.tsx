@@ -1,22 +1,21 @@
 import React, { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
-import { AqaAmbientBackground, AqaIslandButton, AqaScreenHeader } from "../../src/components/AqaUi";
+import {
+  AqaEmpty,
+  AqaLoadError,
+  AqaLoading,
+  AqaNotice,
+  AqaScreen,
+  AqaScreenHeader,
+  Icon,
+  Txt,
+} from "../../src/components/AqaUi";
 import type { ChatThreadSummary } from "../../src/contract";
 import { formatChatStamp } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
 /**
  * The coach's conversations: the team thread of each group they coach and, when family threads are
@@ -77,35 +76,29 @@ export default function MessagesScreen() {
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityState={{ busy, disabled: Boolean(openingKey) && !busy }}
-        android_ripple={{ color: aqaColors.rippleLight }}
-        style={({ pressed }) => [styles.row, item.unread && styles.rowUnread, pressed && { opacity: 0.85 }]}
+        android_ripple={{ color: C.rippleLight }}
+        style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
       >
-        <View style={[styles.avatar, isGroup ? styles.avatarGroup : styles.avatarFamily]} importantForAccessibility="no-hide-descendants">
-          <Ionicons
-            name={isGroup ? "people" : "person"}
-            size={AqaTokens.icon.md}
-            color={isGroup ? aqaColors.accent : aqaColors.warning}
-          />
+        <View style={styles.icon} importantForAccessibility="no-hide-descendants">
+          <Icon name={isGroup ? "people" : "person"} color={item.unread ? C.primary : C.textMuted} />
         </View>
-        <View style={styles.rowText} importantForAccessibility="no-hide-descendants">
-          <Text numberOfLines={1} style={[styles.title, item.unread && styles.titleUnread]}>
-            {item.title}
-          </Text>
-          <View style={styles.metaRow}>
-            <Text numberOfLines={1} style={styles.kind}>
+        <View style={styles.flex} importantForAccessibility="no-hide-descendants">
+          <Txt v="name">{item.title}</Txt>
+          <View style={styles.line}>
+            <Txt v="meta" color={C.textMuted}>
               {kindLabel}
-            </Text>
-            {item.isLocked ? (
-              <Ionicons name="lock-closed" size={12} color={aqaColors.textMuted} accessible={false} />
-            ) : null}
+            </Txt>
+            {item.isLocked ? <Icon name="lock-closed" size={14} /> : null}
           </View>
         </View>
-        <View style={styles.rowEnd} importantForAccessibility="no-hide-descendants">
+        <View style={styles.end} importantForAccessibility="no-hide-descendants">
           {busy ? (
-            <ActivityIndicator size="small" color={aqaColors.accent} />
+            <ActivityIndicator size="small" color={C.primary} />
           ) : (
             <>
-              <Text style={[styles.when, item.unread && { color: aqaColors.accent }]}>{when}</Text>
+              <Txt v="meta" color={item.unread ? C.primary : C.textMuted}>
+                {when}
+              </Txt>
               {item.unread ? <View style={styles.dot} /> : null}
             </>
           )}
@@ -117,38 +110,28 @@ export default function MessagesScreen() {
   const firstLoad = chatThreads === null;
 
   return (
-    <AqaAmbientBackground showOceanImage={false}>
+    <AqaScreen>
       <AqaScreenHeader title={t("messages.title")} subtitle={t("messages.subtitle")} />
-      {firstLoad && isLoadingChat ? (
-        <View style={styles.centered} accessible accessibilityLabel={t("common.loading")}>
-          <ActivityIndicator size="large" color={aqaColors.primary} />
-        </View>
-      ) : firstLoad && chatLoadFailed ? (
-        <View style={styles.centered}>
-          <Text style={styles.emptyText}>{t("messages.load_error")}</Text>
-          <AqaIslandButton
-            label={t("common.retry")}
-            icon="refresh"
-            onPress={() => void loadChatThreads(true)}
-            style={styles.retry}
-          />
-        </View>
+      {firstLoad && chatLoadFailed && !isLoadingChat ? (
+        <AqaLoadError text={t("messages.load_error")} onRetry={() => void loadChatThreads(true)} />
+      ) : firstLoad ? (
+        <AqaLoading />
       ) : (
         <FlatList
           data={chatThreads ?? []}
           keyExtractor={(thread) => thread.key}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
           ListHeaderComponent={
-            chatLoadFailed ? <Text style={styles.staleText}>{t("messages.load_error")}</Text> : undefined
+            chatLoadFailed ? (
+              <AqaNotice icon="cloud-offline-outline" tone="danger" text={t("messages.load_error")} />
+            ) : undefined
           }
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons name="chatbubbles-outline" size={36} color={aqaColors.textMuted} accessible={false} />
-              <Text style={styles.emptyText}>{t("messages.empty")}</Text>
-            </View>
+          ListEmptyComponent={<AqaEmpty icon="chatbubbles-outline" text={t("messages.empty")} />}
+          ListFooterComponent={
+            <Txt v="meta" color={C.textMuted} style={styles.footer}>
+              {t("messages.footer_hint")}
+            </Txt>
           }
-          ListFooterComponent={<Text style={styles.footer}>{t("messages.footer_hint")}</Text>}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -156,126 +139,39 @@ export default function MessagesScreen() {
                 setRefreshing(true);
                 void loadChatThreads(true).finally(() => setRefreshing(false));
               }}
-              tintColor={aqaColors.accent}
+              tintColor={C.primary}
+              colors={[C.primary]}
+              progressBackgroundColor={C.surfaceControl}
             />
           }
         />
       )}
-    </AqaAmbientBackground>
+    </AqaScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  centered: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: AqaTokens.spacing.lg,
-    gap: AqaTokens.spacing.md,
-  },
-  retry: {
-    alignSelf: "stretch",
-    maxWidth: 320,
-    width: "100%",
-  },
-  list: {
-    padding: AqaTokens.spacing.md,
-    gap: AqaTokens.spacing.xs,
-    flexGrow: 1,
-  },
+  flex: { flex: 1 },
+  line: { flexDirection: "row", alignItems: "center", gap: 6 },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: AqaTokens.spacing.sm,
-    minHeight: 64,
-    paddingHorizontal: AqaTokens.spacing.sm,
-    paddingVertical: AqaTokens.spacing.xs,
-    borderRadius: AqaTokens.radii.md,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    backgroundColor: aqaColors.surfaceRaised,
+    minHeight: 68,
+    paddingHorizontal: AqaTokens.spacing.md,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
   },
-  rowUnread: {
-    borderColor: aqaColors.borderAccent,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  icon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
+    backgroundColor: C.surfaceControl,
   },
-  avatarGroup: {
-    backgroundColor: aqaColors.accentTint,
-    borderColor: aqaColors.borderAccent,
-  },
-  avatarFamily: {
-    backgroundColor: aqaColors.statusWarningSoft,
-    borderColor: "rgba(245, 158, 11, 0.4)",
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  title: {
-    color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.bodyLarge,
-    fontWeight: "600",
-  },
-  titleUnread: {
-    fontWeight: "800",
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  kind: {
-    color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.caption,
-  },
-  rowEnd: {
-    alignItems: "flex-end",
-    gap: 6,
-    minWidth: 56,
-  },
-  when: {
-    color: aqaColors.textLight,
-    fontSize: AqaTokens.fontSize.caption,
-    fontVariant: ["tabular-nums"],
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: aqaColors.accent,
-  },
-  empty: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: AqaTokens.spacing.sm,
-    paddingVertical: AqaTokens.spacing.xl,
-  },
-  emptyText: {
-    color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.body,
-    textAlign: "center",
-    lineHeight: 22,
-    maxWidth: 320,
-  },
-  staleText: {
-    color: aqaColors.dangerText,
-    fontSize: AqaTokens.fontSize.caption,
-    textAlign: "center",
-    marginBottom: AqaTokens.spacing.xs,
-  },
-  footer: {
-    color: aqaColors.textLight,
-    fontSize: AqaTokens.fontSize.caption,
-    textAlign: "center",
-    marginTop: AqaTokens.spacing.md,
-    lineHeight: 18,
-  },
+  end: { alignItems: "flex-end", gap: 6 },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.primary },
+  footer: { textAlign: "center", padding: AqaTokens.spacing.lg },
 });

@@ -1,53 +1,35 @@
 import React, { useMemo, useState } from "react";
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { coachApiClient } from "../../src/api/client";
 import {
-  AqaAmbientBackground,
-  AqaDoubleBezelCard,
-  AqaIslandButton,
-  AqaPulseIndicator,
-  AqaSectionHeader,
-  type AqaIconName,
+  AqaButton,
+  AqaChips,
+  AqaEmpty,
+  AqaIconButton,
+  AqaRow,
+  AqaScreen,
+  AqaSection,
+  AqaTabHeader,
+  AqaTag,
+  Icon,
+  Txt,
 } from "../../src/components/AqaUi";
 import type { SwimSessionSummary } from "../../src/contract";
+import { formatDay, formatTimeRange, localToday } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
 const T = AqaTokens;
 
-type Translate = (key: string, params?: Record<string, string | number>) => string;
-
-/** YYYY-MM-DD to DD/MM, always with 0-9 digits. */
-function shortDate(iso: string): string {
-  const [, month, day] = iso.slice(0, 10).split("-");
-  return month && day ? `${day}/${month}` : iso;
-}
-
 export default function TodaySessionsScreen() {
   const router = useRouter();
-  const { bootstrap, isRefreshing, refreshWorkspace, t } = useCoachStore();
+  const { bootstrap, isRefreshing, refreshWorkspace, t, locale } = useCoachStore();
 
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("TODAY");
   const [respondingId, setRespondingId] = useState<string | null>(null);
 
-  const todayIso = useMemo(
-    () =>
-      (bootstrap?.todayDate || new Date().toISOString().slice(0, 10)).slice(
-        0,
-        10
-      ),
-    [bootstrap?.todayDate]
-  );
+  const todayIso = localToday();
 
   const allSessions = useMemo(() => {
     const raw =
@@ -72,12 +54,9 @@ export default function TodaySessionsScreen() {
     if (selectedDateFilter === "ALL_WEEK") return allSessions;
     const targetDate =
       selectedDateFilter === "TODAY" ? todayIso : selectedDateFilter;
-    const matches = allSessions.filter((s) => s.sessionDate === targetDate);
-    if (selectedDateFilter === "TODAY" && matches.length === 0) {
-      return bootstrap?.todaySessions ?? [];
-    }
-    return matches;
-  }, [allSessions, bootstrap?.todaySessions, selectedDateFilter, todayIso]);
+    // Not bootstrap.todaySessions: on a day off the server fills it with other days' sessions.
+    return allSessions.filter((s) => s.sessionDate === targetDate);
+  }, [allSessions, selectedDateFilter, todayIso]);
 
   const incomingReplacements = useMemo(
     () =>
@@ -97,571 +76,225 @@ export default function TodaySessionsScreen() {
     }
   };
 
-  const renderDateChipLabel = (opt: string) => {
+  const chipLabel = (opt: string) => {
     if (opt === "TODAY") return t("today.filter_today");
     if (opt === "ALL_WEEK") return t("today.filter_week");
-    return shortDate(opt);
+    return formatDay(opt, locale);
   };
 
+  const open = (session: SwimSessionSummary) => router.push(`/sessions/${session.id}`);
+  const scan = (session: SwimSessionSummary) => router.push(`/sessions/${session.id}?qr=1`);
+
+  // The first session of today that is still open is the one the coach came for.
+  const next = filteredSessions.find((s) => s.sessionDate === todayIso && !s.isCompleted && !s.isCancelled);
+  const others = filteredSessions.filter((s) => s !== next);
+
   return (
-    <AqaAmbientBackground>
+    <AqaScreen>
+      <AqaTabHeader title={t("nav.today")} subtitle={formatDay(todayIso, locale, "long")} />
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={{ paddingBottom: T.spacing.xl }}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={refreshWorkspace}
-            tintColor={aqaColors.accent}
-            colors={[aqaColors.primary]}
+            tintColor={C.primary}
+            colors={[C.primary]}
+            progressBackgroundColor={C.surfaceControl}
           />
         }
       >
-        {/* Urgent Incoming Replacement Requests come first: they need an answer. */}
-        {incomingReplacements.length > 0 ? (
-          <View style={{ gap: 10, marginBottom: 4 }}>
-            <AqaSectionHeader
-              eyebrow={t("today.urgent_eyebrow")}
-              title={t("replacements.incoming")}
-            />
-            {incomingReplacements.map((rep) => (
-              <AqaDoubleBezelCard
-                key={rep.id}
-                glowEffect
-                accentColor={aqaColors.warning}
-                padding={16}
+        {/* Requests come first: they need an answer. */}
+        {incomingReplacements.map((rep) => (
+          <View key={rep.id} style={styles.request}>
+            <View style={styles.line}>
+              <Icon name="swap-horizontal" color={C.warning} />
+              <Txt v="name" style={styles.flex}>
+                {t("today.coverage_for", { name: rep.originalCoachName })}
+              </Txt>
+            </View>
+            <Txt>
+              {rep.groupName}
+            </Txt>
+            <Txt>
+              {formatDay(rep.sessionDate, locale)} · {formatTimeRange(rep.startTime, rep.endTime)}
+            </Txt>
+            <Txt v="meta" color={C.textMuted}>
+              {rep.pool}
+              {rep.reason ? ` · ${rep.reason}` : ""}
+            </Txt>
+            <View style={styles.actions}>
+              <AqaButton
+                label={t("replacements.decline")}
+                kind="secondary"
+                loading={respondingId === rep.id}
+                disabled={respondingId !== null && respondingId !== rep.id}
+                onPress={() => void handleRespondReplacement(rep.id, false)}
+                style={styles.flex}
+              />
+              <AqaButton
+                label={t("replacements.accept")}
+                loading={respondingId === rep.id}
+                disabled={respondingId !== null && respondingId !== rep.id}
+                onPress={() => void handleRespondReplacement(rep.id, true)}
+                style={styles.flex}
+              />
+            </View>
+          </View>
+        ))}
+
+        <AqaChips
+          label={t("today.date_filters")}
+          options={dateFilterOptions.map((key) => ({ key, label: chipLabel(key) }))}
+          value={selectedDateFilter}
+          onChange={setSelectedDateFilter}
+        />
+
+        {next ? (
+          <View style={styles.next}>
+            <Pressable
+              onPress={() => open(next)}
+              accessibilityRole="button"
+              accessibilityLabel={`${next.groupName}, ${next.startTime} - ${next.endTime}, ${next.pool}`}
+              style={({ pressed }) => pressed && { opacity: 0.8 }}
+            >
+              <View style={styles.nextTime}>
+                <Txt v="hero" color={C.onPrimary} style={styles.numbers}>
+                  {next.startTime}
+                </Txt>
+                <Txt v="stat" color={C.onPrimary} style={styles.numbers}>
+                  {next.endTime}
+                </Txt>
+              </View>
+              <Txt v="heading" color={C.onPrimary}>
+                {next.groupName}
+              </Txt>
+              <Txt v="strong" color={C.onPrimary}>
+                {[next.pool, next.isReplacement ? t("today.replacement") : null, t(next.totalMembers === 1 ? "groups.members_one" : "groups.members_count", { count: next.totalMembers })]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Txt>
+            </Pressable>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => open(next)}
+                accessibilityRole="button"
+                android_ripple={{ color: C.rippleLight }}
+                style={({ pressed }) => [styles.nextButton, styles.flex, pressed && { opacity: 0.8 }]}
               >
-                <View style={styles.repHeaderRow}>
-                  <Text style={styles.repCoachName} numberOfLines={2}>
-                    {t("today.coverage_for", { name: rep.originalCoachName })}
-                  </Text>
-                  <View style={styles.urgentBadge}>
-                    <Ionicons
-                      name="alert-circle"
-                      size={T.icon.sm}
-                      color={aqaColors.warning}
-                      accessible={false}
-                    />
-                    <Text style={styles.urgentBadgeText}>{t("today.urgent")}</Text>
-                  </View>
-                </View>
-                <Text style={styles.repGroupText}>
-                  {rep.groupName} ({rep.category.toUpperCase()})
-                </Text>
-                <View style={styles.metaLine}>
-                  <Ionicons name="time-outline" size={T.icon.sm} color={aqaColors.textMuted} accessible={false} />
-                  <Text style={styles.repTimeText}>
-                    {shortDate(rep.sessionDate)} • {rep.startTime} - {rep.endTime}
-                  </Text>
-                </View>
-                <View style={styles.metaLine}>
-                  <Ionicons name="location-outline" size={T.icon.sm} color={aqaColors.textMuted} accessible={false} />
-                  <Text style={styles.repTimeText}>{rep.pool}</Text>
-                </View>
-                {rep.reason ? (
-                  <Text style={styles.repReasonText}>"{rep.reason}"</Text>
-                ) : null}
-                <View style={styles.repActionRow}>
-                  <AqaIslandButton
-                    label={t("replacements.decline")}
-                    icon="close-circle-outline"
-                    secondary
-                    loading={respondingId === rep.id}
-                    disabled={respondingId !== null && respondingId !== rep.id}
-                    onPress={() => void handleRespondReplacement(rep.id, false)}
-                    style={{ flex: 1 }}
-                  />
-                  <AqaIslandButton
-                    label={t("replacements.accept")}
-                    icon="checkmark-circle-outline"
-                    success
-                    loading={respondingId === rep.id}
-                    disabled={respondingId !== null && respondingId !== rep.id}
-                    onPress={() => void handleRespondReplacement(rep.id, true)}
-                    style={{ flex: 1 }}
-                  />
-                </View>
-              </AqaDoubleBezelCard>
-            ))}
+                <Txt v="button">{t("today.open_attendance")}</Txt>
+              </Pressable>
+              {!next.isViewOnly ? (
+                <Pressable
+                  onPress={() => scan(next)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("today.scan_qr")}
+                  android_ripple={{ color: C.rippleLight }}
+                  style={({ pressed }) => [styles.nextButton, styles.nextScan, pressed && { opacity: 0.8 }]}
+                >
+                  <Icon name="qr-code-outline" size={T.icon.lg} color={C.text} />
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         ) : null}
 
-        {/* Schedule Header */}
-        <AqaSectionHeader
-          eyebrow={t("today.planning_eyebrow")}
-          title={t("today.title")}
-          subtitle={t("today.sessions_count", { count: filteredSessions.length })}
-          rightSlot={
-            <View style={styles.datePillBadge}>
-              <AqaPulseIndicator color={aqaColors.accent} size={6} />
-              <Text style={styles.datePillBadgeText}>{shortDate(todayIso)}</Text>
-            </View>
-          }
-        />
+        {others.map((session, index) => (
+          <React.Fragment key={session.id}>
+            {/* Several days in one list: each day gets its heading. */}
+            {selectedDateFilter === "ALL_WEEK" && session.sessionDate !== others[index - 1]?.sessionDate ? (
+              <AqaSection title={formatDay(session.sessionDate, locale, "long")} />
+            ) : null}
+            <SessionRow session={session} onOpen={() => open(session)} onScan={() => scan(session)} />
+          </React.Fragment>
+        ))}
 
-        {/* Horizontal Date Filter Strip */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.dateChipStrip}
-          accessibilityRole="radiogroup"
-          accessibilityLabel={t("today.date_filters")}
-        >
-          {dateFilterOptions.map((opt) => {
-            const active = selectedDateFilter === opt;
-            return (
-              <Pressable
-                key={opt}
-                onPress={() => setSelectedDateFilter(opt)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: active }}
-                accessibilityLabel={renderDateChipLabel(opt)}
-                style={({ pressed }) => [
-                  styles.dateChip,
-                  active && styles.dateChipActive,
-                  pressed && { opacity: 0.82 },
-                ]}
-              >
-                {active ? (
-                  <Ionicons name="checkmark" size={T.icon.sm} color={aqaColors.accent} accessible={false} />
-                ) : null}
-                <Text
-                  style={[
-                    styles.dateChipText,
-                    active && styles.dateChipTextActive,
-                  ]}
-                >
-                  {renderDateChipLabel(opt)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Session Cards */}
         {filteredSessions.length === 0 ? (
-          <AqaDoubleBezelCard padding={28}>
-            <View style={{ alignItems: "center", gap: 10 }}>
-              <Ionicons
-                name="calendar-clear-outline"
-                size={T.icon.lg + 12}
-                color={aqaColors.textLight}
-                accessible={false}
-              />
-              <Text style={styles.emptyTitle}>{t("today.empty")}</Text>
-              {selectedDateFilter !== "ALL_WEEK" ? (
-                <AqaIslandButton
-                  label={t("today.filter_week")}
-                  icon="calendar-outline"
-                  compact
-                  secondary
-                  onPress={() => setSelectedDateFilter("ALL_WEEK")}
-                  style={{ marginTop: 4 }}
-                />
-              ) : null}
-            </View>
-          </AqaDoubleBezelCard>
-        ) : (
-          filteredSessions.map((session) => (
-            <SessionExecutiveCard
-              key={session.id}
-              session={session}
-              t={t}
-              onOpenAttendance={() => router.push(`/sessions/${session.id}`)}
-              onOpenQuickLogger={() =>
-                router.push(`/sessions/${session.id}?mode=quick`)
-              }
-              onOpenQr={() => router.push(`/sessions/${session.id}?qr=1`)}
-            />
-          ))
-        )}
+          <AqaEmpty icon="calendar-clear-outline" text={t("today.empty")}>
+            {selectedDateFilter !== "ALL_WEEK" ? (
+              <AqaButton kind="secondary" label={t("today.filter_week")} onPress={() => setSelectedDateFilter("ALL_WEEK")} />
+            ) : null}
+          </AqaEmpty>
+        ) : null}
       </ScrollView>
-    </AqaAmbientBackground>
+    </AqaScreen>
   );
 }
 
-function SessionExecutiveCard({
-  session,
-  t,
-  onOpenAttendance,
-  onOpenQuickLogger,
-  onOpenQr,
-}: {
-  session: SwimSessionSummary;
-  t: Translate;
-  onOpenAttendance: () => void;
-  onOpenQuickLogger: () => void;
-  onOpenQr: () => void;
-}) {
-  const fillRatio =
-    session.totalMembers > 0
-      ? Math.min(1, session.presentCount / session.totalMembers)
-      : session.isCompleted
-      ? 1
-      : 0;
-
-  // Status uses colour, an icon and a word, so it never relies on colour alone.
-  const status: { color: string; icon: AqaIconName; label: string } = session.isCancelled
-    ? { color: aqaColors.dangerText, icon: "close-circle", label: t("session.status_cancelled") }
+function SessionRow({ session, onOpen, onScan }: { session: SwimSessionSummary; onOpen: () => void; onScan: () => void }) {
+  const { t } = useCoachStore();
+  const done = session.isCompleted || session.isCancelled;
+  // Present counts only mean something once attendance has started.
+  const count = t("today.attendance_progress", { present: session.presentCount, total: session.totalMembers || "--" });
+  const status = session.isCancelled
+    ? t("session.status_cancelled")
     : session.isCompleted
-    ? { color: aqaColors.success, icon: "checkmark-circle", label: t("session.status_completed") }
-    : { color: aqaColors.primaryHover, icon: "time", label: t("session.status_scheduled") };
-
-  const progressLabel = t("today.attendance_progress", {
-    present: session.presentCount,
-    total: session.totalMembers || "--",
-  });
-
+      ? `${t("session.status_completed")} · ${count}`
+      : t(session.totalMembers === 1 ? "groups.members_one" : "groups.members_count", { count: session.totalMembers });
   return (
-    <AqaDoubleBezelCard
-      glowEffect={!session.isCompleted && !session.isCancelled}
-      accentColor={session.isReplacement ? aqaColors.warning : undefined}
-      padding={16}
-    >
-      <View style={styles.sessionTopRow}>
-        <View style={styles.timeBlock}>
-          <Text style={styles.timeStartText}>{session.startTime}</Text>
-          <Text style={styles.timeEndText}>{session.endTime}</Text>
-        </View>
-
-        <View style={{ flex: 1 }}>
-          <Text numberOfLines={2} style={styles.sessionGroupName} accessibilityRole="header">
-            {session.groupName}
-          </Text>
-
-          <View style={styles.sessionMetaRow}>
-            <View
-              style={[
-                styles.statusPill,
-                {
-                  borderColor: `${status.color}66`,
-                  backgroundColor: `${status.color}1A`,
-                },
-              ]}
-            >
-              <Ionicons name={status.icon} size={14} color={status.color} accessible={false} />
-              <Text style={[styles.statusPillText, { color: status.color }]}>
-                {status.label}
-              </Text>
-            </View>
-            {session.category ? (
-              <View style={styles.catBadge}>
-                <Text style={styles.catBadgeText}>
-                  {session.category.toUpperCase()}
-                </Text>
-              </View>
-            ) : null}
-            {session.isReplacement ? (
-              <View style={styles.replacementChip}>
-                <Ionicons name="swap-horizontal" size={14} color={aqaColors.warning} accessible={false} />
-                <Text style={styles.replacementChipText}>{t("today.replacement")}</Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View style={[styles.metaLine, { marginTop: 6 }]}>
-            <Ionicons name="location-outline" size={T.icon.sm} color={aqaColors.textMuted} accessible={false} />
-            <Text numberOfLines={1} style={styles.poolText}>
-              {shortDate(session.sessionDate)} • {session.pool}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Attendance Progress Bar */}
-      <View
-        style={styles.progressSection}
-        accessible
-        accessibilityRole="progressbar"
-        accessibilityLabel={progressLabel}
-        accessibilityValue={{
-          min: 0,
-          max: Math.max(1, session.totalMembers),
-          now: session.presentCount,
-        }}
+    // Two separate buttons side by side: one inside the other is unreachable with a screen reader.
+    <AqaRow>
+      <Pressable
+        onPress={onOpen}
+        android_ripple={{ color: C.rippleLight }}
+        accessibilityRole="button"
+        accessibilityLabel={`${session.groupName}, ${session.startTime} - ${session.endTime}, ${session.pool}, ${status}`}
+        style={({ pressed }) => [styles.session, pressed && { opacity: 0.7 }]}
       >
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${Math.round(fillRatio * 100)}%`,
-                backgroundColor: session.isCompleted
-                  ? aqaColors.success
-                  : aqaColors.accent,
-              },
-            ]}
-          />
+      <View style={styles.time}>
+        <Txt v="stat" color={done ? C.textMuted : C.text} style={styles.numbers}>
+          {session.startTime}
+        </Txt>
+        <Txt v="label" color={C.textMuted} style={styles.numbers}>
+          {session.endTime}
+        </Txt>
+      </View>
+      <View style={styles.flex}>
+        <Txt v="name" color={done ? C.textMuted : C.text} style={session.isCancelled && { textDecorationLine: "line-through" }}>
+          {session.groupName}
+        </Txt>
+        <Txt v="meta" color={C.textMuted} numberOfLines={1}>
+          {session.pool}
+        </Txt>
+        <View style={styles.line}>
+          {done ? (
+            <Icon
+              name={session.isCancelled ? "close-circle" : "checkmark-circle"}
+              size={T.icon.sm}
+              color={session.isCancelled ? C.danger : C.success}
+            />
+          ) : null}
+          <Txt v="meta" color={session.isCancelled ? C.danger : done ? C.success : C.textMuted} style={{ flexShrink: 1 }}>
+            {status}
+          </Txt>
         </View>
-        <Text style={styles.progressCounter}>{progressLabel}</Text>
+        {session.isReplacement ? <AqaTag label={t("today.replacement")} tone="warning" /> : null}
       </View>
-
-      {/* Actions: quick 3-step logger is the primary path, full sheet and QR are secondary. */}
-      <View style={styles.actionRow}>
-        {!session.isViewOnly ? (
-          <AqaIslandButton
-            label={t("today.quick_3_steps")}
-            icon="flash"
-            onPress={onOpenQuickLogger}
-            style={{ flex: 1 }}
-          />
-        ) : null}
-        <AqaIslandButton
-          label={t("today.open_attendance")}
-          icon="list"
-          secondary={!session.isViewOnly}
-          onPress={onOpenAttendance}
-          style={{ flex: 1 }}
-        />
-        {!session.isViewOnly ? (
-          <Pressable
-            onPress={onOpenQr}
-            accessibilityRole="button"
-            accessibilityLabel={t("today.scan_qr")}
-            android_ripple={{ color: aqaColors.rippleLight, borderless: true }}
-            style={({ pressed }) => [styles.qrIconBtn, pressed && { opacity: 0.82 }]}
-          >
-            <Ionicons name="qr-code-outline" size={T.icon.lg} color={aqaColors.accent} />
-          </Pressable>
-        ) : null}
-      </View>
-    </AqaDoubleBezelCard>
+      </Pressable>
+      {!done && !session.isViewOnly ? (
+        <AqaIconButton icon="qr-code-outline" label={`${t("today.scan_qr")}: ${session.groupName}`} onPress={onScan} />
+      ) : null}
+    </AqaRow>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: T.spacing.md,
-    gap: 14,
-    paddingBottom: T.spacing.xl,
-  },
-  repHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-  },
-  repCoachName: {
-    flex: 1,
-    color: aqaColors.textPrimary,
-    fontSize: T.fontSize.bodyLarge,
-    fontWeight: "800",
-  },
-  urgentBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: aqaColors.warning,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  urgentBadgeText: {
-    color: aqaColors.warning,
-    fontSize: T.fontSize.caption,
-    fontWeight: "900",
-  },
-  repGroupText: {
-    color: aqaColors.accent,
-    fontSize: T.fontSize.body,
-    fontWeight: "800",
-    marginTop: 6,
-  },
-  metaLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 4,
-  },
-  repTimeText: {
-    color: aqaColors.textMuted,
-    fontSize: T.fontSize.label,
-    fontVariant: ["tabular-nums"],
-  },
-  repReasonText: {
-    color: aqaColors.textLight,
-    fontSize: T.fontSize.label,
-    fontStyle: "italic",
-    marginTop: 6,
-    lineHeight: 19,
-  },
-  repActionRow: {
-    flexDirection: "row",
-    gap: T.touch.gap,
-    marginTop: 14,
-  },
-  datePillBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: aqaColors.surfaceSunken,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  datePillBadgeText: {
-    color: aqaColors.textPrimary,
-    fontSize: T.fontSize.label,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
-  },
-  dateChipStrip: {
-    gap: T.touch.gap,
-    paddingVertical: 2,
-  },
-  dateChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 44,
-    backgroundColor: aqaColors.surfaceSunken,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    paddingHorizontal: 14,
-  },
-  dateChipActive: {
-    backgroundColor: aqaColors.surfaceSelected,
-    borderColor: "rgba(0, 242, 255, 0.45)",
-  },
-  dateChipText: {
-    color: aqaColors.textMuted,
-    fontSize: T.fontSize.label,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  dateChipTextActive: {
-    color: aqaColors.textPrimary,
-    fontWeight: "800",
-  },
-  emptyTitle: {
-    color: aqaColors.textMuted,
-    fontSize: T.fontSize.body,
-    fontWeight: "700",
-    textAlign: "center",
-    lineHeight: 22,
-  },
-  sessionTopRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  timeBlock: {
-    backgroundColor: "#060B16",
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(0, 242, 255, 0.25)",
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    alignItems: "center",
-    minWidth: 68,
-  },
-  timeStartText: {
-    color: aqaColors.accent,
-    fontSize: T.fontSize.title,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-  },
-  timeEndText: {
-    color: aqaColors.textMuted,
-    fontSize: T.fontSize.caption,
-    fontWeight: "700",
-    marginTop: 2,
-    fontVariant: ["tabular-nums"],
-  },
-  sessionGroupName: {
-    color: aqaColors.textPrimary,
-    fontSize: T.fontSize.title,
-    fontWeight: "800",
-  },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  statusPillText: {
-    fontSize: T.fontSize.caption,
-    fontWeight: "900",
-    letterSpacing: 0.3,
-  },
-  sessionMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 6,
-  },
-  catBadge: {
-    backgroundColor: "rgba(14, 165, 233, 0.16)",
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  catBadgeText: {
-    color: aqaColors.primaryHover,
-    fontSize: T.fontSize.caption,
-    fontWeight: "800",
-  },
-  replacementChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(245, 158, 11, 0.18)",
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  replacementChipText: {
-    color: aqaColors.warning,
-    fontSize: T.fontSize.caption,
-    fontWeight: "900",
-  },
-  poolText: {
-    flex: 1,
-    color: aqaColors.textMuted,
-    fontSize: T.fontSize.label,
-    fontVariant: ["tabular-nums"],
-  },
-  progressSection: {
-    gap: 6,
-    marginTop: 14,
-  },
-  progressTrack: {
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#060B16",
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 999,
-  },
-  progressCounter: {
-    color: aqaColors.textPrimary,
-    fontSize: T.fontSize.label,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: T.touch.gap,
-    marginTop: 14,
-  },
-  qrIconBtn: {
-    width: T.touch.min,
-    height: T.touch.min,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.35)",
-    backgroundColor: aqaColors.surfaceControl,
+  flex: { flex: 1 },
+  numbers: { fontVariant: ["tabular-nums"] },
+  line: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actions: { flexDirection: "row", gap: T.spacing.xs, marginTop: T.spacing.sm },
+  request: { backgroundColor: C.warningSoft, padding: T.spacing.md, gap: 2, marginBottom: 1 },
+  next: { backgroundColor: C.primary, padding: T.spacing.md, marginTop: 4 },
+  nextTime: { flexDirection: "row", alignItems: "baseline", gap: T.spacing.sm },
+  nextButton: {
+    minHeight: T.touch.button,
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: T.radii.sm,
+    backgroundColor: C.background,
+    overflow: "hidden",
   },
+  nextScan: { width: 60 },
+  session: { flex: 1, flexDirection: "row", alignItems: "center", gap: T.spacing.sm, minHeight: T.touch.min },
+  time: { minWidth: 62 },
 });

@@ -7,7 +7,7 @@
     "icon": "./assets/images/coach_logo.png",
     "scheme": "aqacoaches",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#030712",
+    "backgroundColor": "#000000",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "pro.aqasports.coaches",
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.aqasports.aqa_coaches",
-      "versionCode": 2,
+      "versionCode": 6,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
@@ -53,7 +53,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/notification-icon.png",
-          "color": "#0ea5e9"
+          "color": "#00C8E6"
         }
       ]
     ],

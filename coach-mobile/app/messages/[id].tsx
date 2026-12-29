@@ -1,27 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  AppState,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Alert, AppState, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
-import { AqaAmbientBackground, AqaScreenHeader } from "../../src/components/AqaUi";
+import {
+  AqaIconButton,
+  AqaLoading,
+  AqaNotice,
+  AqaScreen,
+  AqaScreenHeader,
+  Icon,
+  Txt,
+} from "../../src/components/AqaUi";
 import { CHAT_MESSAGE_MAX, type ChatMessage, type ChatMessagesResponse } from "../../src/contract";
 import { formatChatStamp } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
-import { AqaTokens, aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors as C, aqaType } from "../../src/theme/tokens";
 
 // Returning to the app fetches new messages at most once every 2 minutes (no timer, no polling).
 const FOREGROUND_REFRESH_MIN_MS = 120_000;
@@ -46,7 +40,7 @@ function newestServerAt(list: LocalMessage[]): string | null {
 export default function CoachConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const threadId = String(id ?? "");
-  const { t, chatPushVersion, markChatThreadRead, setChatThreadLockedLocal } = useCoachStore();
+  const { t, isRtl, chatPushVersion, markChatThreadRead, setChatThreadLockedLocal } = useCoachStore();
   const insets = useSafeAreaInsets();
 
   const [meta, setMeta] = useState<Omit<ChatMessagesResponse, "messages"> | null>(null);
@@ -236,279 +230,155 @@ export default function CoachConversationScreen() {
         accessibilityHint={
           failed ? t("messages.retry_hint") : !mine && !item.hidden ? t("messages.report_hint") : undefined
         }
-        style={[styles.bubbleWrap, mine ? styles.mineWrap : styles.otherWrap]}
+        style={[styles.message, mine ? styles.mine : styles.theirs]}
       >
-        {!mine ? <Text style={[styles.sender, item.sender.kind !== "member" && styles.senderStaff]}>{senderName(item)}</Text> : null}
+        {!mine ? (
+          <Txt v="label" color={item.sender.kind !== "member" ? C.primary : C.textMuted}>
+            {senderName(item)}
+          </Txt>
+        ) : null}
         <View
           style={[
             styles.bubble,
-            mine ? styles.mineBubble : styles.otherBubble,
-            item.sender.kind !== "member" && !mine && styles.staffBubble,
-            item.hidden && styles.hiddenBubble,
-            item.local === "failed" && styles.failedBubble,
+            { backgroundColor: mine ? C.surfaceSelected : C.surfaceControl },
+            item.hidden && styles.hidden,
+            item.local === "failed" && { backgroundColor: C.dangerSoft },
           ]}
         >
-          <Text style={[styles.body, item.hidden && styles.hiddenText]} selectable={!item.hidden}>
+          <Txt color={item.hidden ? C.textMuted : C.text} selectable={!item.hidden}>
             {text}
-          </Text>
+          </Txt>
         </View>
-        <Text style={[styles.meta, item.local === "failed" && { color: aqaColors.dangerText }]}>
+        <Txt v="tiny" color={item.local === "failed" ? C.danger : C.textMuted}>
           {item.local === "sending"
             ? t("messages.sending")
             : item.local === "failed"
             ? t("messages.not_sent_tap")
             : when}
-        </Text>
+        </Txt>
       </Pressable>
     );
   };
 
   const isGroup = meta?.kind === "group";
-  const lockButton = isGroup ? (
-    <Pressable
-      onPress={toggleLock}
-      disabled={lockBusy}
-      accessibilityRole="button"
-      accessibilityLabel={meta?.isLocked ? t("messages.unlock") : t("messages.lock")}
-      accessibilityState={{ busy: lockBusy, disabled: lockBusy }}
-      android_ripple={{ color: aqaColors.rippleLight, borderless: true }}
-      style={({ pressed }) => [styles.headerBtn, meta?.isLocked && styles.headerBtnOn, pressed && { opacity: 0.8 }]}
-    >
-      {lockBusy ? (
-        <ActivityIndicator size="small" color={aqaColors.accent} />
-      ) : (
-        <Ionicons
-          name={meta?.isLocked ? "lock-closed" : "lock-open-outline"}
-          size={AqaTokens.icon.md}
-          color={meta?.isLocked ? aqaColors.warning : aqaColors.textMuted}
-        />
-      )}
-    </Pressable>
-  ) : undefined;
 
   return (
-    <AqaAmbientBackground showOceanImage={false}>
+    <AqaScreen>
       <AqaScreenHeader
         title={meta?.title ?? t("messages.title")}
         subtitle={meta ? (isGroup ? t("messages.kind_group") : t("messages.kind_family")) : undefined}
-        rightSlot={lockButton}
-      />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        {meta?.isLocked ? (
-          <View style={styles.lockedBanner} accessible accessibilityRole="text">
-            <Ionicons name="lock-closed" size={AqaTokens.icon.sm} color={aqaColors.warning} accessible={false} />
-            <Text style={styles.lockedText}>{t("messages.locked_banner")}</Text>
-          </View>
-        ) : null}
-        {error ? (
-          <View style={styles.errorBanner} accessibilityLiveRegion="polite">
-            <Ionicons name="alert-circle-outline" size={AqaTokens.icon.sm} color={aqaColors.dangerText} accessible={false} />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
-        {loading && messages.length === 0 ? (
-          <View style={styles.loading} accessible accessibilityLabel={t("common.loading")}>
-            <ActivityIndicator size="large" color={aqaColors.primary} />
-          </View>
-        ) : (
-          <FlatList
-            data={listData}
-            inverted
-            keyExtractor={(m) => m.id}
-            renderItem={renderItem}
-            contentContainerStyle={styles.list}
-            ListEmptyComponent={<Text style={styles.hint}>{t("messages.empty_thread")}</Text>}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => {
-                  setRefreshing(true);
-                  void loadNewer().finally(() => setRefreshing(false));
-                }}
-                tintColor={aqaColors.accent}
-              />
-            }
-          />
-        )}
-
-        {meta ? (
-          <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-            <TextInput
-              value={draft}
-              onChangeText={(v) => setDraft(v.slice(0, CHAT_MESSAGE_MAX))}
-              placeholder={t("messages.placeholder")}
-              placeholderTextColor={aqaColors.textLight}
-              accessibilityLabel={t("messages.placeholder")}
-              multiline
-              style={styles.input}
+        rightSlot={
+          isGroup ? (
+            <AqaIconButton
+              icon={meta?.isLocked ? "lock-closed" : "lock-open-outline"}
+              color={meta?.isLocked ? C.warning : C.textMuted}
+              label={meta?.isLocked ? t("messages.unlock") : t("messages.lock")}
+              busy={lockBusy}
+              onPress={toggleLock}
             />
-            <Pressable
-              onPress={send}
-              disabled={!draft.trim()}
-              accessibilityRole="button"
-              accessibilityLabel={t("messages.send")}
-              accessibilityState={{ disabled: !draft.trim() }}
-              style={({ pressed }) => [styles.sendButton, !draft.trim() && { opacity: 0.4 }, pressed && { opacity: 0.8 }]}
-            >
-              <Ionicons name="send" size={AqaTokens.icon.md} color={aqaColors.onPrimary} />
-            </Pressable>
-          </View>
-        ) : null}
-      </KeyboardAvoidingView>
-    </AqaAmbientBackground>
+          ) : undefined
+        }
+      />
+      {meta?.isLocked ? <AqaNotice icon="lock-closed" tone="warning" text={t("messages.locked_banner")} /> : null}
+      {error ? <AqaNotice icon="alert-circle-outline" tone="danger" text={error} /> : null}
+      {loading && messages.length === 0 ? (
+        <AqaLoading />
+      ) : (
+        <FlatList
+          data={listData}
+          inverted
+          keyExtractor={(m) => m.id}
+          renderItem={renderItem}
+          style={styles.flex}
+          contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <Txt color={C.textMuted} style={{ textAlign: "center" }}>
+              {t("messages.empty_thread")}
+            </Txt>
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void loadNewer().finally(() => setRefreshing(false));
+              }}
+              tintColor={C.primary}
+              colors={[C.primary]}
+              progressBackgroundColor={C.surfaceControl}
+            />
+          }
+        />
+      )}
+
+      {meta ? (
+        <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+          <TextInput
+            value={draft}
+            onChangeText={(v) => setDraft(v.slice(0, CHAT_MESSAGE_MAX))}
+            placeholder={t("messages.placeholder")}
+            placeholderTextColor={C.textMuted}
+            selectionColor={C.primary}
+            cursorColor={C.primary}
+            accessibilityLabel={t("messages.placeholder")}
+            multiline
+            style={[styles.input, { fontFamily: aqaType("body", isRtl).fontFamily }, isRtl && { textAlign: "right" }]}
+          />
+          <Pressable
+            onPress={send}
+            disabled={!draft.trim()}
+            accessibilityRole="button"
+            accessibilityLabel={t("messages.send")}
+            accessibilityState={{ disabled: !draft.trim() }}
+            style={({ pressed }) => [styles.send, !draft.trim() && { opacity: 0.4 }, pressed && { opacity: 0.7 }]}
+          >
+            <View style={isRtl && { transform: [{ scaleX: -1 }] }}>
+              <Icon name="send" color={C.onPrimary} />
+            </View>
+          </Pressable>
+        </View>
+      ) : null}
+    </AqaScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  headerBtn: {
-    width: AqaTokens.touch.min,
-    height: AqaTokens.touch.min,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    backgroundColor: aqaColors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerBtnOn: {
-    borderColor: "rgba(245, 158, 11, 0.5)",
-  },
-  lockedBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginHorizontal: AqaTokens.spacing.md,
-    marginTop: AqaTokens.spacing.xs,
-    paddingHorizontal: AqaTokens.spacing.sm,
-    paddingVertical: 8,
-    borderRadius: AqaTokens.radii.sm,
-    backgroundColor: aqaColors.statusWarningSoft,
-  },
-  lockedText: {
-    flex: 1,
-    color: aqaColors.warning,
-    fontSize: AqaTokens.fontSize.label,
-    lineHeight: 18,
-  },
-  errorBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginHorizontal: AqaTokens.spacing.md,
-    marginTop: AqaTokens.spacing.xs,
-    paddingHorizontal: AqaTokens.spacing.sm,
-    paddingVertical: 8,
-    borderRadius: AqaTokens.radii.sm,
-    backgroundColor: aqaColors.statusDangerSoft,
-  },
-  errorText: {
-    flex: 1,
-    color: aqaColors.dangerText,
-    fontSize: AqaTokens.fontSize.label,
-    lineHeight: 18,
-  },
-  loading: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  list: {
-    padding: AqaTokens.spacing.md,
-    gap: AqaTokens.spacing.sm,
-    flexGrow: 1,
-  },
-  hint: {
-    color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.caption,
-    textAlign: "center",
-    marginVertical: AqaTokens.spacing.sm,
-  },
-  bubbleWrap: {
-    maxWidth: "85%",
-    gap: 2,
-  },
-  mineWrap: {
-    alignSelf: "flex-end",
-    alignItems: "flex-end",
-  },
-  otherWrap: {
-    alignSelf: "flex-start",
-    alignItems: "flex-start",
-  },
-  sender: {
-    color: aqaColors.textMuted,
-    fontSize: AqaTokens.fontSize.caption,
-    fontWeight: "800",
-  },
-  senderStaff: {
-    color: aqaColors.accent,
-  },
-  bubble: {
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-  },
-  mineBubble: {
-    backgroundColor: aqaColors.surfaceSelected,
-    borderColor: aqaColors.borderAccent,
-  },
-  otherBubble: {
-    backgroundColor: aqaColors.surfaceRaised,
-    borderColor: aqaColors.borderSubtle,
-  },
-  staffBubble: {
-    borderColor: "rgba(245, 158, 11, 0.5)",
-  },
-  hiddenBubble: {
-    backgroundColor: aqaColors.surfaceSunken,
-  },
-  failedBubble: {
-    borderColor: aqaColors.dangerText,
-  },
-  body: {
-    color: aqaColors.textPrimary,
-    fontSize: AqaTokens.fontSize.body,
-    lineHeight: 21,
-  },
-  hiddenText: {
-    color: aqaColors.textMuted,
-    fontStyle: "italic",
-  },
-  meta: {
-    color: aqaColors.textLight,
-    fontSize: AqaTokens.fontSize.caption,
-    fontVariant: ["tabular-nums"],
-  },
+  flex: { flex: 1 },
+  list: { flexGrow: 1, gap: AqaTokens.spacing.sm, padding: AqaTokens.spacing.md },
+  message: { maxWidth: "84%", gap: 2 },
+  mine: { alignSelf: "flex-end", alignItems: "flex-end" },
+  theirs: { alignSelf: "flex-start", alignItems: "flex-start" },
+  bubble: { borderRadius: AqaTokens.radii.md, paddingHorizontal: 12, paddingVertical: 8 },
+  hidden: { backgroundColor: "transparent", borderWidth: 1, borderColor: C.border },
   composer: {
     flexDirection: "row",
     alignItems: "flex-end",
     gap: AqaTokens.spacing.xs,
     paddingHorizontal: AqaTokens.spacing.sm,
-    paddingTop: 8,
+    paddingTop: AqaTokens.spacing.xs,
     borderTopWidth: 1,
-    borderTopColor: aqaColors.borderSubtle,
-    backgroundColor: "#060B16",
+    borderTopColor: C.border,
   },
   input: {
     flex: 1,
     minHeight: AqaTokens.touch.min,
-    maxHeight: 140,
-    backgroundColor: aqaColors.surfaceSunken,
-    color: aqaColors.textPrimary,
-    borderRadius: 14,
+    maxHeight: 132,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: AqaTokens.radii.sm,
     borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: AqaTokens.fontSize.bodyLarge,
+    borderColor: C.borderStrong,
+    backgroundColor: C.surface,
+    color: C.text,
+    fontSize: 16,
   },
-  sendButton: {
+  send: {
     width: AqaTokens.touch.min,
     height: AqaTokens.touch.min,
-    borderRadius: AqaTokens.touch.min / 2,
-    backgroundColor: aqaColors.primary,
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: AqaTokens.radii.sm,
+    backgroundColor: C.primary,
   },
 });

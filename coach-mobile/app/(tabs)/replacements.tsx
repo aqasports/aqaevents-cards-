@@ -1,30 +1,38 @@
 import React, { useState } from "react";
-import {
-  Alert,
-  Modal,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { coachApiClient } from "../../src/api/client";
 import {
-  AqaAmbientBackground,
-  AqaDoubleBezelCard,
-  AqaIslandButton,
-  AqaSegmentedControl,
+  AqaButton,
+  AqaEmpty,
+  AqaField,
+  AqaRow,
+  AqaScreen,
+  AqaSegmented,
+  AqaSheet,
+  AqaTabHeader,
+  AqaTag,
+  Txt,
 } from "../../src/components/AqaUi";
+import type { ReplacementItem } from "../../src/contract";
+import { formatCategory, formatDay, formatTimeRange } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
-import { aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
+
+const STATUS_TONE: Record<string, "success" | "warning" | "danger"> = {
+  accepted: "success",
+  assigned: "success",
+  completed: "success",
+  approved: "success",
+  proposed: "warning",
+  pending: "warning",
+  declined: "danger",
+  rejected: "danger",
+};
 
 export default function ReplacementsScreen() {
   const router = useRouter();
-  const { bootstrap, isRefreshing, refreshWorkspace, t, isRtl } =
-    useCoachStore();
+  const { bootstrap, isRefreshing, refreshWorkspace, t, locale } = useCoachStore();
 
   const [selectedSegment, setSelectedSegment] = useState<number>(0);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -51,366 +59,152 @@ export default function ReplacementsScreen() {
     }
   };
 
+  const when = (rep: ReplacementItem) => `${formatDay(rep.sessionDate, locale)} · ${formatTimeRange(rep.startTime, rep.endTime)}`;
+
   return (
-    <AqaAmbientBackground>
+    <AqaScreen>
+      <AqaTabHeader title={t("replacements.short_title")} subtitle={t("replacements.subtitle")} />
+      <AqaSegmented
+        labels={[
+          `${t("replacements.tab_requests")} (${pending.length})`,
+          `${t("replacements.tab_active")} (${active.length})`,
+          `${t("replacements.tab_absences")} (${absences.length})`,
+        ]}
+        value={selectedSegment}
+        onChange={setSelectedSegment}
+      />
       <ScrollView
-        contentContainerStyle={styles.container}
+        style={styles.flex}
+        contentContainerStyle={{ paddingBottom: AqaTokens.spacing.lg }}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={refreshWorkspace}
-            tintColor={aqaColors.accent}
+            tintColor={C.primary}
+            colors={[C.primary]}
+            progressBackgroundColor={C.surfaceControl}
           />
         }
       >
-        {/* Header Card with Declare Absence CTA */}
-        <AqaDoubleBezelCard padding={16}>
-          <View style={styles.headerRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>{t("replacements.title")}</Text>
-              <Text style={styles.subtitle}>{t("replacements.subtitle")}</Text>
-            </View>
-            <AqaIslandButton
-              label={t("replacements.declare_absence")}
-              icon="add-circle-outline"
-              compact
-              onPress={() => router.push("/absences/new")}
-            />
-          </View>
-        </AqaDoubleBezelCard>
-
-        {/* 3-Tab Segmented Control */}
-        <AqaSegmentedControl
-          values={[0, 1, 2] as const}
-          labels={[
-            `${t("replacements.incoming")} (${pending.length})`,
-            `${t("replacements.outgoing")} (${active.length})`,
-            `${t("replacements.my_absences")} (${absences.length})`,
-          ]}
-          selectedValue={selectedSegment}
-          onValueChanged={setSelectedSegment}
-        />
-
-        {/* Segment 0: Pending Requests */}
-        {selectedSegment === 0 ? (
-          pending.length === 0 ? (
-            <AqaDoubleBezelCard padding={32}>
-              <View style={styles.emptyWrap}>
-                <Ionicons name="mail-open-outline" size={36} color={aqaColors.textLight} accessible={false} />
-                <Text style={styles.emptyText}>{t("replacements.empty_pending")}</Text>
-              </View>
-            </AqaDoubleBezelCard>
-          ) : (
-            pending.map((rep) => (
-              <AqaDoubleBezelCard
-                key={rep.id}
-                glowEffect
-                accentColor={aqaColors.warning}
-                padding={16}
-              >
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>
-                    {t("today.coverage_for", { name: rep.originalCoachName })}
-                  </Text>
-                  <View style={styles.pendingChip}>
-                    <Ionicons name="hourglass-outline" size={12} color={aqaColors.warning} accessible={false} />
-                    <Text style={styles.pendingChipText}>{t("replacements.pending")}</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.groupText}>
-                  {rep.groupName}{" "}
-                  {rep.category ? `(${rep.category.toUpperCase()})` : ""}
-                </Text>
-                <Text style={styles.metaText}>
-                  {rep.sessionDate} • {rep.startTime} - {rep.endTime} •{" "}
-                  {rep.pool}
-                </Text>
+        {selectedSegment === 0
+          ? pending.map((rep) => (
+              <AqaRow key={rep.id} style={styles.block}>
+                <Txt v="name">{t("today.coverage_for", { name: rep.originalCoachName })}</Txt>
+                <Txt>{rep.groupName}</Txt>
+                <Txt>{when(rep)}</Txt>
+                <Txt v="meta" color={C.textMuted}>
+                  {[rep.category ? formatCategory(rep.category, locale) : null, rep.pool].filter(Boolean).join(" · ")}
+                </Txt>
                 {rep.reason ? (
-                  <Text style={styles.reasonText}>
+                  <Txt v="meta" color={C.textMuted}>
                     {t("replacements.reason_prefix")} {rep.reason}
-                  </Text>
+                  </Txt>
                 ) : null}
-
-                <View style={styles.actionRow}>
-                  <AqaIslandButton
+                <View style={styles.actions}>
+                  <AqaButton
                     label={t("replacements.decline")}
-                    icon="close-circle-outline"
-                    secondary
+                    kind="secondary"
                     loading={busyId === rep.id}
                     onPress={() => {
                       setDeclineReason("");
                       setDeclineModalId(rep.id);
                     }}
-                    style={{ flex: 1 }}
+                    style={styles.flex}
                   />
-                  <AqaIslandButton
+                  <AqaButton
                     label={t("replacements.accept")}
-                    icon="checkmark-circle-outline"
-                    success
                     loading={busyId === rep.id}
                     onPress={() => void handleRespond(rep.id, true)}
-                    style={{ flex: 1 }}
+                    style={styles.flex}
                   />
                 </View>
-              </AqaDoubleBezelCard>
+              </AqaRow>
             ))
-          )
+          : null}
+        {selectedSegment === 0 && pending.length === 0 ? (
+          <AqaEmpty icon="mail-open-outline" text={t("replacements.empty_pending")} />
         ) : null}
 
-        {/* Segment 1: Active Replacements */}
-        {selectedSegment === 1 ? (
-          active.length === 0 ? (
-            <AqaDoubleBezelCard padding={32}>
-              <View style={styles.emptyWrap}>
-                <Ionicons name="swap-horizontal-outline" size={36} color={aqaColors.textLight} accessible={false} />
-                <Text style={styles.emptyText}>{t("replacements.empty_active")}</Text>
-              </View>
-            </AqaDoubleBezelCard>
-          ) : (
-            active.map((rep) => (
-              <AqaDoubleBezelCard key={rep.id} padding={16}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{rep.groupName}</Text>
-                  <View style={styles.confirmedChip}>
-                    <Text style={styles.confirmedChipText}>{rep.status}</Text>
-                  </View>
-                </View>
-                <View style={styles.inlineRow}>
-                  <Text style={styles.metaText}>{rep.originalCoachName}</Text>
-                  <Ionicons name={isRtl ? "arrow-back" : "arrow-forward"} size={14} color={aqaColors.textMuted} accessible={false} />
-                  <Text style={styles.metaText}>{rep.replacementCoachName}</Text>
-                </View>
-                <Text style={styles.metaText}>
-                  {rep.sessionDate} • {rep.startTime} - {rep.endTime} •{" "}
-                  {rep.pool}
-                </Text>
-              </AqaDoubleBezelCard>
+        {selectedSegment === 1
+          ? active.map((rep) => (
+              <AqaRow key={rep.id} style={styles.block}>
+                <Txt v="name">{rep.groupName}</Txt>
+                <Txt>{t("replacements.covers", { from: rep.replacementCoachName ?? "--", to: rep.originalCoachName })}</Txt>
+                <Txt v="meta" color={C.textMuted}>
+                  {when(rep)} · {rep.pool}
+                </Txt>
+                <AqaTag label={t(`status.${rep.status.toLowerCase()}`)} tone={STATUS_TONE[rep.status.toLowerCase()] ?? "neutral"} />
+              </AqaRow>
             ))
-          )
+          : null}
+        {selectedSegment === 1 && active.length === 0 ? (
+          <AqaEmpty icon="swap-horizontal-outline" text={t("replacements.empty_active")} />
         ) : null}
 
-        {/* Segment 2: My Absences */}
-        {selectedSegment === 2 ? (
-          absences.length === 0 ? (
-            <AqaDoubleBezelCard padding={32}>
-              <View style={styles.emptyWrap}>
-                <Ionicons name="calendar-clear-outline" size={36} color={aqaColors.textLight} accessible={false} />
-                <Text style={styles.emptyText}>{t("replacements.empty_absences")}</Text>
-              </View>
-            </AqaDoubleBezelCard>
-          ) : (
-            absences.map((abs) => (
-              <AqaDoubleBezelCard key={abs.id} padding={16}>
-                <View style={styles.rowBetween}>
-                  <View style={[styles.inlineRow, { flex: 1 }]}>
-                    <Text style={styles.cardTitle}>{abs.startDate}</Text>
-                    <Ionicons name={isRtl ? "arrow-back" : "arrow-forward"} size={14} color={aqaColors.textMuted} accessible={false} />
-                    <Text style={styles.cardTitle}>{abs.endDate}</Text>
-                  </View>
-                  <View style={styles.pendingChip}>
-                    <Text style={styles.pendingChipText}>{abs.status}</Text>
-                  </View>
-                </View>
-                <Text style={styles.groupText}>
+        {selectedSegment === 2
+          ? absences.map((abs) => (
+              <AqaRow key={abs.id} style={styles.block}>
+                <Txt v="name">
+                  {abs.startDate === abs.endDate
+                    ? formatDay(abs.startDate, locale)
+                    : `${formatDay(abs.startDate, locale)} - ${formatDay(abs.endDate, locale)}`}
+                </Txt>
+                <Txt>
                   {t("replacements.reason_prefix")} {abs.reason}
-                </Text>
+                </Txt>
                 {abs.notes ? (
-                  <Text style={styles.reasonText}>{abs.notes}</Text>
+                  <Txt v="meta" color={C.textMuted}>
+                    {abs.notes}
+                  </Txt>
                 ) : null}
-              </AqaDoubleBezelCard>
+                <AqaTag label={t(`status.${abs.status.toLowerCase()}`)} tone={STATUS_TONE[abs.status.toLowerCase()] ?? "neutral"} />
+              </AqaRow>
             ))
-          )
+          : null}
+        {selectedSegment === 2 && absences.length === 0 ? (
+          <AqaEmpty icon="calendar-clear-outline" text={t("replacements.empty_absences")} />
         ) : null}
       </ScrollView>
 
-      {/* Decline Reason Modal */}
-      <Modal
-        visible={declineModalId != null}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setDeclineModalId(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalBox} accessibilityViewIsModal>
-            <Text style={styles.modalTitle} accessibilityRole="header">
-              {t("replacements.decline_title")}
-            </Text>
-            <Text style={styles.modalSub} nativeID="declineReasonLabel">
-              {t("replacements.decline_hint")}
-            </Text>
-            <TextInput
-              value={declineReason}
-              onChangeText={setDeclineReason}
-              accessibilityLabel={t("replacements.decline_hint")}
-              accessibilityLabelledBy="declineReasonLabel"
-              placeholder={t("replacements.decline_placeholder")}
-              placeholderTextColor={aqaColors.textLight}
-              style={styles.input}
-            />
-            <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
-              <AqaIslandButton
-                label={t("common.cancel")}
-                compact
-                secondary
-                onPress={() => setDeclineModalId(null)}
-                style={{ flex: 1 }}
-              />
-              <AqaIslandButton
-                label={t("replacements.decline")}
-                compact
-                danger
-                onPress={() => {
-                  const target = declineModalId;
-                  setDeclineModalId(null);
-                  if (target) {
-                    void handleRespond(target, false, declineReason.trim());
-                  }
-                }}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
+      <View style={styles.footer}>
+        <AqaButton
+          label={t("replacements.declare_absence")}
+          icon="add"
+          kind={selectedSegment === 0 && pending.length > 0 ? "secondary" : "primary"}
+          onPress={() => router.push("/absences/new")}
+        />
+      </View>
+
+      <AqaSheet visible={declineModalId != null} onClose={() => setDeclineModalId(null)} title={t("replacements.decline_title")}>
+        <AqaField
+          label={t("replacements.decline_hint")}
+          value={declineReason}
+          onChangeText={setDeclineReason}
+          placeholder={t("replacements.decline_placeholder")}
+        />
+        <View style={styles.actions}>
+          <AqaButton label={t("common.cancel")} kind="secondary" onPress={() => setDeclineModalId(null)} style={styles.flex} />
+          <AqaButton
+            label={t("replacements.decline")}
+            kind="danger"
+            onPress={() => {
+              const target = declineModalId;
+              setDeclineModalId(null);
+              if (target) {
+                void handleRespond(target, false, declineReason.trim());
+              }
+            }}
+            style={styles.flex}
+          />
         </View>
-      </Modal>
-    </AqaAmbientBackground>
+      </AqaSheet>
+    </AqaScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 24,
-  },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-  },
-  title: {
-    color: aqaColors.textPrimary,
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  subtitle: {
-    color: aqaColors.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  emptyText: {
-    color: aqaColors.textMuted,
-    textAlign: "center",
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  rowBetween: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  cardTitle: {
-    color: aqaColors.textPrimary,
-    fontSize: 14.5,
-    fontWeight: "800",
-  },
-  pendingChip: {
-    backgroundColor: "rgba(245, 158, 11, 0.16)",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: aqaColors.warning,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  pendingChipText: {
-    color: aqaColors.warning,
-    fontSize: 12,
-    fontWeight: "900",
-  },
-  confirmedChip: {
-    backgroundColor: "rgba(16, 185, 129, 0.16)",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: aqaColors.success,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  confirmedChipText: {
-    color: aqaColors.success,
-    fontSize: 12,
-    fontWeight: "900",
-  },
-  groupText: {
-    color: aqaColors.accent,
-    fontSize: 13,
-    fontWeight: "800",
-    marginTop: 6,
-  },
-  metaText: {
-    color: aqaColors.textMuted,
-    fontSize: 12,
-    marginTop: 3,
-    fontVariant: ["tabular-nums"],
-  },
-  reasonText: {
-    color: aqaColors.textLight,
-    fontSize: 12,
-    fontStyle: "italic",
-    marginTop: 5,
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 14,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(3, 7, 18, 0.82)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalBox: {
-    backgroundColor: "#0B1120",
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    padding: 18,
-  },
-  modalTitle: {
-    color: aqaColors.textPrimary,
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  modalSub: {
-    color: aqaColors.textMuted,
-    fontSize: 12,
-    marginTop: 4,
-    marginBottom: 10,
-  },
-  input: {
-    backgroundColor: "#060B16",
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    color: aqaColors.textPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    minHeight: 48,
-  },
-  emptyWrap: {
-    alignItems: "center",
-    gap: 10,
-  },
-  inlineRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-  },
+  flex: { flex: 1 },
+  block: { flexDirection: "column", alignItems: "stretch", gap: 2, paddingVertical: 14 },
+  actions: { flexDirection: "row", gap: AqaTokens.spacing.xs, marginTop: AqaTokens.spacing.sm },
+  footer: { padding: AqaTokens.spacing.sm, borderTopWidth: 1, borderTopColor: C.border },
 });

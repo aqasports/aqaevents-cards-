@@ -1,13 +1,14 @@
 import React, { useEffect, useRef } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { Slot, useRouter, useSegments } from "expo-router";
+import { Alert, Image, StyleSheet, View } from "react-native";
+import { Stack, usePathname, useRouter, useSegments } from "expo-router";
+import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
 import * as Notifications from "expo-notifications";
-import { AqaIslandButton } from "../src/components/AqaUi";
+import { AQA_IMAGES } from "../src/assets/badges";
+import { AqaButton, AqaLoading, Txt } from "../src/components/AqaUi";
 import { readChatPushThreadId } from "../src/notifications/push";
 import { CoachStoreProvider, useCoachStore } from "../src/state/CoachStore";
-import { AqaTokens } from "../src/theme/tokens";
+import { AQA_FONT_FILES, AqaTokens, aqaColors } from "../src/theme/tokens";
 
 /**
  * A tapped message notification (including the tap that opened the app) opens that conversation.
@@ -15,6 +16,7 @@ import { AqaTokens } from "../src/theme/tokens";
  */
 function ChatPushBridge() {
   const router = useRouter();
+  const pathname = usePathname();
   const { onChatPush } = useCoachStore();
   const lastResponse = Notifications.useLastNotificationResponse();
   const handledRef = useRef(new Set<string>());
@@ -27,13 +29,15 @@ function ChatPushBridge() {
     const threadId = readChatPushThreadId(lastResponse.notification);
     if (!threadId) return;
     onChatPush(threadId);
-    router.push(`/messages/${threadId}`);
-  }, [lastResponse, onChatPush, router]);
+    // From one conversation to another: replace it, so a hidden one is never marked as read.
+    if (/^\/messages\/./.test(pathname)) router.replace(`/messages/${threadId}`);
+    else router.push(`/messages/${threadId}`);
+  }, [lastResponse, onChatPush, pathname, router]);
 
   return null;
 }
 
-function RootNavigationGate() {
+function RootNavigationGate({ fontsReady }: { fontsReady: boolean }) {
   const {
     isBooting,
     user,
@@ -50,53 +54,50 @@ function RootNavigationGate() {
     if (isBooting) return;
     const onLoginRoute = segments[0] === "login";
     if (!user && !onLoginRoute) {
+      // The session can end several screens deep: nothing may stay under the sign-in screen.
+      if (router.canDismiss()) router.dismissAll();
       router.replace("/login");
     } else if (user && onLoginRoute) {
       router.replace("/(tabs)");
     }
   }, [isBooting, user, segments, router]);
 
-  if (isBooting) {
+  if (isBooting || !fontsReady) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={AqaTokens.colors.primary} />
+      <View style={styles.root}>
+        <AqaLoading />
       </View>
     );
   }
 
   if (user && isBiometricLocked) {
     return (
-      <View style={styles.centered}>
-        <View style={styles.lockIconRing} importantForAccessibility="no-hide-descendants">
-          <Ionicons
-            name="lock-closed"
-            size={AqaTokens.icon.lg + 12}
-            color={AqaTokens.colors.accent}
-          />
-        </View>
-        <Text style={styles.title} accessibilityRole="header">
+      <View style={[styles.root, styles.lock, { direction: isRtl ? "rtl" : "ltr" }]}>
+        <StatusBar style="light" />
+        <Image source={AQA_IMAGES.coachLogo} style={styles.lockLogo} accessible={false} />
+        <Txt v="screen" accessibilityRole="header">
           {t("app.title")}
-        </Text>
-        <Text style={styles.lockHint}>{t("auth.locked_hint")}</Text>
-        <AqaIslandButton
+        </Txt>
+        <Txt color={aqaColors.textMuted} style={styles.lockHint}>
+          {t("auth.locked_hint")}
+        </Txt>
+        <AqaButton
           label={t("auth.biometric_unlock")}
           icon="finger-print"
           onPress={() => void unlockWithBiometrics()}
-          style={styles.unlockBtn}
+          style={styles.lockButton}
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("auth.logout")}
-          style={({ pressed }) => [styles.signOutBtn, pressed && { opacity: 0.82 }]}
+        <AqaButton
+          label={t("auth.logout")}
+          kind="secondary"
           onPress={() =>
             Alert.alert(t("auth.logout"), t("auth.lock_signout_warning"), [
               { text: t("common.cancel"), style: "cancel" },
               { text: t("auth.logout"), style: "destructive", onPress: () => void signOut() },
             ])
           }
-        >
-          <Text style={styles.signOutText}>{t("auth.logout")}</Text>
-        </Pressable>
+          style={styles.lockButton}
+        />
       </View>
     );
   }
@@ -105,71 +106,27 @@ function RootNavigationGate() {
     <View style={[styles.root, { direction: isRtl ? "rtl" : "ltr" }]}>
       <StatusBar style="light" />
       {user ? <ChatPushBridge /> : null}
-      <Slot />
+      {/* A stack, not a Slot: a Slot destroyed the screen underneath, so opening a swimmer's file
+          from an attendance sheet threw away the marks that were not saved yet. */}
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: aqaColors.background } }} />
     </View>
   );
 }
 
 export default function RootLayout() {
+  // Bundled with the app. If a font fails to load the app still opens, with the system font.
+  const [fontsLoaded, fontError] = useFonts(AQA_FONT_FILES);
   return (
     <CoachStoreProvider>
-      <RootNavigationGate />
+      <RootNavigationGate fontsReady={fontsLoaded || Boolean(fontError)} />
     </CoachStoreProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: AqaTokens.colors.background,
-  },
-  centered: {
-    flex: 1,
-    backgroundColor: AqaTokens.colors.background,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: AqaTokens.spacing.lg,
-  },
-  lockIconRing: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: AqaTokens.colors.accentTint,
-    borderWidth: 1,
-    borderColor: AqaTokens.colors.borderAccent,
-    marginBottom: AqaTokens.spacing.lg,
-  },
-  title: {
-    color: AqaTokens.colors.textPrimary,
-    fontSize: AqaTokens.fontSize.display,
-    fontWeight: "800",
-    textAlign: "center",
-  },
-  lockHint: {
-    color: AqaTokens.colors.textMuted,
-    fontSize: AqaTokens.fontSize.body,
-    lineHeight: 22,
-    textAlign: "center",
-    marginTop: AqaTokens.spacing.xs,
-    marginBottom: AqaTokens.spacing.lg,
-    maxWidth: 320,
-  },
-  unlockBtn: {
-    alignSelf: "stretch",
-    maxWidth: 360,
-    width: "100%",
-  },
-  signOutBtn: {
-    marginTop: AqaTokens.spacing.sm,
-    minHeight: AqaTokens.touch.min,
-    paddingHorizontal: AqaTokens.spacing.md,
-    justifyContent: "center",
-  },
-  signOutText: {
-    color: AqaTokens.colors.textMuted,
-    fontSize: AqaTokens.fontSize.body,
-    fontWeight: "600",
-  },
+  root: { flex: 1, backgroundColor: aqaColors.background },
+  lock: { alignItems: "center", justifyContent: "center", padding: AqaTokens.spacing.lg },
+  lockLogo: { width: 180, height: 180 },
+  lockHint: { textAlign: "center", maxWidth: 320, marginBottom: AqaTokens.spacing.lg },
+  lockButton: { alignSelf: "stretch", marginTop: AqaTokens.spacing.xs },
 });

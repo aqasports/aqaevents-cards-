@@ -1,24 +1,20 @@
-import React, { useEffect, useState } from "react";
-import {
-  Pressable,
-  ActivityIndicator,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { coachApiClient } from "../../src/api/client";
-import { getBadgeImageSource } from "../../src/assets/badges";
 import {
-  AqaAmbientBackground,
-  AqaDoubleBezelCard,
-  AqaIslandButton,
-  AqaNewClientBadge,
-  AqaSegmentedControl,
+  AqaBadgeImage,
+  AqaEmpty,
+  AqaLoadError,
+  AqaLoading,
+  AqaNotice,
+  AqaRow,
+  AqaScreen,
   AqaScreenHeader,
+  AqaSegmented,
+  AqaTag,
+  ForwardIcon,
+  Txt,
 } from "../../src/components/AqaUi";
 import {
   normalizeMember,
@@ -26,13 +22,17 @@ import {
   type SwimMemberSummary,
   type SwimSessionSummary,
 } from "../../src/contract";
+import { formatCategory, formatDay, formatRate, formatTimeRange } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
-import { aqaColors } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
 export default function GroupDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { t, isRtl } = useCoachStore();
+  const { t, locale, bootstrap } = useCoachStore();
+  const hasDataRef = useRef(false);
+  // The server takes seconds to answer: show what the phone already knows about this group meanwhile.
+  const known = bootstrap?.groups.find((g) => g.id === id);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -46,23 +46,23 @@ export default function GroupDetailScreen() {
     startTime: string;
     endTime: string;
   }>({
-    name: "Groupe AQA",
-    category: "",
-    pool: "Piscine AQA",
-    startTime: "18:00",
-    endTime: "19:00",
+    name: known?.name ?? "Groupe AQA",
+    category: known?.category ?? "",
+    pool: known?.pool ?? "Piscine AQA",
+    startTime: known?.startTime ?? "18:00",
+    endTime: known?.endTime ?? "19:00",
   });
   const [staffList, setStaffList] = useState<
     Array<{ coachName: string; role: string }>
   >([]);
-  const [members, setMembers] = useState<SwimMemberSummary[]>([]);
-  const [sessions, setSessions] = useState<SwimSessionSummary[]>([]);
+  const [members, setMembers] = useState<SwimMemberSummary[]>(() => (bootstrap?.members ?? []).filter((m) => m.groupId === id));
+  const [sessions, setSessions] = useState<SwimSessionSummary[]>(() => (bootstrap?.sessions ?? []).filter((s) => s.groupId === id));
 
   useEffect(() => {
     if (!id) return;
     (async () => {
       try {
-        setLoading(true);
+        if (!hasDataRef.current) setLoading(true);
         setLoadError(false);
         const res = await coachApiClient.getGroupDetail(id);
         const gObj =
@@ -107,386 +107,124 @@ export default function GroupDetailScreen() {
           ? (res.sessions as Array<Record<string, unknown>>)
           : [];
         setSessions(rawSessions.map(normalizeSession));
+        hasDataRef.current = true;
       } catch {
         // Without this the screen showed default hours as if they were the group's.
-        setLoadError(true);
+        if (!hasDataRef.current) setLoadError(true);
       } finally {
         setLoading(false);
       }
     })();
-  }, [id, reloadKey]);
+    // This screen stays open under a session: closing the session refreshes the workspace, and the
+    // counts here follow.
+  }, [bootstrap?.swimmers, id, reloadKey]);
 
   if (loadError) {
     return (
-      <AqaAmbientBackground>
+      <AqaScreen>
         <AqaScreenHeader title={t("common.error")} />
-        <Text style={{ color: aqaColors.textPrimary, textAlign: "center", padding: 24 }}>{t("errors.load_failed")}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setReloadKey((k) => k + 1)} hitSlop={12}>
-          <Text style={{ color: aqaColors.accent, fontWeight: "700", textAlign: "center" }}>{t("common.retry")}</Text>
-        </Pressable>
-      </AqaAmbientBackground>
+        <AqaLoadError text={t("groups.load_failed")} onRetry={() => setReloadKey((k) => k + 1)} />
+      </AqaScreen>
     );
   }
 
-  if (loading) {
+  if (loading && !known) {
     return (
-      <AqaAmbientBackground>
+      <AqaScreen>
         <AqaScreenHeader title={t("common.loading")} />
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={aqaColors.accent} accessibilityLabel={t("common.loading")} />
-        </View>
-      </AqaAmbientBackground>
+        <AqaLoading />
+      </AqaScreen>
     );
   }
 
   return (
-    <AqaAmbientBackground>
-      <AqaScreenHeader title={groupInfo.name} />
+    <AqaScreen>
+      <AqaScreenHeader
+        title={groupInfo.name}
+        subtitle={[formatTimeRange(groupInfo.startTime, groupInfo.endTime), groupInfo.pool, formatCategory(groupInfo.category, locale)]
+          .filter(Boolean)
+          .join(" · ")}
+        rightSlot={loading ? <ActivityIndicator color={C.primary} accessibilityLabel={t("common.loading")} /> : null}
+      />
+      {isViewOnly ? <AqaNotice icon="eye-outline" tone="warning" text={t("common.view_only")} /> : null}
+      {staffList.length > 0 ? (
+        <Txt v="meta" color={C.textMuted} style={styles.staff}>
+          {staffList.map((st) => `${st.coachName} (${t(`role.${st.role}`)})`).join(", ")}
+        </Txt>
+      ) : null}
+      <AqaSegmented
+        // The phone's own copy can miss swimmers and sessions: no totals until the server has answered.
+        labels={
+          loading
+            ? [t("groups.roster"), t("groups.recent_sessions")]
+            : [`${t("groups.roster")} (${members.length})`, `${t("groups.recent_sessions")} (${sessions.length})`]
+        }
+        value={activeTab}
+        onChange={setActiveTab}
+      />
 
-      <ScrollView contentContainerStyle={styles.container}>
-        {isViewOnly ? (
-          <View style={styles.viewOnlyBanner}>
-            <Ionicons name="eye-outline" size={18} color={aqaColors.warning} accessible={false} />
-            <Text style={styles.viewOnlyText}>{t("common.view_only")}</Text>
-          </View>
-        ) : null}
-
-        {/* Group Summary Bezel Card */}
-        <AqaDoubleBezelCard glowEffect padding={16}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.groupName}>{groupInfo.name}</Text>
-            {groupInfo.category ? (
-              <View style={styles.catBadge}>
-                <Text style={styles.catBadgeText}>
-                  {groupInfo.category.toUpperCase()}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={styles.inlineRow}>
-            <Ionicons name="location-outline" size={16} color={aqaColors.textMuted} accessible={false} />
-            <Text style={styles.poolScheduleText}>{groupInfo.pool}</Text>
-            <Ionicons name="time-outline" size={16} color={aqaColors.textMuted} accessible={false} />
-            <Text style={styles.poolScheduleText}>
-              {groupInfo.startTime} - {groupInfo.endTime}
-            </Text>
-          </View>
-          {staffList.length > 0 ? (
-            <View style={styles.staffWrap}>
-              {staffList.map((st, idx) => (
-                <View key={idx} style={styles.staffChip}>
-                  <Text style={styles.staffChipText}>
-                    {st.coachName} ({st.role.toUpperCase()})
-                  </Text>
+      <ScrollView key={activeTab} style={styles.flex} contentContainerStyle={{ paddingBottom: AqaTokens.spacing.xl }}>
+        {activeTab === 0
+          ? members.map((m) => (
+              <AqaRow
+                key={m.id}
+                onPress={() => router.push(`/members/${m.id}`)}
+                accessibilityLabel={`${m.fullName}, ${t("groups.attendance_rate", { rate: formatRate(m) })}, ${t(
+                  "groups.pres_abs_spoken",
+                  { present: m.totalPresences, absent: m.totalAbsences }
+                )}`}
+                accessibilityHint={t("suivi.open_file")}
+              >
+                <AqaBadgeImage asset={m.badgeAsset || m.stageAsset} size={48} />
+                <View style={styles.flex}>
+                  <Txt v="name">{m.fullName}</Txt>
+                  <Txt v="meta" color={C.textMuted}>
+                    {t("groups.pres_abs_spoken", { present: m.totalPresences, absent: m.totalAbsences })}
+                  </Txt>
+                  {m.isNewClient ? <AqaTag label={t("common.new")} tone="primary" /> : null}
                 </View>
-              ))}
-            </View>
-          ) : null}
-        </AqaDoubleBezelCard>
-
-        {/* Segmented Control: Swimmers Roster vs Sessions */}
-        <AqaSegmentedControl
-          values={[0, 1] as const}
-          labels={[
-            `${t("groups.roster")} (${members.length})`,
-            `${t("groups.recent_sessions")} (${sessions.length})`,
-          ]}
-          selectedValue={activeTab}
-          onValueChanged={setActiveTab}
-        />
+                {/* Amber under 75% attendance. */}
+                <Txt v="stat" color={m.attendanceRate >= 75 ? C.text : C.warning} style={styles.numbers}>
+                  {formatRate(m)}
+                </Txt>
+              </AqaRow>
+            ))
+          : sessions.map((s) => (
+              <AqaRow
+                key={s.id}
+                onPress={() => router.push(`/sessions/${s.id}`)}
+                accessibilityLabel={`${t("today.open_attendance")}: ${formatDay(s.sessionDate, locale, "long")}, ${s.startTime} - ${s.endTime}`}
+              >
+                <View style={styles.flex}>
+                  <Txt v="name">{formatDay(s.sessionDate, locale, "long")}</Txt>
+                  <Txt v="meta" color={s.isCancelled ? C.danger : s.isCompleted ? C.success : C.textMuted}>
+                    {s.isCancelled
+                      ? t("session.status_cancelled")
+                      : s.isCompleted
+                        ? t("session.status_completed")
+                        : s.pool}
+                  </Txt>
+                </View>
+                <Txt v="stat" style={styles.numbers}>
+                  {formatTimeRange(s.startTime, s.endTime)}
+                </Txt>
+                <ForwardIcon />
+              </AqaRow>
+            ))}
 
         {activeTab === 0 && members.length === 0 ? (
-          <AqaDoubleBezelCard padding={28}>
-            <View style={{ alignItems: "center", gap: 10 }}>
-              <Ionicons name="people-outline" size={36} color={aqaColors.textLight} accessible={false} />
-              <Text style={styles.emptyText}>{t("groups.empty_roster")}</Text>
-            </View>
-          </AqaDoubleBezelCard>
+          <AqaEmpty icon="people-outline" text={t("groups.empty_roster")} />
         ) : null}
         {activeTab === 1 && sessions.length === 0 ? (
-          <AqaDoubleBezelCard padding={28}>
-            <View style={{ alignItems: "center", gap: 10 }}>
-              <Ionicons name="calendar-clear-outline" size={36} color={aqaColors.textLight} accessible={false} />
-              <Text style={styles.emptyText}>{t("groups.empty_sessions")}</Text>
-            </View>
-          </AqaDoubleBezelCard>
+          <AqaEmpty icon="calendar-clear-outline" text={t("groups.empty_sessions")} />
         ) : null}
-
-        {activeTab === 0 ? (
-          members.map((m) => (
-            <AqaDoubleBezelCard
-              key={m.id}
-              padding={13}
-              onPress={() => router.push(`/members/${m.id}`)}
-              accessibilityLabel={`${m.fullName}, ${t("groups.attendance_rate", { rate: m.attendanceRate })}, ${t(
-                "groups.pres_abs_spoken",
-                { present: m.totalPresences, absent: m.totalAbsences }
-              )}`}
-              accessibilityHint={t("suivi.open_file")}
-            >
-              <View style={styles.swimmerRow}>
-                <View style={styles.mascotBox}>
-                  <Image
-                    source={getBadgeImageSource(m.stageAsset || m.badgeAsset)}
-                    style={styles.mascotImg}
-                    resizeMode="contain"
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <View style={styles.rowBetween}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        flex: 1,
-                      }}
-                    >
-                      <Text numberOfLines={1} style={styles.swimmerName}>
-                        {m.fullName}
-                      </Text>
-                      {m.isNewClient ? <AqaNewClientBadge compact /> : null}
-                    </View>
-                    <View style={styles.badgePill}>
-                      <Text style={styles.badgePillText}>
-                        {m.badgeLabel.toUpperCase()}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.statsRow}>
-                    <Text
-                      style={[
-                        styles.rateText,
-                        {
-                          color:
-                            m.attendanceRate >= 75
-                              ? aqaColors.success
-                              : aqaColors.warning,
-                        },
-                      ]}
-                    >
-                      {t("groups.attendance_rate", { rate: m.attendanceRate })}
-                    </Text>
-                    <Text style={styles.metaDot}>•</Text>
-                    <Text style={styles.presAbsText}>
-                      {t("groups.pres_abs", { present: m.totalPresences, absent: m.totalAbsences })}
-                    </Text>
-                    {m.totalDistanceMeters > 0 ? (
-                      <>
-                        <Text style={styles.metaDot}>•</Text>
-                        <Text style={styles.volText}>
-                          {m.totalDistanceMeters}m
-                        </Text>
-                      </>
-                    ) : null}
-                  </View>
-                </View>
-
-                <Ionicons
-                  name={isRtl ? "chevron-back" : "chevron-forward"}
-                  size={20}
-                  color={aqaColors.textMuted}
-                  accessible={false}
-                />
-              </View>
-            </AqaDoubleBezelCard>
-          ))
-        ) : (
-          sessions.map((s) => (
-            <AqaDoubleBezelCard key={s.id} padding={14}>
-              <View style={styles.rowBetween}>
-                <Text style={styles.sessionDateText}>{s.sessionDate}</Text>
-                <Text style={styles.sessionTimeText}>
-                  {s.startTime} - {s.endTime}
-                </Text>
-              </View>
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                {!isViewOnly ? (
-                  <AqaIslandButton
-                    label={t("today.quick_3_steps")}
-                    icon="flash"
-                    compact
-                    secondary
-                    onPress={() => router.push(`/sessions/${s.id}?mode=quick`)}
-                    style={{ flex: 1 }}
-                  />
-                ) : null}
-                <AqaIslandButton
-                  label={t("today.open_attendance")}
-                  icon="list"
-                  compact
-                  onPress={() => router.push(`/sessions/${s.id}`)}
-                  style={{ flex: 1 }}
-                />
-              </View>
-            </AqaDoubleBezelCard>
-          ))
-        )}
       </ScrollView>
-    </AqaAmbientBackground>
+    </AqaScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  container: {
-    padding: 16,
-    gap: 12,
-    paddingBottom: 24,
-  },
-  viewOnlyBanner: {
-    backgroundColor: "rgba(245, 158, 11, 0.14)",
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: aqaColors.warning,
-    padding: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  viewOnlyText: {
-    color: aqaColors.warning,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  rowBetween: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-  },
-  groupName: {
-    flex: 1,
-    color: aqaColors.textPrimary,
-    fontSize: 17,
-    fontWeight: "900",
-  },
-  catBadge: {
-    backgroundColor: "rgba(14, 165, 233, 0.16)",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: aqaColors.primaryHover,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  catBadgeText: {
-    color: aqaColors.primaryHover,
-    fontSize: 12,
-    fontWeight: "900",
-  },
-  poolScheduleText: {
-    color: aqaColors.textMuted,
-    fontSize: 12.5,
-  },
-  staffWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 10,
-  },
-  staffChip: {
-    backgroundColor: "#060B16",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-  },
-  staffChipText: {
-    color: aqaColors.textPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  swimmerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  mascotBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: "#060B16",
-    borderWidth: 1,
-    borderColor: "rgba(0, 242, 255, 0.3)",
-    padding: 4,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  mascotImg: {
-    width: "100%",
-    height: "100%",
-  },
-  swimmerName: {
-    color: aqaColors.textPrimary,
-    fontSize: 14,
-    fontWeight: "800",
-  },
-  badgePill: {
-    backgroundColor: "rgba(14, 165, 233, 0.14)",
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: "rgba(14, 165, 233, 0.4)",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  badgePillText: {
-    color: aqaColors.primaryHover,
-    fontSize: 12,
-    fontWeight: "900",
-  },
-  statsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 5,
-    marginTop: 5,
-  },
-  rateText: {
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  metaDot: {
-    color: aqaColors.textLight,
-    fontSize: 12,
-  },
-  presAbsText: {
-    color: aqaColors.textMuted,
-    fontSize: 12,
-  },
-  volText: {
-    color: aqaColors.accent,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  chevron: {
-    color: aqaColors.textLight,
-    fontSize: 15,
-    fontWeight: "900",
-  },
-  sessionDateText: {
-    color: aqaColors.textPrimary,
-    fontSize: 13.5,
-    fontWeight: "800",
-  },
-  sessionTimeText: {
-    color: aqaColors.textMuted,
-    fontSize: 12,
-    fontVariant: ["tabular-nums"],
-  },
-  inlineRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-    marginTop: 8,
-  },
-  emptyText: {
-    color: aqaColors.textMuted,
-    textAlign: "center",
-    fontSize: 15,
-    lineHeight: 22,
-  },
+  flex: { flex: 1 },
+  numbers: { fontVariant: ["tabular-nums"] },
+  staff: { paddingHorizontal: 16, paddingVertical: 8 },
 });

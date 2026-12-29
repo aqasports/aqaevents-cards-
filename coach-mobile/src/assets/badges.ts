@@ -254,7 +254,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     key: "basics",
     shortFr: "BASICS",
     shortEn: "BASICS",
-    shortAr: "الأساسيات",
+    shortAr: "الأساس",
     labelFr: "1 - Basics (Immersion & Flottaison)",
     labelEn: "1 - Basics (Immersion & Float)",
     labelAr: "1 - الأساسيات (الغمر والطفو)",
