@@ -11,8 +11,12 @@ function createPrismaClient() {
   if (!url) {
     throw new Error("DATABASE_URL environment variable is not set");
   }
+  // One connection makes parallel queries wait in line. Only for the transaction pooler (port 6543).
+  const pooledUrl = url.includes(":6543/")
+    ? url.replace(/([?&]connection_limit=)1(?!\d)/, (_, key) => `${key}5`)
+    : url;
   return new PrismaClient({
-    datasources: { db: { url } },
+    datasources: { db: { url: pooledUrl } },
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 }
