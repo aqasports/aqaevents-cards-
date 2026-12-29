@@ -12,6 +12,10 @@ const dictionaries = {
     aiProposalsPage: {
       effect: "If you approve",
       notConfirmed: "Approved, but the ERP did not confirm the change was made. Check the record before proposing it again.",
+      doneCount: "Changes made:",
+      done: "Done",
+      refused: "Not changed",
+      unconfirmed: "Not confirmed",
     },
     clubsEmpty: {
       title: "No partner clubs yet",
@@ -2518,6 +2522,10 @@ const dictionaries = {
     aiProposalsPage: {
       effect: "Si vous approuvez",
       notConfirmed: "Approuvée, mais l'ERP n'a pas confirmé la modification. Vérifiez la fiche avant de la proposer à nouveau.",
+      doneCount: "Modifications faites :",
+      done: "Fait",
+      refused: "Non modifié",
+      unconfirmed: "Non confirmé",
     },
     clubsEmpty: {
       title: "Aucun club partenaire pour le moment",
@@ -5023,6 +5031,10 @@ const dictionaries = {
     aiProposalsPage: {
       effect: "عند الموافقة",
       notConfirmed: "تمت الموافقة، لكن النظام لم يؤكد تنفيذ التغيير. تحقق من السجل قبل اقتراحه من جديد.",
+      doneCount: "التغييرات المنفذة:",
+      done: "تم",
+      refused: "لم يتغير",
+      unconfirmed: "غير مؤكد",
     },
     clubsEmpty: {
       title: "لا توجد أندية شريكة بعد",

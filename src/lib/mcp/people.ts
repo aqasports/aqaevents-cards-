@@ -1,7 +1,10 @@
 import { isSqlite, prisma } from "@/lib/prisma";
 import { getClientBalance } from "@/lib/balance";
+import { getStoredCallRecords } from "@/lib/swim-calls-server";
 import { decodeMemberGroupIds, getMemberPaymentSituation } from "@/lib/swim-groups";
+import { getKidsPhysicalProfile } from "@/lib/swim-kids-physical-server";
 import { parseSwimLeadNotes } from "@/lib/swim-lead-details";
+import { parsePerksFromNotes } from "@/lib/swim-perks";
 import { getEffectiveMemberPaymentStatus, getEffectiveSubscriptionEnd } from "@/lib/swim-subscription";
 import { TABLES, ToolInputError } from "./tables";
 
@@ -36,11 +39,24 @@ export async function findPerson(app: string, kind: PersonKind, search: string) 
   return prisma.swimLead.findMany({ ...page, select: { ...base, category: true, status: true } });
 }
 
+async function callFollowup(id: string) {
+  const record = (await getStoredCallRecords())[id];
+  if (!record) return null;
+  const { status, reinscriptionIntent, callbackDate, callHistory } = record;
+  return {
+    status,
+    reinscriptionIntent,
+    callbackDate: callbackDate ?? null,
+    calls: (callHistory ?? []).slice(0, RECENT).map(({ callerName, outcome, observation, calledAt }) => ({ callerName, outcome, observation, calledAt })),
+  };
+}
+
 async function openSwimmer(id: string) {
   const member = await prisma.swimMember.findFirst({
     where: { OR: [{ id }, { swimId: id }] },
     include: {
       group: { select: { id: true, active: true } },
+      card: { select: { id: true } },
       payments: { orderBy: { paidAt: "desc" }, select: { id: true, amount: true, method: true, paidAt: true, notes: true } },
       attendances: {
         orderBy: { markedAt: "desc" },
@@ -52,7 +68,11 @@ async function openSwimmer(id: string) {
   if (!member) return null;
 
   const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
-  const groups = await prisma.swimGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true, level: true, schedule: true, coachName: true, active: true } });
+  const [groups, followup, physical] = await Promise.all([
+    prisma.swimGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true, level: true, schedule: true, coachName: true, active: true } }),
+    callFollowup(member.id),
+    getKidsPhysicalProfile(member.id),
+  ]);
   const subscriptionEnd = getEffectiveSubscriptionEnd(member);
   const money = getMemberPaymentSituation(member);
   const record = member as unknown as Record<string, unknown>;
@@ -74,6 +94,11 @@ async function openSwimmer(id: string) {
     },
     payments: member.payments,
     recentAttendance: member.attendances,
+    hasCard: Boolean(member.card),
+    perks: parsePerksFromNotes(member.notes, member),
+    followup,
+    // Which assessments exist, never the child's measurements.
+    physicalAssessments: physical.assessments.map(({ id, assessedAt, publishedToPortal }) => ({ id, assessedAt, publishedToPortal })),
   };
 }
 
@@ -103,7 +128,7 @@ async function openLead(id: string) {
   const { notes, ...rest } = lead;
   const details = parseSwimLeadNotes(notes);
   details.equipment.size = null; // a body size, often a child's
-  return { ...rest, details };
+  return { ...rest, details, followup: await callFollowup(id) };
 }
 
 export async function openPerson(app: string, kind: PersonKind, id: string) {

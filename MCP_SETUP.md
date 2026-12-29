@@ -60,9 +60,16 @@ Then ask: "Use aqa-erp. Read the guide, then tell me this month's result by depa
 | `finance_report` | Same result as the finance page |
 | `swim_balances` | What swimmers paid and owe |
 | `list_proposals` | Proposed changes and decisions |
+| `honor_nominations` | Coaches' nominations for swimmer of the month and year |
+| `list_actions` | Every swimming change an app can propose, and its exact fields |
+| `propose_change` | Queue one swimming action on up to 30 records, for one approval |
 | `propose_credits`, `propose_client_segment`, `propose_lead_status`, `propose_group_move` | Queue a change for approval |
 
 Lists show names only. Phone, email and notes appear only in `open_person`. Passwords, card and sign-in tokens, private chats, birth dates and body measurements cannot be read.
+
+Swimming changes cover groups, coaches, swimmers, subscriptions, inscription requests, absences, replacements, calls, perks, badges, children's assessments, apnea, cards and news. The ERP words each change from the records, so the approver can trust the text. On approval each change goes through the same route as its admin page. A change whose record moved on since is refused. If a list is long, keep the page open until it finishes.
+
+Not possible: payments and other money records, deleting, app access and passwords, chat messages, settings.
 
 Approving a group move can change the swimmer's formula and price, as on the group page.
 
@@ -79,4 +86,5 @@ Lookups and proposals are in the audit log as `MCP_FIND_PERSON`, `MCP_OPEN_PERSO
 ## Adding a field or a change
 
 - Readable fields: `src/lib/mcp/tables.ts`. A new database column stays hidden until it is listed there.
-- A new kind of change: a `propose_` tool in `src/lib/mcp`, and its execution in `src/app/api/admin/ai/queue/[id]/approve/route.ts`.
+- A new swimming change: its input, checks and wording in `src/lib/mcp/swim-actions.ts`, and the route it calls in `src/app/api/admin/ai/queue/[id]/approve/swim-runners.ts`. TypeScript refuses one without the other.
+- Any other kind of change: a `propose_` tool in `src/lib/mcp`, and its execution in `src/app/api/admin/ai/queue/[id]/approve/route.ts`.

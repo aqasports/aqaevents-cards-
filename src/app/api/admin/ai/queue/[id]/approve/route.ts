@@ -5,6 +5,8 @@ import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { CUSTOMER_SEGMENTS, leadStatusPayload, moveSwimmerPayload } from "@/lib/ai-actions";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { isSwimAction } from "@/lib/mcp/swim-actions";
+import { approveSwimBatch } from "./swim-batch";
 import { POST as assignSwimmer } from "@/app/api/admin/swim/groups/[id]/assign/route";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +26,11 @@ export async function POST(
   const { id } = await params;
 
   try {
+    const waiting = await prisma.aiActionQueue.findUnique({ where: { id } });
+    if (waiting && isSwimAction(waiting.actionType)) {
+      return await approveSwimBatch(waiting, waiting.actionType, session.user.id);
+    }
+
     const txOutcome = await prisma.$transaction(async (tx) => {
       const queueItem = await tx.aiActionQueue.findUnique({
         where: { id },

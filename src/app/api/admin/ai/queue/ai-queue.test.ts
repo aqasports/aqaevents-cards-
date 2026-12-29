@@ -1,14 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { GET, POST as createQueueItem } from "./route";
+import * as queueRoute from "./route";
 import { POST as approveAction } from "./[id]/approve/route";
 import { POST as rejectAction } from "./[id]/reject/route";
-import { requireAdminSession, requireSuperAdminSession } from "@/lib/api-auth";
+import { requireSuperAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 vi.mock("@/lib/api-auth", () => ({
-  requireAdminSession: vi.fn(),
   requireSuperAdminSession: vi.fn(),
 }));
 
@@ -21,7 +20,6 @@ vi.mock("@/lib/prisma", () => ({
     aiActionQueue: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
-      create: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
     },
@@ -39,11 +37,6 @@ describe("AI Action Queue & Approval Flow API", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    vi.mocked(requireAdminSession).mockResolvedValue({
-      session: { user: { id: "admin-1", role: "admin" } } as any,
-      error: null,
-    });
-
     vi.mocked(requireSuperAdminSession).mockResolvedValue({
       session: { user: { id: "super-1", role: "super_admin" } } as any,
       error: null,
@@ -57,38 +50,27 @@ describe("AI Action Queue & Approval Flow API", () => {
       ] as any);
 
       const req = new NextRequest("http://localhost:3000/api/admin/ai/queue");
-      const res = await GET(req);
+      const res = await queueRoute.GET(req);
 
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body).toHaveLength(1);
       expect(body[0].actionType).toBe("UPDATE_CLIENT_SEGMENT");
     });
+
+    it("is closed to staff who are not super admins", async () => {
+      vi.mocked(requireSuperAdminSession).mockResolvedValue({
+        session: null,
+        error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+      } as any);
+      const res = await queueRoute.GET(new NextRequest("http://localhost:3000/api/admin/ai/queue"));
+      expect(res.status).toBe(403);
+      expect(prisma.aiActionQueue.findMany).not.toHaveBeenCalled();
+    });
   });
 
-  describe("POST /api/admin/ai/queue", () => {
-    it("should enqueue a proposed AI action", async () => {
-      vi.mocked(prisma.aiActionQueue.create).mockResolvedValue({
-        id: "queue-1",
-        actionType: "UPDATE_CLIENT_SEGMENT",
-        status: "pending",
-      } as any);
-
-      const req = new NextRequest("http://localhost:3000/api/admin/ai/queue", {
-        method: "POST",
-        body: JSON.stringify({
-          actionType: "UPDATE_CLIENT_SEGMENT",
-          proposedPayload: { clientId: "c1", customerSegment: "VIP" },
-          reasoning: "Client spent over 100,000 DA",
-        }),
-      });
-
-      const res = await createQueueItem(req);
-      expect(res.status).toBe(201);
-
-      const body = await res.json();
-      expect(body.actionType).toBe("UPDATE_CLIENT_SEGMENT");
-    });
+  it("has no way to add a proposal from the ERP: staff could word its effect themselves", () => {
+    expect(queueRoute).not.toHaveProperty("POST");
   });
 
   describe("POST /api/admin/ai/queue/[id]/approve", () => {

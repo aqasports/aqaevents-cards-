@@ -25,6 +25,20 @@ function proposalSummary(payload: string): string | null {
   }
 }
 
+type Change = { summary: string; result?: { status: "done" | "refused" | "unconfirmed"; error?: string } };
+
+/** The warning and the changes of a proposal that holds a list of them. */
+function proposalChanges(payload: string): { warning?: string; items: Change[] } {
+  try {
+    const { warning, items } = JSON.parse(payload);
+    return { warning, items: Array.isArray(items) ? items : [] };
+  } catch {
+    return { items: [] };
+  }
+}
+
+const RESULT_TONE = { done: "success", refused: "danger", unconfirmed: "warning" } as const;
+
 export default function AiProposalsPage() {
   const { t } = useTranslations("aiProposalsPage");
   const [loading, setLoading] = useState(true);
@@ -58,18 +72,30 @@ export default function AiProposalsPage() {
     setMessage(null);
     try {
       const actionSegment = status === "approved" ? "approve" : "reject";
-      const res = await fetch(
-        `/api/admin/ai/queue/${encodeURIComponent(proposalId)}/${actionSegment}`,
-        { method: "POST" }
-      );
-
-      if (res.ok) {
-        setMessage({ text: `Proposal ${status} successfully.`, tone: "success" });
-        await loadProposals();
-      } else {
-        const data = await res.json();
-        setMessage({ text: data.error || "Failed to review proposal.", tone: "danger" });
+      // A long list is carried out in several short requests. Each one must finish some of it, so this ends.
+      for (let left = Infinity; ; ) {
+        const res = await fetch(
+          `/api/admin/ai/queue/${encodeURIComponent(proposalId)}/${actionSegment}`,
+          { method: "POST" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setMessage({ text: data.error || "Failed to review proposal.", tone: "danger" });
+          break;
+        }
+        if (data.remaining && data.remaining < left) {
+          left = data.remaining;
+          setMessage({ text: `${data.total - left} / ${data.total}`, tone: "success" });
+          continue;
+        }
+        const failed = data.remaining || data.errors?.length;
+        setMessage({
+          text: data.total ? `${t("doneCount")} ${data.done} / ${data.total}` : `Proposal ${status} successfully.`,
+          tone: failed ? "danger" : "success",
+        });
+        break;
       }
+      await loadProposals();
     } catch {
       setMessage({ text: "Network error reviewing proposal.", tone: "danger" });
     } finally {
@@ -90,7 +116,7 @@ export default function AiProposalsPage() {
         <Card>
           <p className="py-8 text-center text-sm text-[var(--muted)]">Loading proposed action queue...</p>
         </Card>
-      ) : proposals.length === 0 ? (
+      ) : proposals.length === 0 && message?.tone === "danger" ? null : proposals.length === 0 ? (
         <Card>
           <EmptyState
             title="No AI proposals pending review"
@@ -104,7 +130,9 @@ export default function AiProposalsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {proposals.map((item) => (
+          {proposals.map((item) => {
+            const { warning, items: changes } = proposalChanges(item.proposedPayload);
+            return (
             <Card key={item.id} className="space-y-3 border-l-4 border-l-[var(--primary)]">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -123,6 +151,20 @@ export default function AiProposalsPage() {
                 </div>
               )}
 
+              {item.status === "pending" && warning && <Alert tone="warning">{warning}</Alert>}
+
+              {(changes.length > 1 || changes.some((c) => c.result)) && (
+                <ol className="list-decimal space-y-1 ps-5 text-xs text-[var(--foreground)]">
+                  {changes.map((change, index) => (
+                    <li key={index} dir="auto">
+                      {change.summary}{" "}
+                      {change.result && <Badge tone={RESULT_TONE[change.result.status]}>{t(change.result.status)}</Badge>}
+                      {change.result?.error && <span className="text-[var(--muted)]"> {change.result.error}</span>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+
               {item.status === "approved" && !item.executedAt && <Alert tone="danger">{t("notConfirmed")}</Alert>}
 
               <div>
@@ -132,7 +174,7 @@ export default function AiProposalsPage() {
 
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Proposed Payload JSON:</h4>
-                <pre className="text-[11px] font-mono bg-[var(--surface-2)] p-2.5 rounded-xl border border-[var(--border)] overflow-x-auto mt-1">
+                <pre className="text-[11px] font-mono bg-[var(--surface-2)] p-2.5 rounded-xl border border-[var(--border)] whitespace-pre-wrap break-words mt-1">
                   {item.proposedPayload}
                 </pre>
               </div>
@@ -159,7 +201,8 @@ export default function AiProposalsPage() {
                 </div>
               )}
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

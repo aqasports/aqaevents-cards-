@@ -52,6 +52,18 @@ export const TABLES: Record<string, { about: string; fields: string[] }> = {
     about: "Apnea session packs bought by members.",
     fields: ["id", "memberId", "sessionsTotal", "extraSessions", "withFins", "priceDA", "startedAt"],
   },
+  swimApneaRecord: {
+    about: "Apnea performances. kind static: seconds. kind dynamic: meters.",
+    fields: ["id", "memberId", "kind", "value", "recordedAt"],
+  },
+  swimApneaPresence: {
+    about: "Apnea attendance, one row per swimmer and day.",
+    fields: ["id", "memberId", "sessionDate", "status", "markedAt"],
+  },
+  swimNewsPost: {
+    about: "News of the members app. status: draft, published, archived. audience: all, category or group, named in audienceValue.",
+    fields: ["id", "title", "body", "titleAr", "bodyAr", "imageUrl", "audience", "audienceValue", "status", "pinned", "publishedAt", "notifiedAt", "createdAt", "updatedAt"],
+  },
   swimEquipmentSale: {
     about: "Swim gear sales, raw rows. Reserved, unpaid and canceled orders are in here too, so never add these up as income: use finance_report.",
     fields: ["id", "article", "clientName", "sellPrice", "costPrice", "quantity", "soldAt"],

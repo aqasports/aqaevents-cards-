@@ -1,9 +1,13 @@
+import { createHash } from "crypto";
+import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+import { z } from "zod";
 import { CUSTOMER_SEGMENTS, PROPOSABLE_LEAD_STATUSES } from "@/lib/ai-actions";
 import { logAdminAction } from "@/lib/audit";
 import { getClientBalance } from "@/lib/balance";
 import { prisma } from "@/lib/prisma";
 import { formulaToLevels } from "@/lib/swim-billing";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { isSwimAction, SWIM_ACTIONS, swimAction, swimBatchSchema, type SwimBatch } from "./swim-actions";
 import { ToolInputError } from "./tables";
 
 const MAX_WAITING = 50;
@@ -106,6 +110,65 @@ export async function proposeGroupMove(app: string, input: { memberId: string; t
   });
 }
 
+/** Every action by name, or the exact input of one. */
+export function listActions(name?: string) {
+  if (!name) return Object.entries(SWIM_ACTIONS).map(([action, { about }]) => ({ action, about }));
+  if (!isSwimAction(name)) throw new ToolInputError(`There is no action "${name}". Call list_actions with no name to see them all.`);
+  const { about, warning, input } = swimAction(name);
+  return { action: name, about, warning, input: toJsonSchemaCompat(z.object({ item: input })).properties };
+}
+
+export async function proposeChange(app: string, input: { action: string; items: string[]; reason: string }) {
+  const { action: name } = input;
+  if (!isSwimAction(name)) throw new ToolInputError(`There is no action "${name}". Call list_actions first.`);
+  const action = swimAction(name);
+
+  const keys = new Set<string>();
+  const checked = await Promise.all(
+    input.items.map(async (raw, index) => {
+      const at = input.items.length > 1 ? `Item ${index + 1}: ` : "";
+      let item: unknown;
+      try {
+        item = JSON.parse(raw);
+      } catch {
+        throw new ToolInputError(`${at}this is not a JSON object.`);
+      }
+      const parsed = action.input.safeParse(item);
+      if (!parsed.success) throw new ToolInputError(`${at}${parsed.error.issues.map((i) => `${i.path.join(".") || "item"}: ${i.message}`).join("; ")}. See list_actions.`);
+      try {
+        const { key, summary, before } = await action.describe(parsed.data);
+        if (keys.has(key)) throw new ToolInputError("another item already changes the same record. Propose it separately, once the first is done.");
+        keys.add(key);
+        return { summary, input: item, before };
+      } catch (err) {
+        throw err instanceof ToolInputError ? new ToolInputError(at + err.message) : err;
+      }
+    })
+  );
+
+  const label = name.replaceAll("_", " ");
+  const proposal = await propose(app, input.reason, {
+    actionType: name,
+    // The same list sent twice is refused, a different one is not.
+    targetEntityId: createHash("sha256").update(JSON.stringify(checked.map((c) => c.input))).digest("hex").slice(0, 32),
+    summary: checked.length === 1 ? checked[0].summary : `${checked.length} changes: ${label}.`,
+    payload: { warning: action.warning, items: checked } satisfies Omit<SwimBatch, "summary">,
+  });
+  return { ...proposal, warning: action.warning, changes: checked.map((c) => c.summary) };
+}
+
+/** Which changes of a list were made, and why the others were not. */
+function outcomeOf(payload: unknown) {
+  const batch = swimBatchSchema.safeParse(payload);
+  if (!batch.success || !batch.data.items.some((i) => i.result)) return undefined;
+  const { items } = batch.data;
+  return {
+    done: items.filter((i) => i.result?.status === "done").length,
+    total: items.length,
+    notDone: items.filter((i) => i.result?.status !== "done").map((i) => `${i.summary} ${i.result ? `${i.result.status}: ${i.result.error}` : "not started"}`),
+  };
+}
+
 export async function listProposals(status?: string) {
   const rows = await prisma.aiActionQueue.findMany({
     where: status ? { status } : {},
@@ -116,11 +179,14 @@ export async function listProposals(status?: string) {
   // Other proposals can hold an email, a phone or a message in their payload and text: only those made here are shown in words.
   return rows.map(({ proposedPayload, reasoning, ...row }) => {
     let summary: unknown = null;
+    let outcome: ReturnType<typeof outcomeOf>;
     try {
-      summary = JSON.parse(proposedPayload)?.summary ?? null;
+      const payload = JSON.parse(proposedPayload);
+      summary = payload?.summary ?? null;
+      outcome = outcomeOf(payload);
     } catch {
       // An unreadable payload has no summary to show.
     }
-    return { ...row, summary, reasoning: summary ? reasoning : null };
+    return { ...row, summary, outcome, reasoning: summary ? reasoning : null };
   });
 }

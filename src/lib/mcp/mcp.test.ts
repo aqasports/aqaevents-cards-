@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: db, isSqlite: true }));
 import { Prisma } from "@prisma/client";
 import { POST } from "@/app/api/mcp/route";
 import { mcpClientFor } from "./auth";
+import { SWIM_ACTIONS } from "./swim-actions";
 import { MAX_ROWS, runQuery, TABLES } from "./tables";
 
 const KEY = "k".repeat(43);
@@ -46,7 +47,7 @@ const written = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.MCP_KEY_HASHES = `claude-code:${sha(KEY)},antigravity:${sha("a".repeat(43))}`;
-  db.platformSetting.findUnique.mockResolvedValue({ value: "true" });
+  db.platformSetting.findUnique.mockImplementation(async ({ where }: any) => (where.key === "swim_reinscription_calls" ? null : { value: "true" }));
 });
 
 describe("MCP keys", () => {
@@ -192,12 +193,79 @@ describe("what an AI app can change", () => {
     expect(written()).toEqual([]);
   });
 
+  const group = (id: string) => ({ id, name: `Group ${id}`, active: true, coachName: "Old name", category: "homme", level: "G10", capacity: 10, schedule: "Samedi 18:30 · Azal" });
+  const change = (action: string, items: unknown[]) => call("propose_change", { action, items: items.map((i) => (typeof i === "string" ? i : JSON.stringify(i))), reason });
+  const readyQueue = () => {
+    db.swimGroup.findUnique.mockImplementation(async ({ where }: any) => group(where.id));
+    db.coach.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id, name: `Coach ${where.id}`, active: where.id !== "left" }));
+    db.swimGroupStaff.findMany.mockResolvedValue([{ coachId: "helper", role: "assistant", coach: { name: "Helper" } }]);
+    db.aiActionQueue.findFirst.mockResolvedValue(null);
+    db.aiActionQueue.count.mockResolvedValue(0);
+    db.aiActionQueue.create.mockResolvedValue({ id: "q1" });
+  };
+
+  it("queues many changes as one proposal, worded by the ERP, and keeps the present assistants", async () => {
+    readyQueue();
+    const { isError, text } = await change("set_group_coaches", [{ groupId: "g1", leadCoachId: "c1" }, { groupId: "g2", leadCoachId: "c2" }]);
+    expect(isError, text).toBe(false);
+    expect(written().sort()).toEqual(["aiActionQueue.create", "auditLog.create"]);
+    const { data } = db.aiActionQueue.create.mock.calls[0][0];
+    expect(data).toMatchObject({ status: "pending", actionType: "set_group_coaches" });
+    const { summary, items } = JSON.parse(data.proposedPayload);
+    expect(summary).toBe("2 changes: set group coaches.");
+    expect(items[0].summary).toBe("Group g1: lead coach Coach c1 (was: none linked, only the name Old name was written). Assistants: Helper (was: Helper).");
+    expect(items[0].before).toEqual({ coachName: "Old name", staff: [["helper", "assistant"]] });
+  });
+
+  it("queues nothing when one item is wrong", async () => {
+    readyQueue();
+    const good = { groupId: "g1", leadCoachId: "c1" };
+    for (const [action, items, problem] of [
+      ["set_group_coaches", [good, { groupId: "g2", leadCoachId: "left" }], "Item 2"],
+      ["set_group_coaches", [good, good], "same record"],
+      ["set_group_coaches", [{ ...good, coachName: "Someone" }], "coachName"],
+      ["set_group_coaches", ["not json"], "JSON"],
+      ["edit_group", [{ groupId: "g1", schedule: "sometime" }], "not readable"],
+      ["toString", [good], "no action"],
+    ] as [string, unknown[], string][]) {
+      const { isError, text } = await change(action, items);
+      expect(isError, text).toBe(true);
+      expect(text).toContain(problem);
+    }
+    expect(written()).toEqual([]);
+  });
+
+  it("checks places and category, which the swimmer page leaves to staff", async () => {
+    readyQueue();
+    db.swimMember.findUnique.mockResolvedValue({ id: "m1", fullName: "Test", swimId: "SWM-1", category: "homme", groupId: null, notes: null, formula: "", priceDA: 0, duration: "3m", payments: [] });
+    db.swimMember.findMany.mockResolvedValue([{ groupId: "full", notes: null }]);
+    db.swimGroup.findMany.mockResolvedValue([{ ...group("full"), capacity: 1 }, { ...group("kids"), category: "enfants" }, { ...group("old"), active: false }]);
+    for (const [id, problem] of [["full", "is full"], ["kids", "is for enfants"], ["old", "archived"], ["none", "No group"]]) {
+      expect((await change("set_swimmer_groups", [{ memberId: "m1", groupIds: [id] }])).text).toContain(problem);
+    }
+    expect(written()).toEqual([]);
+  });
+
+  it("gives the exact input of every action, and none that takes money or access", async () => {
+    for (const action of Object.keys(SWIM_ACTIONS)) {
+      const { isError, text } = await call("list_actions", { action });
+      expect(isError, action).toBe(false);
+      expect(text).toContain('"additionalProperties":false');
+      expect(text, action).not.toMatch(/"(price\w*|amount\w*|payment\w*|paid\w*|debt\w*|password|token|role)":/i);
+    }
+  });
+
+  it("does not let a child's result be left out and saved as normal", async () => {
+    const { text } = await change("add_kids_assessment", [{ memberId: "m1", assessment: { assessedAt: "2026-12-20", evaluatorName: "Coach", publishedToPortal: false } }]);
+    expect(text).toContain("assessment.shouldersLevel: Required");
+  });
+
   it("offers no tool that approves, deletes or writes directly", async () => {
     const { result } = await (await rpc("tools/list")).json();
     const names = result.tools.map((t: any) => t.name);
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(15);
     const changing = result.tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => t.name);
-    expect(changing).toEqual(["propose_credits", "propose_client_segment", "propose_lead_status", "propose_group_move"]);
+    expect(changing).toEqual(["propose_change", "propose_credits", "propose_client_segment", "propose_lead_status", "propose_group_move"]);
     // Gemini, used by Antigravity, is strict about schemas: no mixed types.
     expect(JSON.stringify(result.tools)).not.toMatch(/"anyOf"|"oneOf"|"type":\[/);
   });
