@@ -33,6 +33,8 @@ export interface SwimGroupSummary {
   activeMembersCount: number;
   memberCount: number;
   coachName?: string | null;
+  /** Current coaches of the group. Missing in data saved by an older version. */
+  coachIds?: string[];
   roleInGroup: string;
   isPrimary: boolean;
   canEdit: boolean;
@@ -68,6 +70,8 @@ export interface SwimSessionSummary {
   markedCount: number;
   totalMembers: number;
   isReplacement: boolean;
+  /** The coach who runs this session, replacement included. */
+  actualCoachId?: string | null;
   canEdit: boolean;
   isViewOnly: boolean;
   isCompleted: boolean;
@@ -83,6 +87,8 @@ export interface SwimMemberSummary {
   phone?: string | null;
   category: string;
   groupId?: string | null;
+  /** Every group of the swimmer, second ones included. */
+  groupIds?: string[];
   groupName?: string | null;
   dateOfBirth?: string | null;
   gender?: string | null;
@@ -208,6 +214,10 @@ function asNum(v: unknown, fallback = 0): number {
   return fallback;
 }
 
+function asStringList(v: unknown): string[] | undefined {
+  return Array.isArray(v) ? v.map(String) : undefined;
+}
+
 function computeEndTime(start: string): string {
   if (!start.includes(":")) return "19:00";
   const parts = start.split(":");
@@ -309,6 +319,7 @@ export function normalizeGroup(raw: Record<string, unknown>): SwimGroupSummary {
     activeMembersCount,
     memberCount: activeMembersCount,
     coachName: typeof raw.coachName === "string" ? raw.coachName : null,
+    coachIds: asStringList(raw.coachIds),
     roleInGroup,
     isPrimary: typeof raw.isPrimary === "boolean" ? raw.isPrimary : true,
     canEdit,
@@ -392,6 +403,7 @@ export function normalizeSession(raw: Record<string, unknown>): SwimSessionSumma
     markedCount,
     totalMembers,
     isReplacement: Boolean(raw.isReplacement),
+    actualCoachId: typeof raw.actualCoachId === "string" ? raw.actualCoachId : null,
     canEdit,
     isViewOnly,
     isCompleted,
@@ -448,6 +460,7 @@ export function normalizeMember(raw: Record<string, unknown>): SwimMemberSummary
     phone: typeof raw.phone === "string" ? raw.phone : null,
     category: asString(raw.category, "homme"),
     groupId: typeof raw.groupId === "string" ? raw.groupId : null,
+    groupIds: asStringList(raw.groupIds),
     groupName: typeof raw.groupName === "string" ? raw.groupName : null,
     dateOfBirth: typeof raw.dateOfBirth === "string" ? raw.dateOfBirth : null,
     gender: typeof raw.gender === "string" ? raw.gender : null,

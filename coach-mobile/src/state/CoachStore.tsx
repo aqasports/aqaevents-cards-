@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as LocalAuthentication from "expo-local-authentication";
@@ -10,6 +10,7 @@ import {
   type CoachBootstrapPayload,
   type CoachUserProfile,
 } from "../contract";
+import { applyGroupScope, knownGroupScope, toggleGroupScope, type GroupScope } from "../contract/rules";
 import {
   isRtlLocale,
   translate,
@@ -27,6 +28,7 @@ const LOCALE_STORAGE_KEY = "aqa_coach_v2_locale";
 const BIOMETRIC_PREF_KEY = "aqa_coach_v2_biometric_enabled";
 const REMINDERS_PREF_KEY = "aqa_coach_v2_local_reminders_enabled";
 const NOTIFY_SETTINGS_KEY = "aqa_coach_v2_notify_settings";
+const GROUP_SCOPE_KEY = "aqa_coach_v2_group_scope";
 const FOREGROUND_REFRESH_MIN_MS = 120_000;
 const BIOMETRIC_RELOCK_MS = 5 * 60_000;
 
@@ -48,6 +50,25 @@ const DEFAULT_NOTIFY_SETTINGS: CoachNotificationSettings = {
   dismissedIds: [],
 };
 
+/** Groups the head coach chose to see, saved per coach on this phone. Other roles always see their own. */
+async function readGroupScope(coach: CoachUserProfile): Promise<GroupScope> {
+  if (!coach.isHeadCoach) return null;
+  try {
+    const saved: unknown = JSON.parse((await AsyncStorage.getItem(`${GROUP_SCOPE_KEY}:${coach.coachId}`)) ?? "null");
+    return Array.isArray(saved) && saved.length > 0 ? saved.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+function usableScope(data: CoachBootstrapPayload, scope: GroupScope) {
+  return knownGroupScope(scope, [data.coach.coachId, ...data.allCoaches.map((c) => c.id)]);
+}
+
+function scoped(data: CoachBootstrapPayload, scope: GroupScope) {
+  return applyGroupScope(data, scope, data.coach.coachId);
+}
+
 interface CoachStoreValue {
   isBooting: boolean;
   isRefreshing: boolean;
@@ -59,6 +80,11 @@ interface CoachStoreValue {
   isRtl: boolean;
   user: CoachUserProfile | null;
   bootstrap: CoachBootstrapPayload | null;
+  /** What the tabs list: `bootstrap` narrowed to the groups the head coach chose. */
+  shown: Pick<CoachBootstrapPayload, "groups" | "sessions" | "swimmers">;
+  groupScope: GroupScope;
+  /** Ticks a coach on or off; null shows every group. */
+  chooseGroups: (coachId: string | null) => Promise<void>;
   outboxItems: OutboxMutation[];
   rejectedItems: OutboxMutation[];
   t: (key: string, params?: Record<string, string | number>) => string;
@@ -105,6 +131,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
   const [locale, setLocaleState] = useState<SupportedLocale>("fr");
   const [user, setUser] = useState<CoachUserProfile | null>(null);
   const [bootstrap, setBootstrap] = useState<CoachBootstrapPayload | null>(null);
+  const [groupScope, setGroupScope] = useState<GroupScope>(null);
   const [outboxItems, setOutboxItems] = useState<OutboxMutation[]>([]);
   const [rejectedItems, setRejectedItems] = useState<OutboxMutation[]>([]);
   // Refs keep refreshWorkspace stable so the boot effect runs exactly once.
@@ -217,13 +244,15 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       await coachApiClient.flushOutbox();
       await reloadQueues();
       const fresh = await coachApiClient.getBootstrap();
+      const scope = usableScope(fresh, await readGroupScope(fresh.coach));
+      setGroupScope(scope);
       setBootstrap(fresh);
       setUser(fresh.coach);
       setHasUnreadChat(fresh.chatUnread);
       await AsyncStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(fresh));
       if (remindersOnRef.current) {
         await scheduleLocalSessionReminders(
-          fresh.sessions,
+          scoped(fresh, scope).sessions,
           Number(fresh.appConfig.reminderMinutes) || 10,
           localeRef.current
         );
@@ -280,6 +309,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         remindersOnRef.current = remPref !== "false" && sessionReminderOn;
 
         if (storedUser) {
+          setGroupScope(await readGroupScope(storedUser));
           setUser(storedUser);
           if (bioOn) setIsBiometricLocked(true);
           if (cachedBoot) {
@@ -339,6 +369,28 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       pushSub.remove();
     };
   }, [user, refreshWorkspace, biometricEnabled, onChatPush]);
+
+  const chooseGroups = useCallback(
+    async (coachId: string | null) => {
+      if (!user || !bootstrap) return;
+      const next = coachId ? toggleGroupScope(groupScope, coachId) : null;
+      setGroupScope(next);
+      await AsyncStorage.setItem(`${GROUP_SCOPE_KEY}:${user.coachId}`, JSON.stringify(next));
+      if (remindersOnRef.current) {
+        await scheduleLocalSessionReminders(
+          scoped(bootstrap, next).sessions,
+          Number(bootstrap.appConfig.reminderMinutes) || 10,
+          localeRef.current
+        );
+      }
+    },
+    [user, bootstrap, groupScope]
+  );
+
+  const shown = useMemo(
+    () => (bootstrap ? scoped(bootstrap, groupScope) : { groups: [], sessions: [], swimmers: [] }),
+    [bootstrap, groupScope]
+  );
 
   const setLocale = useCallback(async (next: SupportedLocale) => {
     setLocaleState(next);
@@ -498,6 +550,9 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         isRtl: isRtlLocale(locale),
         user,
         bootstrap,
+        shown,
+        groupScope,
+        chooseGroups,
         outboxItems,
         rejectedItems,
         t,

@@ -93,6 +93,7 @@ export interface StoredNewsPost {
   audienceValue: string | null;
   pinned: boolean;
   publishedAt: Date | null;
+  authorName?: string | null;
 }
 
 /** Posts for this family: matching audience, pinned first, then newest, at most `limit`. */
@@ -117,6 +118,7 @@ export function selectFamilyNews(
       imageUrl: p.imageUrl,
       pinned: p.pinned,
       publishedAt: (p.publishedAt as Date).toISOString(),
+      authorName: p.authorName ?? null,
     }));
 }
 

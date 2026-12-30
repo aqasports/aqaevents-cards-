@@ -90,6 +90,8 @@ export const chatMessagesResponseSchema = z.object({
   isLocked: z.boolean(),
   /** False when the thread is locked for this reader. */
   canWrite: z.boolean(),
+  /** Coach app, family thread: false when no family signs in for this swimmer yet. */
+  familyLinked: z.boolean().optional(),
   messages: z.array(chatMessageSchema),
 });
 export type ChatMessagesResponse = z.infer<typeof chatMessagesResponseSchema>;

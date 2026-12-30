@@ -2,15 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
+import { resolveCoachGroupIds } from "@/lib/coach-rbac";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
-import { coachThreadsEnabled, loadCoachGroupIds } from "@/lib/member-chat";
+import { coachThreadsEnabled } from "@/lib/member-chat";
 import { coachChatOpenRequestSchema } from "@/lib/chat-contract";
 
 export const dynamic = "force-dynamic";
 
 /** Thread id for a group the coach coaches, or for a swimmer of one of those groups (created once). */
 export async function POST(req: NextRequest) {
-  const { error, coach } = await requireCoachSession(req);
+  const { error, coach, role } = await requireCoachSession(req);
   if (error || !coach) return error;
 
   const parsed = coachChatOpenRequestSchema.safeParse(await req.json().catch(() => null));
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   const body = parsed.data;
 
   try {
-    const groupIds = await loadCoachGroupIds(coach.id);
+    const groupIds = await resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name });
 
     if ("groupId" in body) {
       if (!groupIds.includes(body.groupId)) return NextResponse.json({ error: "Not found." }, { status: 404 });

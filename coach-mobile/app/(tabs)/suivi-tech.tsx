@@ -7,6 +7,7 @@ import {
   AqaButton,
   AqaChips,
   AqaEmpty,
+  AqaScopeLine,
   AqaScreen,
   AqaSearch,
   AqaStrokeLanes,
@@ -22,14 +23,14 @@ import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
 export default function SuiviTechHubScreen() {
   const router = useRouter();
-  const { bootstrap, isRefreshing, refreshWorkspace, locale, t } =
+  const { shown, isRefreshing, refreshWorkspace, locale, t } =
     useCoachStore();
 
   const [selectedStage, setSelectedStage] = useState<string>("ALL");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const swimmers = bootstrap?.swimmers ?? [];
+  const swimmers = shown.swimmers;
 
   const stageCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: swimmers.length };
@@ -137,6 +138,7 @@ export default function SuiviTechHubScreen() {
         title={t("nav.suivi")}
         subtitle={t("suivi.count", { shown: filteredSwimmers.length, total: swimmers.length })}
       />
+      <AqaScopeLine />
       {/* Virtualized: only the rows on screen are rendered, so a club-wide roster scrolls smoothly. */}
       <FlatList
         data={filteredSwimmers}

@@ -5,9 +5,8 @@ const { db, rateLimit, push } = vi.hoisted(() => ({
   db: {
     memberAccountLink: { findMany: vi.fn() },
     swimGroup: { findMany: vi.fn() },
-    swimGroupStaff: { findMany: vi.fn(), count: vi.fn() },
     swimMember: { findMany: vi.fn() },
-    coach: { findMany: vi.fn() },
+    coach: { findMany: vi.fn(), findFirst: vi.fn() },
     chatThread: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     chatMessage: { findMany: vi.fn(), create: vi.fn(), findUnique: vi.fn() },
     chatReadMarker: { upsert: vi.fn() },
@@ -53,9 +52,7 @@ beforeEach(() => {
   delete process.env.MEMBER_CHAT_COACH_THREADS;
   rateLimit.mockResolvedValue({ limited: false });
   db.memberAccountLink.findMany.mockResolvedValue([linaLink]);
-  db.swimGroup.findMany.mockResolvedValue([{ id: "grp_a", name: "Kids Dauphins" }]);
-  db.swimGroupStaff.findMany.mockResolvedValue([{ groupId: "grp_a", coach: { id: "coach_1", name: "Amine Haddad" } }]);
-  db.swimGroupStaff.count.mockResolvedValue(1);
+  db.swimGroup.findMany.mockResolvedValue([{ id: "grp_a", name: "Kids Dauphins", coachName: "Riyad", staff: [{ coachId: "coach_1" }] }]);
   db.chatThread.findMany.mockResolvedValue([]);
   db.chatThread.findUnique.mockResolvedValue(groupThread);
   db.chatThread.upsert.mockResolvedValue({ id: "thr_new" });
@@ -75,16 +72,35 @@ describe("GET /api/members/chat/threads", () => {
     expect((await listThreads(req("/api/members/chat/threads", "GET", undefined, false))).status).toBe(401);
   });
 
-  it("lists the group thread, and family-coach threads only when the setting is on", async () => {
+  const coaches = [
+    { id: "coach_1", name: "Amine Haddad" },
+    { id: "coach_2", name: "Riyad" },
+    { id: "coach_3", name: "Hani" },
+  ];
+
+  it("lists the group thread and one thread per coach, staff row or name only, unless the setting is off", async () => {
+    db.coach.findMany.mockResolvedValue(coaches);
     let body = await (await listThreads(req("/api/members/chat/threads"))).json();
     expect(chatThreadsResponseSchema.safeParse(body).success).toBe(true);
-    expect(body.threads.map((t: { key: string }) => t.key)).toEqual(["group:grp_a"]);
-    expect(db.swimGroupStaff.findMany).not.toHaveBeenCalled();
-
-    process.env.MEMBER_CHAT_COACH_THREADS = "on";
-    body = await (await listThreads(req("/api/members/chat/threads"))).json();
-    expect(body.threads.map((t: { key: string }) => t.key)).toEqual(["group:grp_a", "direct:mem_lina:coach_1"]);
+    expect(body.threads.map((t: { key: string }) => t.key)).toEqual([
+      "group:grp_a",
+      "direct:mem_lina:coach_1",
+      "direct:mem_lina:coach_2",
+    ]);
     expect(body.threads[1]).toMatchObject({ title: "Amine Haddad", swimmerFirstName: "Lina", threadId: null });
+
+    process.env.MEMBER_CHAT_COACH_THREADS = "off";
+    body = await (await listThreads(req("/api/members/chat/threads"))).json();
+    expect(body.threads.map((t: { key: string }) => t.key)).toEqual(["group:grp_a"]);
+  });
+
+  it("shows the message of a coach who wrote first without coaching the group", async () => {
+    db.coach.findMany.mockResolvedValue(coaches);
+    db.chatThread.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "thr_d", kind: "direct", groupId: null, memberId: "mem_lina", coachId: "coach_3", isLocked: false, lastMessageAt: new Date("2026-11-27T18:00:00Z"), reads: [] },
+    ]);
+    const body = await (await listThreads(req("/api/members/chat/threads"))).json();
+    expect(body.threads[0]).toMatchObject({ threadId: "thr_d", title: "Hani", unread: true });
   });
 
   it("marks a thread unread when a message came after the last read", async () => {
@@ -113,13 +129,19 @@ describe("POST /api/members/chat/threads/open", () => {
     expect(other.status).toBe(404);
   });
 
-  it("opens a family-coach thread only with the setting on and a coach of the swimmer's group", async () => {
+  it("opens a family-coach thread only with a coach of the swimmer's group, and not when the setting is off", async () => {
     const body = { swimmerId: "mem_lina", coachId: "coach_1" };
-    expect((await openThread(req("/api/members/chat/threads/open", "POST", body))).status).toBe(404);
-    process.env.MEMBER_CHAT_COACH_THREADS = "on";
-    db.swimGroupStaff.count.mockResolvedValueOnce(0);
-    expect((await openThread(req("/api/members/chat/threads/open", "POST", body))).status).toBe(404);
-    expect((await openThread(req("/api/members/chat/threads/open", "POST", body))).status).toBe(200);
+    const open = async () => (await openThread(req("/api/members/chat/threads/open", "POST", body))).status;
+    db.coach.findFirst.mockResolvedValue({ id: "coach_1", name: "Amine Haddad" });
+    expect(await open()).toBe(200);
+    db.coach.findFirst.mockResolvedValueOnce({ id: "coach_2", name: "Riyad" });
+    expect(await open()).toBe(200);
+    db.coach.findFirst.mockResolvedValueOnce({ id: "coach_3", name: "Hani" });
+    expect(await open()).toBe(404);
+    db.coach.findFirst.mockResolvedValueOnce(null);
+    expect(await open()).toBe(404);
+    process.env.MEMBER_CHAT_COACH_THREADS = "off";
+    expect(await open()).toBe(404);
   });
 });
 

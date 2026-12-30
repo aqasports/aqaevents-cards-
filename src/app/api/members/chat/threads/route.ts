@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { extractFirstName } from "@/lib/swim-groups";
+import { matchGroupCoaches } from "@/lib/coach-rbac";
 import {
   chatThreadSelect,
   coachThreadsEnabled,
@@ -24,6 +25,7 @@ function isUnread(lastMessageAt: Date | null, reads: Array<{ lastReadAt: Date }>
  * The threads this family can use: the team thread of each group of its swimmers and, when enabled,
  * one thread per swimmer and coach. Threads not opened yet come with threadId null.
  * Two round trips: the account's swimmers, then groups, threads, coaches and read markers in parallel.
+ * A coach who wrote first is listed too, even when they do not coach the swimmer's group (head coach).
  */
 export async function GET(request: NextRequest) {
   const auth = requireMemberAuth(request);
@@ -45,17 +47,26 @@ export async function GET(request: NextRequest) {
       reads: { where: { accountId: auth.accountId }, select: { lastReadAt: true } },
     };
 
-    const [groups, groupThreads, staff, directThreads] = await Promise.all([
+    const [groups, groupThreads, coaches, directThreads] = await Promise.all([
       groupIds.length > 0
-        ? prisma.swimGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })
+        ? prisma.swimGroup.findMany({
+            where: { id: { in: groupIds } },
+            select: {
+              id: true,
+              name: true,
+              coachName: true,
+              staff: { where: { endsOn: null }, select: { coachId: true } },
+            },
+          })
         : Promise.resolve([]),
       groupIds.length > 0
         ? prisma.chatThread.findMany({ where: { kind: "group", groupId: { in: groupIds } }, select: threadSelect })
         : Promise.resolve([]),
-      coachOn && groupIds.length > 0
-        ? prisma.swimGroupStaff.findMany({
-            where: { groupId: { in: groupIds }, endsOn: null, coach: { active: true } },
-            select: { groupId: true, coach: { select: { id: true, name: true } } },
+      coachOn
+        ? prisma.coach.findMany({
+            where: { active: true },
+            orderBy: { name: "asc" },
+            select: { id: true, name: true },
           })
         : Promise.resolve([]),
       coachOn
@@ -90,22 +101,23 @@ export async function GET(request: NextRequest) {
 
     if (coachOn) {
       const directByPair = new Map(directThreads.map((t) => [`${t.memberId}:${t.coachId}`, t]));
+      const coachesByGroup = new Map(groups.map((g) => [g.id, matchGroupCoaches(g, coaches)]));
       for (const swimmer of swimmers) {
-        const ids = swimmerGroupIds(swimmer);
-        const seen = new Set<string>();
-        for (const row of staff) {
-          if (!ids.includes(row.groupId) || seen.has(row.coach.id)) continue;
-          seen.add(row.coach.id);
-          const thread = directByPair.get(`${swimmer.memberId}:${row.coach.id}`);
+        const mine = new Set(
+          swimmerGroupIds(swimmer).flatMap((gid) => (coachesByGroup.get(gid) ?? []).map((c) => c.id))
+        );
+        for (const coach of coaches) {
+          const thread = directByPair.get(`${swimmer.memberId}:${coach.id}`);
+          if (!mine.has(coach.id) && !thread?.lastMessageAt) continue;
           threads.push({
-            key: `direct:${swimmer.memberId}:${row.coach.id}`,
+            key: `direct:${swimmer.memberId}:${coach.id}`,
             threadId: thread?.id ?? null,
             kind: "direct",
-            title: row.coach.name,
+            title: coach.name,
             swimmerId: swimmer.memberId,
             swimmerFirstName: extractFirstName(swimmer.fullName),
             groupId: null,
-            coachId: row.coach.id,
+            coachId: coach.id,
             isLocked: false,
             lastMessageAt: thread?.lastMessageAt?.toISOString() ?? null,
             unread: thread ? isUnread(thread.lastMessageAt, thread.reads) : false,

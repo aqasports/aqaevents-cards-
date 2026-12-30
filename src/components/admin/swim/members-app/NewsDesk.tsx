@@ -17,6 +17,8 @@ interface NewsPostRow {
   publishedAt: string | null;
   notifiedAt: string | null;
   updatedAt: string;
+  /** The coach who wrote it in the coach app; null for staff posts. */
+  authorName?: string | null;
 }
 
 interface GroupRef {
@@ -398,6 +400,7 @@ export function NewsDesk() {
                   {post.title}
                 </p>
                 <p className="text-[11px] text-slate-400">
+                  {post.authorName ? `Coach ${post.authorName} - ` : ""}
                   {audienceLabel(post)} - {post.status === "published" ? `published ${formatDate(post.publishedAt)}` : `updated ${formatDate(post.updatedAt)}`}
                   {post.notifiedAt ? " - notified" : ""}
                 </p>

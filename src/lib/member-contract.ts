@@ -307,7 +307,7 @@ export const memberGroupsResponseSchema = z.object({
 export type MemberGroupsResponse = z.infer<typeof memberGroupsResponseSchema>;
 
 // ---------------------------------------------------------------------------
-// News (written by staff in the ERP, plain text)
+// News (written by staff in the ERP or by coaches, plain text)
 // ---------------------------------------------------------------------------
 
 export const memberNewsPostSchema = z.object({
@@ -319,6 +319,8 @@ export const memberNewsPostSchema = z.object({
   imageUrl: z.string().nullable(),
   pinned: z.boolean(),
   publishedAt: z.string(),
+  /** The coach who wrote it; null for AQA. */
+  authorName: z.string().nullable().optional(),
 });
 export type MemberNewsPost = z.infer<typeof memberNewsPostSchema>;
 

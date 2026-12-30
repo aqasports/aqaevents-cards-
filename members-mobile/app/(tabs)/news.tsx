@@ -31,7 +31,12 @@ export default function NewsScreen() {
 
   const renderPost = (post: MemberNewsPost) => {
     const text = newsText(post, locale);
-    const date = t("news.published_on", { date: formatDate(post.publishedAt) });
+    const date = [
+      post.authorName ? t("news.by_coach", { name: post.authorName }) : null,
+      t("news.published_on", { date: formatDate(post.publishedAt) }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const a11y = {
       onPress: () => router.push(`/news/${post.id}`),
       accessibilityLabel: `${post.pinned ? `${t("news.pinned")}, ` : ""}${text.title}, ${date}`,

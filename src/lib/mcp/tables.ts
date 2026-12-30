@@ -61,8 +61,8 @@ export const TABLES: Record<string, { about: string; fields: string[] }> = {
     fields: ["id", "memberId", "sessionDate", "status", "markedAt"],
   },
   swimNewsPost: {
-    about: "News of the members app. status: draft, published, archived. audience: all, category or group, named in audienceValue.",
-    fields: ["id", "title", "body", "titleAr", "bodyAr", "imageUrl", "audience", "audienceValue", "status", "pinned", "publishedAt", "notifiedAt", "createdAt", "updatedAt"],
+    about: "News of the members app. status: draft, published, archived. audience: all, category or group, named in audienceValue. authorCoachId is set when a coach wrote it.",
+    fields: ["id", "title", "body", "titleAr", "bodyAr", "imageUrl", "audience", "audienceValue", "status", "pinned", "publishedAt", "notifiedAt", "authorCoachId", "createdAt", "updatedAt"],
   },
   swimEquipmentSale: {
     about: "Swim gear sales, raw rows. Reserved, unpaid and canceled orders are in here too, so never add these up as income: use finance_report.",

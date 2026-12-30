@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { chatOpenRequestSchema } from "@/lib/member-contract";
+import { matchGroupCoaches } from "@/lib/coach-rbac";
 import { coachThreadsEnabled, loadAccountSwimmers, swimmerGroupIds } from "@/lib/member-chat";
 import { memberError, memberJson, readJsonBody, requireMemberAuth } from "@/lib/member-auth";
 
@@ -34,15 +35,17 @@ export async function POST(request: NextRequest) {
     const swimmer = swimmers.find((s) => s.memberId === body.swimmerId);
     if (!swimmer) return memberError("NOT_FOUND", 404);
     // Only a coach who currently coaches one of this swimmer's groups.
-    const coaching = await prisma.swimGroupStaff.count({
-      where: {
-        coachId: body.coachId,
-        groupId: { in: swimmerGroupIds(swimmer) },
-        endsOn: null,
-        coach: { active: true },
-      },
-    });
-    if (coaching === 0) return memberError("NOT_FOUND", 404);
+    const [groups, coach] = await Promise.all([
+      prisma.swimGroup.findMany({
+        where: { id: { in: swimmerGroupIds(swimmer) } },
+        select: { coachName: true, staff: { where: { endsOn: null }, select: { coachId: true } } },
+      }),
+      prisma.coach.findFirst({
+        where: { id: body.coachId, active: true },
+        select: { id: true, name: true },
+      }),
+    ]);
+    if (!coach || !groups.some((g) => matchGroupCoaches(g, [coach]).length > 0)) return memberError("NOT_FOUND", 404);
 
     const thread = await prisma.chatThread.upsert({
       where: { memberId_coachId: { memberId: swimmer.memberId, coachId: body.coachId } },

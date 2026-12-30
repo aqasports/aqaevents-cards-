@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
       prisma.swimNewsPost.findMany({
         where: { status: "published" },
         orderBy: { publishedAt: "desc" },
-        take: 30,
+        take: 200,
         select: { audience: true, audienceValue: true, publishedAt: true },
       }),
       // Chat dot: group threads (narrowed below to the swimmers' groups, second ones included, which

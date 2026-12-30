@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
-import { chatThreadSelect, coachThreadsEnabled, loadCoachGroupIds } from "@/lib/member-chat";
+import { resolveCoachGroupIds } from "@/lib/coach-rbac";
+import { chatThreadSelect, coachThreadsEnabled } from "@/lib/member-chat";
 import type { ChatThreadSummary } from "@/lib/member-contract";
 
 export const dynamic = "force-dynamic";
@@ -15,11 +16,11 @@ function isUnread(lastMessageAt: Date | null, reads: Array<{ lastReadAt: Date }>
 
 /** The coach's threads: the team thread of each group they coach now, and their family threads. */
 export async function GET(req: NextRequest) {
-  const { error, coach } = await requireCoachSession(req);
+  const { error, coach, role } = await requireCoachSession(req);
   if (error || !coach) return error;
 
   try {
-    const groupIds = await loadCoachGroupIds(coach.id);
+    const groupIds = await resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name });
     const threadSelect = {
       ...chatThreadSelect,
       lastMessageAt: true,

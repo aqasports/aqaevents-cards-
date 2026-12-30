@@ -28,15 +28,18 @@ export async function GET() {
   if (error || !session) return error;
 
   try {
-    const [posts, groups] = await Promise.all([
+    const [posts, groups, coaches] = await Promise.all([
       prisma.swimNewsPost.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
       prisma.swimGroup.findMany({
         where: { active: true },
         orderBy: { name: "asc" },
         select: { id: true, name: true, category: true },
       }),
+      prisma.coach.findMany({ select: { id: true, name: true } }),
     ]);
-    return NextResponse.json({ posts, groups }, { headers: NO_STORE });
+    const coachName = new Map(coaches.map((c) => [c.id, c.name]));
+    const signed = posts.map((p) => ({ ...p, authorName: coachName.get(p.authorCoachId ?? "") ?? null }));
+    return NextResponse.json({ posts: signed, groups }, { headers: NO_STORE });
   } catch (err) {
     logger.error("[admin/news] GET failed:", err);
     return fail("Failed to load news", 500);

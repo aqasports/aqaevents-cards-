@@ -11,6 +11,7 @@ const { db, adminSession, audit, push } = vi.hoisted(() => ({
       deleteMany: vi.fn(),
     },
     swimGroup: { findMany: vi.fn() },
+    coach: { findMany: vi.fn(async () => []) },
   },
   adminSession: vi.fn(),
   audit: vi.fn(),

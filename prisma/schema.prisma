@@ -1104,7 +1104,7 @@ model SwimGroupChangeRequest {
   @@index([memberId, createdAt])
 }
 
-// AQA news for the members app, written by staff in the ERP (Swim > Actualites).
+// AQA news for the members app, written by staff in the ERP (Swim > Actualites) or by a coach in the coach app.
 // French text required, Arabic version optional. Plain text only, no HTML.
 model SwimNewsPost {
   id            String    @id @default(cuid())
@@ -1120,6 +1120,7 @@ model SwimNewsPost {
   publishedAt   DateTime?
   notifiedAt    DateTime? // push sent once, at the first publication
   authorAdminId String?
+  authorCoachId String?   // set when a coach wrote it in the coach app
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

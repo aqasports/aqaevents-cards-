@@ -6,6 +6,7 @@ const { db } = vi.hoisted(() => ({
     memberAccountLink: { findMany: vi.fn() },
     memberAccount: { findUnique: vi.fn() },
     swimNewsPost: { findMany: vi.fn() },
+    coach: { findMany: vi.fn(async () => [{ id: "coach_1", name: "Amine Haddad" }]) },
     chatThread: { findMany: vi.fn() },
   },
 }));
@@ -46,7 +47,7 @@ beforeEach(() => {
   db.memberAccountLink.findMany.mockResolvedValue([{ member: child }]);
   db.chatThread.findMany.mockResolvedValue([]);
   db.swimNewsPost.findMany.mockResolvedValue([
-    post("all"),
+    post("all", { authorCoachId: "coach_1" }),
     post("kids", { audience: "category", audienceValue: "enfants", publishedAt: new Date("2026-11-25T10:00:00Z") }),
     post("men", { audience: "category", audienceValue: "homme" }),
     post("othergroup", { audience: "group", audienceValue: "grp_z" }),
@@ -72,6 +73,8 @@ describe("GET /api/members/news", () => {
     const res = await getNews(get("/api/members/news"));
     const body = await res.json();
     expect(memberNewsResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.posts.find((p: { id: string }) => p.id === "all").authorName).toBe("Amine Haddad");
+    expect(body.posts.find((p: { id: string }) => p.id === "kids").authorName).toBeNull();
     expect(body.posts.map((p: { id: string }) => p.id)).toEqual(["kids", "all"]);
     expect(JSON.stringify(body)).not.toContain("DEBT");
   });

@@ -250,7 +250,7 @@ describe("AQA Coach API Endpoints", () => {
       const where = (prisma.chatThread.findMany as any).mock.calls[0][0].where;
       expect(where.OR[0]).toEqual({
         kind: "group",
-        group: { staff: { some: { coachId: "coach_1", endsOn: null } } },
+        groupId: { in: expect.any(Array) },
       });
     });
 

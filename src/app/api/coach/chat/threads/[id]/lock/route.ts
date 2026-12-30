@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
+import { resolveCoachGroupIds } from "@/lib/coach-rbac";
 import { logAdminAction } from "@/lib/audit";
-import { loadCoachGroupIds } from "@/lib/member-chat";
 import { chatLockRequestSchema } from "@/lib/chat-contract";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { error, coach } = await requireCoachSession(req);
+  const { error, coach, role } = await requireCoachSession(req);
   if (error || !coach) return error;
   const { id } = await params;
 
@@ -23,7 +23,7 @@ export async function POST(
   try {
     const [thread, groupIds] = await Promise.all([
       prisma.chatThread.findUnique({ where: { id }, select: { id: true, kind: true, groupId: true } }),
-      loadCoachGroupIds(coach.id),
+      resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name }),
     ]);
     if (!thread || thread.kind !== "group" || !thread.groupId || !groupIds.includes(thread.groupId)) {
       return NextResponse.json({ error: "Not found." }, { status: 404 });

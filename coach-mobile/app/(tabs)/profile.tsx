@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useRouter } from "expo-router";
 import Constants from "expo-constants";
 import {
@@ -51,6 +51,64 @@ function Toggle({
         trackColor={{ true: C.primary, false: C.borderStrong }}
       />
     </AqaRow>
+  );
+}
+
+function CheckRow({ title, sub, checked, onPress }: { title: string; sub?: string; checked: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      android_ripple={{ color: C.rippleLight }}
+      accessibilityRole="checkbox"
+      accessibilityLabel={sub ? `${title}, ${sub}` : title}
+      accessibilityState={{ checked }}
+      style={({ pressed }) => [styles.check, pressed && { opacity: 0.7 }]}
+    >
+      <Icon name={checked ? "checkbox" : "square-outline"} size={AqaTokens.icon.lg} color={checked ? C.primary : C.textMuted} />
+      <Txt v="strong" style={styles.flex}>
+        {title}
+      </Txt>
+      {sub ? (
+        <Txt v="meta" color={C.textMuted}>
+          {sub}
+        </Txt>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** Head coach: which coaches' groups the tabs list. */
+function GroupScopeSection() {
+  const { user, bootstrap, groupScope, chooseGroups, t } = useCoachStore();
+  if (!user || !bootstrap) return null;
+  const count = (coachId: string) => bootstrap.groups.filter((g) => g.coachIds?.includes(coachId)).length;
+  const label = (n: number) => (n === 1 ? t("scope.count_one") : t("scope.count", { count: n }));
+  const others = bootstrap.allCoaches.filter(
+    (c) => c.id !== user.coachId && (count(c.id) > 0 || groupScope?.includes(c.id))
+  );
+  return (
+    <>
+      <AqaSection title={t("scope.title")}>
+        <Txt v="meta" color={C.textMuted}>
+          {t("scope.hint")}
+        </Txt>
+      </AqaSection>
+      <CheckRow
+        title={t("scope.all")}
+        sub={label(bootstrap.groups.length)}
+        checked={!groupScope}
+        onPress={() => void chooseGroups(null)}
+      />
+      {[{ id: user.coachId, name: t("scope.mine") }, ...others].map((c) => (
+        <CheckRow
+          key={c.id}
+          title={c.name}
+          sub={label(count(c.id))}
+          checked={Boolean(groupScope?.includes(c.id))}
+          onPress={() => void chooseGroups(c.id)}
+        />
+      ))}
+    </>
   );
 }
 
@@ -118,6 +176,21 @@ export default function ProfileScreen() {
           </Txt>
           <LanguageSwitch />
         </AqaRow>
+        {user && !user.isAssistant ? (
+          <AqaRow
+            onPress={() => router.push("/posts")}
+            accessibilityLabel={t("posts.title")}
+            accessibilityHint={t("posts.sub")}
+          >
+            <View style={styles.flex}>
+              <Txt v="strong">{t("posts.title")}</Txt>
+              <Txt v="meta" color={C.textMuted}>
+                {t("posts.sub")}
+              </Txt>
+            </View>
+            <ForwardIcon />
+          </AqaRow>
+        ) : null}
         <AqaRow
           onPress={() => router.push("/teaching-support")}
           accessibilityLabel={t("profile.support_title")}
@@ -131,6 +204,8 @@ export default function ProfileScreen() {
           </View>
           <ForwardIcon />
         </AqaRow>
+
+        {user?.isHeadCoach ? <GroupScopeSection /> : null}
 
         <AqaSection title={t("profile.outbox_title")}>
           <View style={styles.line}>
@@ -215,6 +290,15 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   line: { flexDirection: "row", alignItems: "center", gap: 8 },
+  check: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: AqaTokens.spacing.sm,
+    minHeight: 56,
+    paddingHorizontal: AqaTokens.spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
   identity: { gap: 4, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
   topLine: { borderTopWidth: 1, borderTopColor: C.border },
   rejected: { backgroundColor: C.dangerSoft, borderRadius: AqaTokens.radii.sm, padding: 12 },

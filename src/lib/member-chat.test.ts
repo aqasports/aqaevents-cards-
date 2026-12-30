@@ -66,12 +66,12 @@ describe("familySwimmerForThread", () => {
     expect(familySwimmerForThread({ kind: "group", groupId: "grp_z", memberId: null }, [lina, adam])).toBeNull();
   });
 
-  it("keeps family-coach threads closed until the setting is on", () => {
+  it("opens a family-coach thread to that family only, unless the setting is off", () => {
     const thread = { kind: "direct", groupId: null, memberId: "mem_lina" };
-    expect(familySwimmerForThread(thread, [lina])).toBeNull();
-    process.env.MEMBER_CHAT_COACH_THREADS = "on";
     expect(familySwimmerForThread(thread, [lina])?.memberId).toBe("mem_lina");
     expect(familySwimmerForThread(thread, [adam])).toBeNull();
+    process.env.MEMBER_CHAT_COACH_THREADS = "off";
+    expect(familySwimmerForThread(thread, [lina])).toBeNull();
   });
 
   it("uses the swimmer chosen by the family when several qualify", () => {

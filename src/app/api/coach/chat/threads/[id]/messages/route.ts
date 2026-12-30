@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { requireCoachSession } from "@/lib/coach-auth";
+import { resolveCoachGroupIds } from "@/lib/coach-rbac";
 import { checkAndIncrement } from "@/lib/rate-limit";
 import { chatSendRequestSchema } from "@/lib/member-contract";
 import {
@@ -9,7 +10,6 @@ import {
   chatThreadSelect,
   coachCanUseThread,
   coachThreadsEnabled,
-  loadCoachGroupIds,
   loadSenderDirectory,
   loadThreadMessages,
   markThreadRead,
@@ -24,7 +24,12 @@ export const dynamic = "force-dynamic";
 const threadWithNames = {
   ...chatThreadSelect,
   group: { select: { name: true } },
-  member: { select: { fullName: true } },
+  member: {
+    select: {
+      fullName: true,
+      _count: { select: { appAccountLinks: { where: { account: { loginEnabled: true } } } } },
+    },
+  },
 } as const;
 
 type ThreadWithNames = {
@@ -43,7 +48,7 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { error, coach } = await requireCoachSession(req);
+  const { error, coach, role } = await requireCoachSession(req);
   if (error || !coach) return error;
   const { id } = await params;
   const after = parseAfter(req.nextUrl.searchParams.get("after"));
@@ -51,7 +56,7 @@ export async function GET(
   try {
     const [thread, groupIds] = await Promise.all([
       prisma.chatThread.findUnique({ where: { id }, select: threadWithNames }),
-      loadCoachGroupIds(coach.id),
+      resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name }),
     ]);
     if (!thread || !canUse(thread, coach.id, groupIds)) {
       return NextResponse.json({ error: "Not found." }, { status: 404 });
@@ -67,6 +72,7 @@ export async function GET(
       title: thread.kind === "group" ? thread.group?.name ?? "" : thread.member?.fullName ?? "",
       isLocked: thread.isLocked,
       canWrite: true,
+      ...(thread.kind === "direct" ? { familyLinked: (thread.member?._count.appAccountLinks ?? 0) > 0 } : {}),
       messages: rows.map((row) => toChatMessage(row, { kind: "coach", coachId: coach.id }, dir)),
     });
   } catch (err) {
@@ -80,7 +86,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { error, coach } = await requireCoachSession(req);
+  const { error, coach, role } = await requireCoachSession(req);
   if (error || !coach) return error;
   const { id } = await params;
 
@@ -93,7 +99,7 @@ export async function POST(
   try {
     const [thread, groupIds] = await Promise.all([
       prisma.chatThread.findUnique({ where: { id }, select: threadWithNames }),
-      loadCoachGroupIds(coach.id),
+      resolveCoachGroupIds({ coachId: coach.id, role, coachName: coach.name }),
     ]);
     if (!thread || !canUse(thread, coach.id, groupIds)) {
       return NextResponse.json({ error: "Not found." }, { status: 404 });

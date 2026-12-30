@@ -280,6 +280,9 @@ export default function CoachConversationScreen() {
         }
       />
       {meta?.isLocked ? <AqaNotice icon="lock-closed" tone="warning" text={t("messages.locked_banner")} /> : null}
+      {meta?.familyLinked === false ? (
+        <AqaNotice icon="information-circle-outline" tone="warning" text={t("messages.no_family")} />
+      ) : null}
       {error ? <AqaNotice icon="alert-circle-outline" tone="danger" text={error} /> : null}
       {loading && messages.length === 0 ? (
         <AqaLoading />

@@ -8,6 +8,9 @@ import {
   coachPushTokenRequestSchema,
   normalizeBootstrapPayload,
   normalizeCoachUser,
+  coachPostRequestSchema,
+  coachPostSchema,
+  coachPostsResponseSchema,
   chatLockRequestSchema,
   chatLockResponseSchema,
   chatMessagesResponseSchema,
@@ -25,6 +28,8 @@ import {
   type CoachChatOpenRequest,
   type CoachBootstrapPayload,
   type CoachLoginRequest,
+  type CoachPost,
+  type CoachPostRequest,
   type CoachUserProfile,
   type SubmitAttendanceRequest,
   type SubmitReviewRequest,
@@ -365,6 +370,28 @@ export class CoachApiClient {
     });
   }
 
+  /** The coach's own posts now shown in the members app. */
+  async getPosts(): Promise<CoachPost[]> {
+    const parsed = coachPostsResponseSchema.safeParse(await this.request("/api/coach/posts"));
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data.posts;
+  }
+
+  /** Publishes at once. Pressing Publish again after a lost answer sends the same id: one post only. */
+  async publishPost(input: Omit<CoachPostRequest, "id">): Promise<CoachPost> {
+    const path = "/api/coach/posts";
+    const body = coachPostRequestSchema.parse({ ...input, id: this.mutationId(path, "post", input) });
+    const raw = await this.request<{ post?: unknown }>(path, { method: "POST", body });
+    this.unconfirmed.delete(path);
+    const parsed = coachPostSchema.safeParse(raw.post);
+    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
+    return parsed.data;
+  }
+
+  async removePost(postId: string): Promise<void> {
+    await this.request(`/api/coach/posts/${encodeURIComponent(postId)}/archive`, { method: "POST" });
+  }
+
   /**
    * Submits session attendance. Only true network errors queue to the offline outbox;
    * server validation or permission errors (400/403) are thrown immediately so the coach sees them.
@@ -399,8 +426,8 @@ export class CoachApiClient {
    * Pressing Save again after a server error sends the same id, so that a save the server had in fact
    * stored is not counted twice. A changed form, or a later one, gets a new id.
    */
-  private mutationId(path: string, prefix: string, input: { clientMutationId?: string | null }): string {
-    if (input.clientMutationId) return input.clientMutationId;
+  private mutationId(path: string, prefix: string, input: { clientMutationId?: string | null } | object): string {
+    if ("clientMutationId" in input && input.clientMutationId) return input.clientMutationId;
     const content = JSON.stringify(input);
     const last = this.unconfirmed.get(path);
     const isRetry = last?.content === content && Date.now() - last.at < RETRY_WINDOW_MS;

@@ -17,6 +17,18 @@ function isCoachNameMatch(groupCoachName: string | null | undefined, coachName: 
   return g === c || c.startsWith(g) || g.startsWith(c);
 }
 
+/**
+ * Current coaches of a group: staff without an end date, or the coach named on the group.
+ * Most groups only have the name, so reading the staff rows alone leaves them without a coach.
+ */
+export function matchGroupCoaches<C extends { id: string; name: string }>(
+  group: { coachName: string | null; staff: Array<{ coachId: string }> },
+  coaches: C[]
+): C[] {
+  const staffIds = new Set(group.staff.map((s) => s.coachId));
+  return coaches.filter((c) => staffIds.has(c.id) || isCoachNameMatch(group.coachName, c.name));
+}
+
 /** A coach who covered a group keeps access for a week, to finish its evaluations, then loses it. */
 const COVERED_GROUP_ACCESS_MS = 7 * 24 * 60 * 60 * 1000;
 

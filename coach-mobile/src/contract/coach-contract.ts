@@ -149,6 +149,29 @@ export const replacementRespondSchema = z.object({
 });
 export type ReplacementRespondRequest = z.infer<typeof replacementRespondSchema>;
 
+/** A post for the members app: one group, or every family (groupId null, head coach only). Plain text. */
+export const coachPostRequestSchema = z.object({
+  /** Made by the phone: publishing the same post twice stores it once. */
+  id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  title: z.string().trim().min(1).max(120),
+  body: z.string().trim().min(1).max(4000),
+  groupId: z.string().min(1).max(64).nullable(),
+});
+export type CoachPostRequest = z.infer<typeof coachPostRequestSchema>;
+
+export const coachPostSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  audience: z.string(),
+  /** Group name, or category key when AQA changed the audience in the ERP; null for every family. */
+  audienceName: z.string().nullable(),
+  publishedAt: z.string(),
+});
+export type CoachPost = z.infer<typeof coachPostSchema>;
+
+export const coachPostsResponseSchema = z.object({ posts: z.array(coachPostSchema) });
+
 export const canonicalMutationTypeSchema = z.enum(["ATTENDANCE_BATCH", "TECH_REVIEW"]);
 export type CanonicalMutationType = z.infer<typeof canonicalMutationTypeSchema>;
 

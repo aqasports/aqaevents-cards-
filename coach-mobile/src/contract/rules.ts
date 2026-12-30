@@ -89,3 +89,81 @@ export function changedBars(now: Bars, loaded: Bars | undefined): Partial<Bars> 
     Object.entries(now).filter(([key, value]) => value !== loaded[key as keyof Bars])
   ) as Partial<Bars>;
 }
+
+interface TimedSession {
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  isCompleted: boolean;
+  isCancelled: boolean;
+}
+
+/**
+ * The session the coach needs now, by the phone's own date and time: the one running (live), else the
+ * next one of the week. Closed and cancelled sessions are skipped. When several run or start together,
+ * the coach's own comes first.
+ */
+export function findCurrentSession<T extends TimedSession>(
+  sessions: T[],
+  now: Date,
+  isMine: (session: T) => boolean
+): { session: T; live: boolean } | null {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const start = (s: T) => s.startTime.padStart(5, "0");
+  // A session that ends after midnight runs until the end of the day.
+  const end = (s: T) => (s.endTime.padStart(5, "0") > start(s) ? s.endTime.padStart(5, "0") : "24:00");
+  const mineFirst = (a: T, b: T) => Number(isMine(b)) - Number(isMine(a));
+
+  const open = sessions.filter((s) => !s.isCompleted && !s.isCancelled);
+  const live = open
+    .filter((s) => s.sessionDate === today && start(s) <= clock && clock < end(s))
+    .sort((a, b) => mineFirst(a, b) || start(b).localeCompare(start(a)));
+  if (live[0]) return { session: live[0], live: true };
+
+  const at = (s: T) => `${s.sessionDate} ${start(s)}`;
+  const upcoming = open
+    .filter((s) => at(s) > `${today} ${clock}`)
+    .sort((a, b) => at(a).localeCompare(at(b)) || mineFirst(a, b));
+  return upcoming[0] ? { session: upcoming[0], live: false } : null;
+}
+
+/** Coaches whose groups the head coach wants to see; null shows every group. */
+export type GroupScope = string[] | null;
+
+/** Ticking the last coach off shows every group again: an empty app would look broken. */
+export function toggleGroupScope(scope: GroupScope, coachId: string): GroupScope {
+  if (!scope) return [coachId];
+  const next = scope.includes(coachId) ? scope.filter((id) => id !== coachId) : [...scope, coachId];
+  return next.length > 0 ? next : null;
+}
+
+/** Forgets chosen coaches who left the club; with nobody left, every group shows again. */
+export function knownGroupScope(scope: GroupScope, coachIds: string[]): GroupScope {
+  const known = scope?.filter((id) => coachIds.includes(id)) ?? [];
+  return known.length > 0 ? known : null;
+}
+
+/**
+ * Groups, sessions and swimmers of the chosen coaches. A session the head coach runs in person always
+ * stays. Data saved by an older version has no coach ids: it is shown whole.
+ */
+export function applyGroupScope<
+  G extends { id: string; coachIds?: string[] },
+  S extends { groupId: string; actualCoachId?: string | null },
+  M extends { groupId?: string | null; groupIds?: string[] },
+>(
+  data: { groups: G[]; sessions: S[]; swimmers: M[] },
+  scope: GroupScope,
+  myId: string
+): { groups: G[]; sessions: S[]; swimmers: M[] } {
+  if (!scope) return data;
+  const groups = data.groups.filter((g) => !g.coachIds || g.coachIds.some((id) => scope.includes(id)));
+  const shown = new Set(groups.map((g) => g.id));
+  return {
+    groups,
+    sessions: data.sessions.filter((s) => shown.has(s.groupId) || s.actualCoachId === myId),
+    swimmers: data.swimmers.filter((m) => (m.groupIds ?? [m.groupId ?? ""]).some((id) => shown.has(id))),
+  };
+}

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireCoachSession } from "@/lib/coach-auth";
-import { resolveCoachGroupIds } from "@/lib/coach-rbac";
+import { matchGroupCoaches, resolveCoachGroupIds } from "@/lib/coach-rbac";
 import {
   ensureSessions,
   toMidnightUTC,
@@ -231,7 +231,7 @@ export async function GET(req: NextRequest) {
             })
           : Promise.resolve([] as Array<{ memberId: string; status: string; _count: { _all: number } }>),
         // Messages badge in the header (one query, never fails the bootstrap).
-        loadCoachChatUnread(coach.id),
+        loadCoachChatUnread(coach.id, groupIds),
         // Second groups are not in the database count.
         groupIds.length > 0
           ? prisma.swimMember.findMany({
@@ -383,6 +383,7 @@ export async function GET(req: NextRequest) {
         pool,
         status: s.status,
         cancelReason: s.cancelReason,
+        actualCoachId: s.actualCoachId,
         isMySession: s.actualCoachId === coach.id || role === "head_coach",
         isReplacement: Boolean(isCoveringForAnotherCoach),
         canEdit: canEditSession,
@@ -427,6 +428,7 @@ export async function GET(req: NextRequest) {
         swimmerCount: groupCountById.get(g.id) ?? 0,
         activeMembersCount: groupCountById.get(g.id) ?? 0,
         roleInGroup,
+        coachIds: matchGroupCoaches(g, allCoaches).map((c) => c.id),
         canEdit: role !== "assistant",
         staff: g.staff.map((s) => ({
           coachId: s.coach.id,
@@ -517,6 +519,7 @@ export async function GET(req: NextRequest) {
         category: m.category,
         level: latestRev?.recommendedLevel || m.level || "Starter",
         groupId: matchedCoachGroupId,
+        groupIds: assignedGroupIds,
         groupName: resolvedGroupName,
         gender: m.category === "femme" ? "female" : "male",
         formula: m.formula,

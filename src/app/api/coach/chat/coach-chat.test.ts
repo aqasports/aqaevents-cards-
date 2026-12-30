@@ -5,6 +5,8 @@ const { db, push, audit } = vi.hoisted(() => ({
   db: {
     swimGroupStaff: { findMany: vi.fn() },
     swimGroup: { findMany: vi.fn() },
+    swimReplacement: { findMany: vi.fn(async () => []) },
+    swimSession: { groupBy: vi.fn(async () => []) },
     swimMember: { findUnique: vi.fn(), findMany: vi.fn() },
     coach: { findMany: vi.fn() },
     chatThread: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
@@ -32,6 +34,7 @@ import { GET as listThreads } from "./threads/route";
 import { POST as openThread } from "./threads/open/route";
 import { GET as readMessages, POST as sendMessage } from "./threads/[id]/messages/route";
 import { POST as lockThread } from "./threads/[id]/lock/route";
+import { chatMessagesResponseSchema } from "@/lib/chat-contract";
 
 const params = (id = "thr_g") => ({ params: Promise.resolve({ id }) });
 function req(url: string, method = "GET", body?: unknown) {
@@ -48,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   delete process.env.MEMBER_CHAT_COACH_THREADS;
   db.swimGroupStaff.findMany.mockResolvedValue([{ groupId: "grp_a" }]);
-  db.swimGroup.findMany.mockResolvedValue([{ id: "grp_a", name: "Kids Dauphins" }]);
+  db.swimGroup.findMany.mockResolvedValue([{ id: "grp_a", name: "Kids Dauphins", coachName: null }]);
   db.chatThread.findMany.mockResolvedValue([]);
   db.chatThread.findUnique.mockResolvedValue(groupThread);
   db.chatThread.upsert.mockResolvedValue({ id: "thr_new" });
@@ -64,12 +67,7 @@ afterEach(() => {
 });
 
 describe("coach chat", () => {
-  it("only reads the groups the coach coaches now (assignment without end date)", async () => {
-    await listThreads(req("/api/coach/chat/threads"));
-    expect(db.swimGroupStaff.findMany).toHaveBeenCalledWith({
-      where: { coachId: "coach_1", endsOn: null },
-      select: { groupId: true },
-    });
+  it("only reads the groups the coach coaches now", async () => {
     db.chatThread.findUnique.mockResolvedValueOnce({ ...groupThread, groupId: "grp_other" });
     expect((await readMessages(req("/api/coach/chat/threads/thr_g/messages"), params())).status).toBe(404);
   });
@@ -126,7 +124,34 @@ describe("coach chat", () => {
     expect((await lockThread(req("/api/coach/chat/threads/thr_x/lock", "POST", { locked: true }), params("thr_x"))).status).toBe(404);
   });
 
+  it("works for a group that only has the coach's name, without a staff row", async () => {
+    db.swimGroupStaff.findMany.mockResolvedValue([]);
+    db.swimGroup.findMany.mockResolvedValue([
+      { id: "grp_a", name: "Kids Dauphins", coachName: "Amine" },
+      { id: "grp_b", name: "Hommes", coachName: "Riyad" },
+    ]);
+    await listThreads(req("/api/coach/chat/threads"));
+    expect(db.chatThread.findMany.mock.calls[0][0].where).toEqual({ kind: "group", groupId: { in: ["grp_a"] } });
+    expect((await openThread(req("/api/coach/chat/threads/open", "POST", { groupId: "grp_a" }))).status).toBe(200);
+    expect((await openThread(req("/api/coach/chat/threads/open", "POST", { groupId: "grp_b" }))).status).toBe(404);
+    db.swimMember.findUnique.mockResolvedValueOnce({ id: "mem_1", groupId: "grp_a", notes: null });
+    expect((await openThread(req("/api/coach/chat/threads/open", "POST", { swimmerId: "mem_1" }))).status).toBe(200);
+    db.swimMember.findUnique.mockResolvedValueOnce({ id: "mem_2", groupId: "grp_b", notes: null });
+    expect((await openThread(req("/api/coach/chat/threads/open", "POST", { swimmerId: "mem_2" }))).status).toBe(404);
+  });
+
+  it("tells the coach when no family signs in for the swimmer yet", async () => {
+    const direct = { id: "thr_d", kind: "direct", groupId: null, memberId: "mem_1", coachId: "coach_1", isLocked: false, group: null };
+    for (const links of [0, 1]) {
+      db.chatThread.findUnique.mockResolvedValueOnce({ ...direct, member: { fullName: "Lina Benali", _count: { appAccountLinks: links } } });
+      const body = await (await readMessages(req("/api/coach/chat/threads/thr_d/messages"), params("thr_d"))).json();
+      expect(body.familyLinked).toBe(links > 0);
+      expect(chatMessagesResponseSchema.safeParse(body).success).toBe(true);
+    }
+  });
+
   it("keeps family threads closed while the setting is off", async () => {
+    process.env.MEMBER_CHAT_COACH_THREADS = "off";
     db.chatThread.findUnique.mockResolvedValueOnce({ id: "thr_d", kind: "direct", groupId: null, memberId: "mem_1", coachId: "coach_1", isLocked: false, group: null, member: { fullName: "Lina Benali" } });
     expect((await readMessages(req("/api/coach/chat/threads/thr_d/messages"), params("thr_d"))).status).toBe(404);
     expect((await openThread(req("/api/coach/chat/threads/open", "POST", { swimmerId: "mem_1" }))).status).toBe(404);

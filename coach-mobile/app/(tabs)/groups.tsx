@@ -6,6 +6,7 @@ import {
   AqaChips,
   AqaEmpty,
   AqaRow,
+  AqaScopeLine,
   AqaScreen,
   AqaSearch,
   AqaTabHeader,
@@ -18,12 +19,12 @@ import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
 export default function GroupsScreen() {
   const router = useRouter();
-  const { bootstrap, isRefreshing, refreshWorkspace, t, locale, isRtl } = useCoachStore();
+  const { shown, isRefreshing, refreshWorkspace, t, locale } = useCoachStore();
 
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const groups = bootstrap?.groups ?? [];
+  const groups = shown.groups;
 
   const categories = useMemo(() => {
     const dynamicCats = Array.from(
@@ -63,8 +64,13 @@ export default function GroupsScreen() {
     <AqaScreen>
       <AqaTabHeader
         title={t("nav.groups")}
-        subtitle={t("groups.summary", { groups: filteredGroups.length, swimmers: totalSwimmers })}
+        subtitle={
+          filteredGroups.length === 1
+            ? t("groups.summary_one", { swimmers: totalSwimmers })
+            : t("groups.summary", { groups: filteredGroups.length, swimmers: totalSwimmers })
+        }
       />
+      <AqaScopeLine />
       <ScrollView
         contentContainerStyle={{ paddingBottom: AqaTokens.spacing.xl }}
         keyboardShouldPersistTaps="handled"

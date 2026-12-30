@@ -23,9 +23,9 @@ export const CHAT_AFTER_LIMIT = 100;
 export const CHAT_RATE_LIMIT = { windowMs: 10 * 60_000, max: 30 };
 const PREVIEW_LENGTH = 120;
 
-/** Family-coach threads stay hidden until the coach app can read them (Phase 6b). */
+/** Family-coach threads. Off switch: MEMBER_CHAT_COACH_THREADS=off. */
 export function coachThreadsEnabled(): boolean {
-  return process.env.MEMBER_CHAT_COACH_THREADS === "on";
+  return process.env.MEMBER_CHAT_COACH_THREADS !== "off";
 }
 
 // ---------------------------------------------------------------------------
@@ -99,24 +99,15 @@ export function familySwimmerForThread(
   return eligible.find((s) => s.memberId === preferredSwimmerId) ?? eligible[0];
 }
 
-/** Groups a coach currently coaches (assignment without an end date). One query. */
-export async function loadCoachGroupIds(coachId: string): Promise<string[]> {
-  const rows = await prisma.swimGroupStaff.findMany({
-    where: { coachId, endsOn: null },
-    select: { groupId: true },
-  });
-  return Array.from(new Set(rows.map((r) => r.groupId)));
-}
-
 /**
  * Badge flag for the coach app header: true when one of the coach's threads (team thread of a group
  * they coach now, or a family thread when those are on) has a message newer than their read marker.
  * One query. Never throws: the coach bootstrap must still answer if the chat tables are unavailable.
  */
-export async function loadCoachChatUnread(coachId: string): Promise<boolean> {
+export async function loadCoachChatUnread(coachId: string, groupIds: string[]): Promise<boolean> {
   try {
     const scopes: Prisma.ChatThreadWhereInput[] = [
-      { kind: "group", group: { staff: { some: { coachId, endsOn: null } } } },
+      { kind: "group", groupId: { in: groupIds } },
     ];
     if (coachThreadsEnabled()) scopes.push({ kind: "direct", coachId });
     const threads = await prisma.chatThread.findMany({

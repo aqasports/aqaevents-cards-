@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { useRouter } from "expo-router";
+import React, { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
 import { coachApiClient } from "../../src/api/client";
 import {
   AqaButton,
@@ -8,6 +8,7 @@ import {
   AqaEmpty,
   AqaIconButton,
   AqaRow,
+  AqaScopeLine,
   AqaScreen,
   AqaSection,
   AqaTabHeader,
@@ -16,6 +17,7 @@ import {
   Txt,
 } from "../../src/components/AqaUi";
 import type { SwimSessionSummary } from "../../src/contract";
+import { findCurrentSession } from "../../src/contract/rules";
 import { formatDay, formatTimeRange, localToday } from "../../src/i18n/format";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
@@ -24,24 +26,33 @@ const T = AqaTokens;
 
 export default function TodaySessionsScreen() {
   const router = useRouter();
-  const { bootstrap, isRefreshing, refreshWorkspace, t, locale } = useCoachStore();
+  const { bootstrap, shown, user, isRefreshing, refreshWorkspace, t, locale } = useCoachStore();
 
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("TODAY");
   const [respondingId, setRespondingId] = useState<string | null>(null);
 
-  const todayIso = localToday();
-
-  const allSessions = useMemo(() => {
-    const raw =
-      (bootstrap?.sessions?.length ?? 0) > 0
-        ? bootstrap!.sessions
-        : bootstrap?.todaySessions ?? [];
-    return [...raw].sort((a, b) => {
-      const cmpDate = a.sessionDate.localeCompare(b.sessionDate);
-      if (cmpDate !== 0) return cmpDate;
-      return a.startTime.localeCompare(b.startTime);
+  // The current session follows the phone's clock: read it again each time the coach looks (no timer).
+  const [, readClock] = useReducer((n: number) => n + 1, 0);
+  useFocusEffect(useCallback(() => readClock(), []));
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") readClock();
     });
-  }, [bootstrap]);
+    return () => sub.remove();
+  }, []);
+
+  const now = new Date();
+  const todayIso = localToday(now);
+
+  const allSessions = useMemo(
+    () =>
+      [...shown.sessions].sort((a, b) => {
+        const cmpDate = a.sessionDate.localeCompare(b.sessionDate);
+        if (cmpDate !== 0) return cmpDate;
+        return a.startTime.localeCompare(b.startTime);
+      }),
+    [shown.sessions]
+  );
 
   const dateFilterOptions = useMemo(() => {
     const uniqueDates = Array.from(
@@ -85,13 +96,24 @@ export default function TodaySessionsScreen() {
   const open = (session: SwimSessionSummary) => router.push(`/sessions/${session.id}`);
   const scan = (session: SwimSessionSummary) => router.push(`/sessions/${session.id}?qr=1`);
 
-  // The first session of today that is still open is the one the coach came for.
-  const next = filteredSessions.find((s) => s.sessionDate === todayIso && !s.isCompleted && !s.isCancelled);
+  const isMine = (s: SwimSessionSummary) =>
+    s.actualCoachId
+      ? s.actualCoachId === user?.coachId
+      : Boolean(user && shown.groups.find((g) => g.id === s.groupId)?.coachIds?.includes(user.coachId));
+  const current = findCurrentSession(allSessions, now, isMine);
+  // On another day's list, only a session of that day is put forward.
+  const next =
+    current && (selectedDateFilter === "TODAY" || filteredSessions.includes(current.session)) ? current.session : null;
+  const nextIsToday = next?.sessionDate === todayIso;
+  const nextLabel = current?.live
+    ? t("today.now")
+    : `${t("today.next")}${next && !nextIsToday ? ` · ${formatDay(next.sessionDate, locale, "long")}` : ""}`;
   const others = filteredSessions.filter((s) => s !== next);
 
   return (
     <AqaScreen>
       <AqaTabHeader title={t("nav.today")} subtitle={formatDay(todayIso, locale, "long")} />
+      <AqaScopeLine />
       <ScrollView
         contentContainerStyle={{ paddingBottom: T.spacing.xl }}
         refreshControl={
@@ -155,9 +177,12 @@ export default function TodaySessionsScreen() {
             <Pressable
               onPress={() => open(next)}
               accessibilityRole="button"
-              accessibilityLabel={`${next.groupName}, ${next.startTime} - ${next.endTime}, ${next.pool}`}
+              accessibilityLabel={`${nextLabel}, ${next.groupName}, ${next.startTime} - ${next.endTime}, ${next.pool}`}
               style={({ pressed }) => pressed && { opacity: 0.8 }}
             >
+              <Txt v="label" color={C.onPrimary}>
+                {nextLabel}
+              </Txt>
               <View style={styles.nextTime}>
                 <Txt v="hero" color={C.onPrimary} style={styles.numbers}>
                   {next.startTime}
@@ -182,9 +207,9 @@ export default function TodaySessionsScreen() {
                 android_ripple={{ color: C.rippleLight }}
                 style={({ pressed }) => [styles.nextButton, styles.flex, pressed && { opacity: 0.8 }]}
               >
-                <Txt v="button">{t("today.open_attendance")}</Txt>
+                <Txt v="button">{t(nextIsToday ? "today.open_attendance" : "today.open_session")}</Txt>
               </Pressable>
-              {!next.isViewOnly ? (
+              {nextIsToday && !next.isViewOnly ? (
                 <Pressable
                   onPress={() => scan(next)}
                   accessibilityRole="button"

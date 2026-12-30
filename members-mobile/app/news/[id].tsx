@@ -49,6 +49,9 @@ export default function NewsPostScreen() {
               <Text style={styles.title} accessibilityRole="header">
                 {text.title}
               </Text>
+              {post.authorName ? (
+                <Text style={styles.date}>{t("news.by_coach", { name: post.authorName })}</Text>
+              ) : null}
               <Text style={styles.date}>{t("news.published_on", { date: formatDate(post.publishedAt) })}</Text>
               <Text style={styles.text} selectable>
                 {text.body}

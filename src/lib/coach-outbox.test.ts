@@ -19,6 +19,7 @@ vi.mock("../../coach-mobile/node_modules/expo-secure-store", () => ({
 
 import { CoachApiClient } from "../../coach-mobile/src/api/client";
 import { CoachOfflineOutbox, type OutboxMutation } from "../../coach-mobile/src/sync/outbox";
+import { coachPostRequestSchema } from "./coach-contract";
 
 const item = (id: string, ownerId?: string): OutboxMutation => ({
   id,
@@ -97,5 +98,25 @@ describe("coach saves", () => {
     expect((await client.submitAttendance("s1", third)).mode).toBe("online");
     expect(sent.map((b) => b.records[0].status)).toEqual(["present", "absent", "present"]);
     expect(await client.outbox.getOutbox()).toEqual([]);
+  });
+});
+
+describe("coach post", () => {
+  it("keeps the same id when Publish is pressed again after a lost answer", async () => {
+    const client = new CoachApiClient() as any;
+    const sent: any[] = [];
+    client.request = async (_path: string, options: { body: any }) => {
+      sent.push(options.body);
+      if (sent.length === 1) throw new Error("connection lost");
+      return { post: { id: options.body.id, title: "A", body: "B", audience: "group", audienceName: "Kids", publishedAt: "2026-01-01T00:00:00.000Z" } };
+    };
+    const post = { title: "A", body: "B", groupId: "g1" };
+    await expect(client.publishPost(post)).rejects.toThrow("connection lost");
+    await client.publishPost(post);
+    await client.publishPost(post);
+    expect(sent.every((body) => coachPostRequestSchema.safeParse(body).success)).toBe(true);
+    expect(sent[1].id).toBe(sent[0].id);
+    // The second one went through: the same text again is a new post.
+    expect(sent[2].id).not.toBe(sent[1].id);
   });
 });

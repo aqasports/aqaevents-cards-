@@ -250,6 +250,31 @@ export function AqaTabHeader({ title, subtitle }: { title: string; subtitle?: st
   );
 }
 
+/** Reminds the head coach that only some groups are listed, and leads to the choice. */
+export function AqaScopeLine() {
+  const { groupScope, bootstrap, user, t } = useCoachStore();
+  const router = useRouter();
+  if (!groupScope) return null;
+  const names = [
+    ...(user && groupScope.includes(user.coachId) ? [t("scope.mine")] : []),
+    ...(bootstrap?.allCoaches ?? []).filter((c) => c.id !== user?.coachId && groupScope.includes(c.id)).map((c) => c.name),
+  ].join(", ");
+  return (
+    <Pressable
+      onPress={() => router.navigate("/profile")}
+      accessibilityRole="button"
+      accessibilityLabel={`${t("scope.title")}: ${names}`}
+      style={({ pressed }) => [styles.scope, pressedStyle(pressed)]}
+    >
+      <Icon name="filter" size={T.icon.sm} color={C.primary} />
+      <Txt v="label" color={C.primary} numberOfLines={1} style={styles.flex}>
+        {names}
+      </Txt>
+      <ForwardIcon size={T.icon.sm} color={C.primary} />
+    </Pressable>
+  );
+}
+
 function NotificationSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const {
     bootstrap,
@@ -1095,6 +1120,15 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: T.spacing.sm },
   pair: { flexDirection: "row", gap: T.spacing.xs, marginTop: T.spacing.sm },
   numbers: { fontVariant: ["tabular-nums"] },
+  scope: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: T.spacing.xs,
+    minHeight: T.touch.min,
+    paddingHorizontal: T.spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
   screen: { flex: 1, backgroundColor: C.background },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: T.spacing.lg },
   iconButton: { width: 44, height: T.touch.min, alignItems: "center", justifyContent: "center" },

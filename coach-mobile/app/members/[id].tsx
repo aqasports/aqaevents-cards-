@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { coachApiClient } from "../../src/api/client";
+import { coachApiClient, CoachApiError } from "../../src/api/client";
 import {
   AQA_OFFICIAL_BADGES,
   AQA_PEDAGOGICAL_STAGES,
@@ -44,12 +44,29 @@ interface ReviewHistoryItem {
 export default function SwimmerProfileDossierScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { t, locale, bootstrap } = useCoachStore();
+  const { t, locale, bootstrap, loadChatThreads } = useCoachStore();
 
   const [loading, setLoading] = useState(true);
   const [member, setMember] = useState<SwimMemberSummary | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [reviews, setReviews] = useState<ReviewHistoryItem[]>([]);
+  const [openingChat, setOpeningChat] = useState(false);
+
+  const writeToFamily = async (swimmerId: string) => {
+    setOpeningChat(true);
+    try {
+      const threadId = await coachApiClient.openChatThread({ swimmerId });
+      void loadChatThreads(true);
+      router.push(`/messages/${threadId}`);
+    } catch (err) {
+      Alert.alert(
+        t("common.error"),
+        err instanceof CoachApiError && err.isNetworkError ? t("messages.offline") : t("messages.open_error")
+      );
+    } finally {
+      setOpeningChat(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -284,6 +301,14 @@ export default function SwimmerProfileDossierScreen() {
       </ScrollView>
 
       <AqaBottomBar>
+        <AqaButton
+          label={t("messages.write_family")}
+          icon="chatbubble-outline"
+          kind="secondary"
+          loading={openingChat}
+          onPress={() => void writeToFamily(member.id)}
+          style={styles.flex}
+        />
         <AqaButton
           label={t("suivi.new_review")}
           onPress={() => router.push(`/members/${member.id}/review`)}
