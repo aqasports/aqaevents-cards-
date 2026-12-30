@@ -122,9 +122,17 @@ export async function scheduleLocalSessionReminders(
   }
 }
 
-/** Thread id of a chat push (data { type: "chat", threadId }), or null for any other notification. */
-export function readChatPushThreadId(notification: Notifications.Notification): string | null {
+export type CoachPush =
+  | { type: "chat"; threadId: string }
+  | { type: "feed"; postId: string }
+  | { type: "yell"; yellId: string };
+
+/** What a push is about, or null for one that concerns the whole workspace. */
+export function readCoachPush(notification: Notifications.Notification): CoachPush | null {
   const data = notification.request.content.data as Record<string, unknown> | null | undefined;
-  if (data?.type !== "chat") return null;
-  return typeof data.threadId === "string" && data.threadId.length > 0 ? data.threadId : null;
+  const text = (key: string) => (typeof data?.[key] === "string" ? (data[key] as string) : "");
+  if (data?.type === "chat" && text("threadId")) return { type: "chat", threadId: text("threadId") };
+  if (data?.type === "feed" && text("postId")) return { type: "feed", postId: text("postId") };
+  if (data?.type === "yell") return { type: "yell", yellId: text("yellId") };
+  return null;
 }

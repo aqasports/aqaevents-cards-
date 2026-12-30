@@ -7,13 +7,17 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
-/** Conversations by latest activity (100), with the number of messages that have an open report. */
+/**
+ * Conversations by latest activity (100), with the number of messages that have an open report.
+ * Conversations between coaches are private and never listed: their reported messages are in the reports.
+ */
 export async function GET() {
   const { session, error } = await requireAdminSession();
   if (error || !session) return error;
 
   try {
     const threads = await prisma.chatThread.findMany({
+      where: { kind: { in: ["group", "direct"] } },
       orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }],
       take: 100,
       select: {

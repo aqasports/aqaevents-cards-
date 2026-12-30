@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
 import {
@@ -28,6 +28,7 @@ import {
 } from "../../src/components/AqaUi";
 import { normalizeMember, type SwimMemberSummary } from "../../src/contract";
 import { formatCategory, formatDay, formatRate } from "../../src/i18n/format";
+import { tell } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
@@ -59,7 +60,7 @@ export default function SwimmerProfileDossierScreen() {
       void loadChatThreads(true);
       router.push(`/messages/${threadId}`);
     } catch (err) {
-      Alert.alert(
+      void tell(
         t("common.error"),
         err instanceof CoachApiError && err.isNetworkError ? t("messages.offline") : t("messages.open_error")
       );

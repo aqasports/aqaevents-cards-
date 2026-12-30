@@ -111,6 +111,16 @@ describe("GET /api/members/swimmers/[id]/groups", () => {
     expect(JSON.stringify(body)).not.toContain("DEBT");
   });
 
+  it("says proposed only when there is a group to answer about", async () => {
+    db.swimMember.findFirst.mockResolvedValueOnce({ ...memberRow, groupStatus: "proposed" });
+    const withGroup = await (await getGroups(req("/api/members/swimmers/mem_1/groups"), swimmer())).json();
+    expect(withGroup.groupStatus).toBe("proposed");
+
+    db.swimMember.findFirst.mockResolvedValueOnce({ ...memberRow, groupStatus: "proposed", groupId: null });
+    const without = await (await getGroups(req("/api/members/swimmers/mem_1/groups"), swimmer())).json();
+    expect(without.groupStatus).toBe("none");
+  });
+
   it("takes swimmers holding a group as their second one off the places left", async () => {
     const before = await (await getGroups(req("/api/members/swimmers/mem_1/groups"), swimmer())).json();
     db.swimMember.findMany.mockResolvedValueOnce([{ groupId: "grp_x", notes: "[GROUPS:grp_x,grp_a]" }]);
@@ -202,6 +212,8 @@ describe("POST /api/members/swimmers/[id]/group-response", () => {
   const proposed = {
     id: "mem_1",
     swimId: "SWM-000123",
+    groupId: "grp_a",
+    notes: null,
     groupStatus: "proposed",
     fullName: "Lina Benali",
     phone: "0555123456",
@@ -236,6 +248,14 @@ describe("POST /api/members/swimmers/[id]/group-response", () => {
       phone: "0555123456",
       status: "pending",
     });
+  });
+
+  it("refuses an answer from a swimmer marked proposed who has no group", async () => {
+    db.swimMember.findFirst.mockResolvedValueOnce({ ...proposed, groupId: null });
+    const res = await answerGroup(req("/api/members/swimmers/mem_1/group-response", "POST", { accept: true }), swimmer());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "NOTHING_TO_ANSWER" });
+    expect(db.swimMember.update).not.toHaveBeenCalled();
   });
 
   it("refuses when no group is waiting for an answer", async () => {

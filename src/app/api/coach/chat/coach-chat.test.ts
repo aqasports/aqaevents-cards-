@@ -34,7 +34,7 @@ import { GET as listThreads } from "./threads/route";
 import { POST as openThread } from "./threads/open/route";
 import { GET as readMessages, POST as sendMessage } from "./threads/[id]/messages/route";
 import { POST as lockThread } from "./threads/[id]/lock/route";
-import { chatMessagesResponseSchema } from "@/lib/chat-contract";
+import { chatMessagesResponseSchema, chatThreadsResponseSchema } from "@/lib/chat-contract";
 
 const params = (id = "thr_g") => ({ params: Promise.resolve({ id }) });
 function req(url: string, method = "GET", body?: unknown) {
@@ -148,6 +148,30 @@ describe("coach chat", () => {
       expect(body.familyLinked).toBe(links > 0);
       expect(chatMessagesResponseSchema.safeParse(body).success).toBe(true);
     }
+  });
+
+  it("shows conversations between coaches only to app versions that know them", async () => {
+    db.coach.findMany.mockResolvedValue([{ id: "coach_2", name: "Sofiane", photoPublicId: null, photoVersion: null }]);
+    db.chatThread.findMany.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
+      where.OR
+        ? [
+            { id: "t_room", kind: "coaches", coachId: null, coach2Id: null, lastMessageAt: new Date(), reads: [] },
+            { id: "t_pair", kind: "coach_direct", coachId: "coach_1", coach2Id: "coach_2", lastMessageAt: new Date(), reads: [] },
+          ]
+        : []
+    );
+    const kinds = async (url: string) =>
+      chatThreadsResponseSchema.parse(await (await listThreads(req(url))).json()).threads.map((t) => t.kind).sort();
+    expect(await kinds("/api/coach/chat/threads")).not.toContain("coaches");
+    expect(await kinds("/api/coach/chat/threads")).not.toContain("coach_direct");
+    expect(await kinds("/api/coach/chat/threads?v=2")).toEqual(expect.arrayContaining(["coach_direct", "coaches"]));
+  });
+
+  it("refuses a conversation between two other coaches", async () => {
+    db.chatThread.findUnique.mockResolvedValue({ id: "t_x", kind: "coach_direct", groupId: null, memberId: null, coachId: "coach_2", coach2Id: "coach_3", isLocked: false, group: null, member: null });
+    expect((await readMessages(req("/api/coach/chat/threads/t_x/messages"), params("t_x"))).status).toBe(404);
+    expect((await sendMessage(req("/api/coach/chat/threads/t_x/messages", "POST", { clientMutationId: "msg_12345678", body: "Salut" }), params("t_x"))).status).toBe(404);
+    expect(db.chatMessage.create).not.toHaveBeenCalled();
   });
 
   it("keeps family threads closed while the setting is off", async () => {

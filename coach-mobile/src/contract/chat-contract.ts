@@ -5,11 +5,16 @@ import { z } from "zod";
  * coach app. Copied byte-for-byte to members-mobile/src/contract/chat-contract.ts and
  * coach-mobile/src/contract/chat-contract.ts (root tests check both), so it may only import zod.
  *
- * Threads: one team thread per group, one family-coach thread per swimmer and coach.
+ * Threads: one team thread per group, one family-coach thread per swimmer and coach, one thread per
+ * pair of coaches ("coach_direct") and one room with every coach ("coaches"). The coach app asks for
+ * the last two with ?v=2, because older versions refuse kinds they do not know.
  */
 
 export const CHAT_MESSAGE_MAX = 2000;
 export const CHAT_REPORT_REASON_MAX = 500;
+
+export const chatThreadKindSchema = z.enum(["group", "direct", "coach_direct", "coaches"]);
+export type ChatThreadKind = z.infer<typeof chatThreadKindSchema>;
 
 export const chatSendRequestSchema = z.object({
   body: z.string().trim().min(1).max(CHAT_MESSAGE_MAX),
@@ -27,10 +32,12 @@ export const chatOpenRequestSchema = z.union([
 ]);
 export type ChatOpenRequest = z.infer<typeof chatOpenRequestSchema>;
 
-/** Coach app: a group the coach coaches, or a swimmer of one of those groups. */
+/** Coach app: a group the coach coaches, a swimmer of one of those groups, another coach, or all coaches. */
 export const coachChatOpenRequestSchema = z.union([
   z.object({ groupId: z.string().min(1).max(64) }),
   z.object({ swimmerId: z.string().min(1).max(64) }),
+  z.object({ coachId: z.string().min(1).max(64) }),
+  z.object({ room: z.literal("coaches") }),
 ]);
 export type CoachChatOpenRequest = z.infer<typeof coachChatOpenRequestSchema>;
 
@@ -48,6 +55,8 @@ export const chatSenderSchema = z.object({
   /** A parent writing for a child: shown as "Lina (parent)". */
   isParent: z.boolean(),
   isMe: z.boolean(),
+  /** Coaches who chose a photo. */
+  photoUrl: z.string().nullable().optional(),
 });
 
 export const chatMessageSchema = z.object({
@@ -61,11 +70,11 @@ export const chatMessageSchema = z.object({
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
 export const chatThreadSummarySchema = z.object({
-  /** Stable key: "group:<groupId>" or "direct:<swimmerId>:<coachId>". */
+  /** Stable key: "group:<groupId>", "direct:<swimmerId>:<coachId>", "coach:<coachId>" or "coaches". */
   key: z.string(),
   /** null until the first time someone opens it. */
   threadId: z.string().nullable(),
-  kind: z.enum(["group", "direct"]),
+  kind: chatThreadKindSchema,
   title: z.string(),
   swimmerId: z.string().nullable(),
   swimmerFirstName: z.string().nullable(),
@@ -74,6 +83,8 @@ export const chatThreadSummarySchema = z.object({
   isLocked: z.boolean(),
   lastMessageAt: z.string().nullable(),
   unread: z.boolean(),
+  /** Photo of the other coach. */
+  photoUrl: z.string().nullable().optional(),
 });
 export type ChatThreadSummary = z.infer<typeof chatThreadSummarySchema>;
 
@@ -85,7 +96,7 @@ export const chatOpenResponseSchema = z.object({ threadId: z.string() });
 
 export const chatMessagesResponseSchema = z.object({
   threadId: z.string(),
-  kind: z.enum(["group", "direct"]),
+  kind: chatThreadKindSchema,
   title: z.string(),
   isLocked: z.boolean(),
   /** False when the thread is locked for this reader. */

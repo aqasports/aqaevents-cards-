@@ -2,8 +2,9 @@ import type { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { latestFamilyNewsAt } from "@/lib/swim-news";
+import { latestFamilyPost } from "@/lib/swim-news";
 import { coachThreadsEnabled, swimmerGroupIds } from "@/lib/member-chat";
+import { loadYells } from "@/lib/yell";
 import {
   buildMemberAccountProfile,
   memberAccountProfileSelect,
@@ -37,8 +38,8 @@ const meSelect = {
 } satisfies Prisma.MemberAccountSelect;
 
 /**
- * The signed-in account, its linked swimmers, the newest news date and the chat unread flag for the
- * tab dots. One round trip (3 parallel queries), so the app needs no separate badge request.
+ * The signed-in account, its linked swimmers, the newest news post and the chat unread flag for the
+ * tab dots and Home, and the YELL banner. One round trip (parallel queries), so the app needs no separate badge request.
  */
 export async function GET(request: NextRequest) {
   const auth = requireMemberAuth(request);
@@ -46,13 +47,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const linkedToMe = { appAccountLinks: { some: { accountId: auth.accountId } } };
-    const [account, recentPosts, activeThreads] = await Promise.all([
+    const [account, recentPosts, activeThreads, { yells }] = await Promise.all([
       prisma.memberAccount.findUnique({ where: { id: auth.accountId }, select: meSelect }),
       prisma.swimNewsPost.findMany({
-        where: { status: "published" },
+        // The feed: posts of one group or category are not in it.
+        where: { status: "published", audience: "all" },
         orderBy: { publishedAt: "desc" },
         take: 200,
-        select: { audience: true, audienceValue: true, publishedAt: true },
+        select: { id: true, title: true, titleAr: true, audience: true, audienceValue: true, publishedAt: true },
       }),
       // Chat dot: group threads (narrowed below to the swimmers' groups, second ones included, which
       // are only in notes) and their family-coach threads. There is one thread per group, a few dozen.
@@ -68,6 +70,11 @@ export async function GET(request: NextRequest) {
         take: 200,
         select: { kind: true, groupId: true, lastMessageAt: true, reads: { where: { accountId: auth.accountId }, select: { lastReadAt: true } } },
       }),
+      // A problem with the banner must not stop the app from opening.
+      loadYells({ kind: "family", accountId: auth.accountId }).catch((err) => {
+        logger.warn("[members/me] YELL load failed:", err);
+        return { yells: [] };
+      }),
     ]);
     if (!account) return memberError("UNAUTHORIZED", 401);
     if (!account.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
@@ -79,13 +86,17 @@ export async function GET(request: NextRequest) {
       return Boolean(t.lastMessageAt && (!lastRead || t.lastMessageAt > lastRead));
     });
 
+    const latest = latestFamilyPost(
+      recentPosts,
+      account.links.map((l) => l.member)
+    );
+    const publishedAt = latest?.publishedAt.toISOString() ?? null;
     return memberJson({
       account: buildMemberAccountProfile(account),
-      newsLatestAt: latestFamilyNewsAt(
-        recentPosts,
-        account.links.map((l) => l.member)
-      ),
+      newsLatestAt: publishedAt,
+      latestPost: latest && publishedAt ? { id: latest.id, title: latest.title, titleAr: latest.titleAr, publishedAt } : null,
       chatUnread,
+      yells,
     });
   } catch (err) {
     logger.error("[members/me] failed:", err);

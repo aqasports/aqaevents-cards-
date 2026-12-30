@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  latestFamilyNewsAt,
+  latestFamilyPost,
   newsPostInputSchema,
   postMatchesSwimmers,
   selectFamilyNews,
@@ -70,7 +70,7 @@ describe("postMatchesSwimmers", () => {
   });
 });
 
-describe("selectFamilyNews and latestFamilyNewsAt", () => {
+describe("selectFamilyNews and latestFamilyPost", () => {
   const post = (id: string, overrides: Partial<StoredNewsPost>): StoredNewsPost => ({
     id,
     title: `Post ${id}`,
@@ -100,16 +100,16 @@ describe("selectFamilyNews and latestFamilyNewsAt", () => {
     for (const p of result) expect(memberNewsPostSchema.safeParse(p).success).toBe(true);
   });
 
-  it("gives the newest date for the tab dot, ignoring other families' posts", () => {
+  it("gives the newest post for the tab dot and Home, ignoring other families' posts", () => {
     expect(
-      latestFamilyNewsAt(
+      latestFamilyPost(
         [
           { audience: "category", audienceValue: "homme", publishedAt: new Date("2026-11-26T10:00:00Z") },
           { audience: "all", audienceValue: null, publishedAt: new Date("2026-11-20T10:00:00Z") },
         ],
         swimmers
-      )
+      )?.publishedAt.toISOString()
     ).toBe("2026-11-20T10:00:00.000Z");
-    expect(latestFamilyNewsAt([], swimmers)).toBeNull();
+    expect(latestFamilyPost([], swimmers)).toBeNull();
   });
 });

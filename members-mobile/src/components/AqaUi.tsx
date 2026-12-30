@@ -1,7 +1,6 @@
 /**
- * Shared AQA kit for the members app, "Scoreboard" look (see .superdesign/design-system.md):
- * AQA cyan on true black, sharp 4-8dp corners, hairline borders, Barlow Condensed upper-case
- * labels and numbers, Barlow body text.
+ * Shared AQA kit for the members app, same look as the coach app (see src/theme/tokens.ts):
+ * AQA cyan on true black, sharp 4-8dp corners, hairline borders, Barlow in Latin, Cairo in Arabic.
  * Kept from the original kit: contrast-checked colours, 48dp touch targets, labels for screen
  * readers, RTL-aware back button and decorations.
  */
@@ -16,6 +15,8 @@ import {
   View,
   type ImageSourcePropType,
   type TextInputProps,
+  type TextProps,
+  type TextStyle,
   type PressableStateCallbackType,
   type StyleProp,
   type ViewStyle,
@@ -23,10 +24,9 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { AQA_STROKE_BARS, getBadgeImageSource, getBadgeTint, getStrokeBarLabel } from "../assets/badges";
 import type { SupportedLocale } from "../i18n/translations";
 import { useMemberStore } from "../state/MemberStore";
-import { AqaTokens, aqaColors, aqaFonts } from "../theme/tokens";
+import { AqaTokens, aqaColors, aqaFonts, aqaType, type AqaTextRole } from "../theme/tokens";
 
 export type AqaIconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -44,6 +44,17 @@ const pressedOpacity = ({ pressed }: PressableStateCallbackType) =>
 function hitSlopFor(visualHeight: number) {
   const pad = Math.max(0, Math.ceil((T.touch.min - visualHeight) / 2));
   return { top: pad, bottom: pad, left: 4, right: 4 };
+}
+
+/** Text by role: the role picks the family, so Arabic gets Cairo and never Barlow. */
+export function Txt({
+  v = "body",
+  color = aqaColors.text,
+  style,
+  ...rest
+}: TextProps & { v?: AqaTextRole; color?: string; style?: StyleProp<TextStyle> }) {
+  const { isRtl } = useMemberStore();
+  return <Text {...rest} style={[aqaType(v, isRtl), { color }, style]} />;
 }
 
 /** The AQA Members logo (cyan "members" chevron A). Decorative unless a label is given. */
@@ -105,23 +116,6 @@ export function AqaChevronStripe({
 }
 
 /**
- * Big upper-case screen title for the tab screens, with a short cyan bar under it.
- */
-export function AqaScreenTitle({ title, rightSlot }: { title: string; rightSlot?: React.ReactNode }) {
-  return (
-    <View style={styles.screenTitleRow}>
-      <View style={{ flex: 1 }}>
-        <Text accessibilityRole="header" style={styles.screenTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        <View style={styles.screenTitleBar} />
-      </View>
-      {rightSlot ? <View style={{ marginStart: 10 }}>{rightSlot}</View> : null}
-    </View>
-  );
-}
-
-/**
  * Header for stack screens (opened on top of the tabs). Adds the status-bar / notch inset,
  * a 48pt back button that mirrors in Arabic, and a title announced as a heading.
  */
@@ -156,13 +150,13 @@ export function AqaScreenHeader({
         />
       </Pressable>
       <View style={{ flex: 1 }}>
-        <Text numberOfLines={1} style={styles.screenHeaderTitle} accessibilityRole="header">
+        <Txt v="heading" numberOfLines={1} accessibilityRole="header">
           {title}
-        </Text>
+        </Txt>
         {subtitle ? (
-          <Text numberOfLines={1} style={styles.screenHeaderSubtitle}>
+          <Txt v="meta" color={aqaColors.textMuted} numberOfLines={1}>
             {subtitle}
-          </Text>
+          </Txt>
         ) : null}
       </View>
       {rightSlot}
@@ -170,16 +164,8 @@ export function AqaScreenHeader({
   );
 }
 
-/**
- * Screen background: true black. `showOceanImage` is kept so existing screens compile; the
- * Scoreboard look no longer draws the ocean photo or glows.
- */
-export function AqaAmbientBackground({
-  children,
-}: {
-  children: React.ReactNode;
-  showOceanImage?: boolean;
-}) {
+/** Screen background: true black. */
+export function AqaAmbientBackground({ children }: { children: React.ReactNode }) {
   return <View style={styles.ambientRoot}>{children}</View>;
 }
 
@@ -314,15 +300,9 @@ export function AqaIslandButton({
               importantForAccessibility="no"
             />
           ) : null}
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.buttonText,
-              { color: textCol, fontSize: compact ? T.fontSize.label + 1 : T.fontSize.bodyLarge + 1 },
-            ]}
-          >
+          <Txt v={compact ? "label" : "button"} color={textCol} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center" }}>
             {label}
-          </Text>
+          </Txt>
         </>
       )}
     </Pressable>
@@ -344,10 +324,14 @@ export function AqaSectionHeader({
     <View style={styles.sectionHeaderRow}>
       <View style={{ flex: 1 }}>
         {eyebrow ? <Text style={styles.sectionEyebrow}>{eyebrow}</Text> : null}
-        <Text accessibilityRole="header" style={styles.sectionTitle}>
+        <Txt v="heading" accessibilityRole="header">
           {title}
-        </Text>
-        {subtitle ? <Text style={styles.sectionSubtitle}>{subtitle}</Text> : null}
+        </Txt>
+        {subtitle ? (
+          <Txt v="meta" color={aqaColors.textMuted}>
+            {subtitle}
+          </Txt>
+        ) : null}
       </View>
       {rightSlot ? <View style={{ marginStart: 10 }}>{rightSlot}</View> : null}
     </View>
@@ -438,9 +422,9 @@ export function AqaSegmentedControl<T extends string | number>({
             accessibilityState={{ selected: active }}
             style={(state) => [styles.segmentedItem, active && styles.segmentedItemActive, pressedOpacity(state)]}
           >
-            <Text numberOfLines={1} style={[styles.segmentedText, active && styles.segmentedTextActive]}>
+            <Txt v="button" color={active ? aqaColors.accent : aqaColors.textMuted} numberOfLines={1}>
               {labels[idx] ?? String(val)}
-            </Text>
+            </Txt>
           </Pressable>
         );
       })}
@@ -468,8 +452,12 @@ export function AqaEmptyState({
       <View style={styles.emptyIconBox} importantForAccessibility="no-hide-descendants">
         <Ionicons name={icon} size={T.icon.lg + 6} color={accentColor} />
       </View>
-      <Text style={styles.emptyTitle}>{title}</Text>
-      <Text style={styles.emptyBody}>{body}</Text>
+      <Txt v="heading" style={{ textAlign: "center" }}>
+        {title}
+      </Txt>
+      <Txt color={aqaColors.textMuted} style={{ textAlign: "center", maxWidth: 340 }}>
+        {body}
+      </Txt>
     </View>
   );
 }
@@ -499,9 +487,9 @@ export function AqaTextField({
   const [focused, setFocused] = useState(false);
   return (
     <View style={style}>
-      <Text nativeID={`${nativeID}-label`} style={[styles.fieldLabel, isRtl && { textAlign: "right" }]}>
+      <Txt v="label" color={aqaColors.textMuted} nativeID={`${nativeID}-label`} style={{ marginBottom: 8 }}>
         {label}
-      </Text>
+      </Txt>
       <TextInput
         ref={ref}
         accessibilityLabel={label}
@@ -523,151 +511,9 @@ export function AqaTextField({
           inputProps.multiline && styles.inputMultiline,
           focused && styles.inputFocused,
           invalid && styles.inputInvalid,
-          isRtl && { textAlign: "right" },
+          isRtl && { textAlign: "right", fontFamily: aqaType("body", true).fontFamily },
         ]}
       />
-    </View>
-  );
-}
-
-const STROKE_SEGMENTS = 10;
-
-/**
- * One stroke bar on the AQA 0-200 % scale, read-only, drawn as 10 scoreboard segments of 20 %:
- * the first 5 are the technique zone (cyan), the last 5 the elite zone (amber).
- */
-export function AqaStrokeBar200({
-  barKey,
-  value,
-  isLastTouched = false,
-}: {
-  barKey: string;
-  value: number;
-  isLastTouched?: boolean;
-}) {
-  const { t, locale } = useMemberStore();
-  const def = AQA_STROKE_BARS.find((b) => b.key === barKey) ?? AQA_STROKE_BARS[0];
-  const label = getStrokeBarLabel(def, locale);
-  const clamped = Math.max(0, Math.min(200, Math.round(value)));
-  const isElite = clamped > 100;
-  const activeColor = isElite ? aqaColors.warning : aqaColors.accent;
-  const zoneText = isElite ? t("progress.zone_elite") : t("progress.zone_tech");
-
-  return (
-    <View style={[styles.strokeRow, isLastTouched && styles.strokeRowRecent]}>
-      <View style={styles.strokeHeader}>
-        <Image
-          source={getBadgeImageSource(def.asset)}
-          style={[styles.strokeMascotImg, getBadgeTint(def.asset)]}
-          resizeMode="contain"
-          accessible={false}
-        />
-        <View style={{ flex: 1 }}>
-          <View style={styles.strokeTitleLine}>
-            <Text numberOfLines={2} style={styles.strokeTitle}>
-              {label}
-            </Text>
-            {isLastTouched ? (
-              <View style={styles.recentChip}>
-                <Text style={styles.recentChipText}>{t("progress.bar_recent")}</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={[styles.strokeZone, { color: activeColor }]}>{zoneText}</Text>
-        </View>
-        <Text style={[styles.strokeValue, { color: activeColor }]}>
-          {clamped}
-          <Text style={styles.strokeValueUnit}>%</Text>
-        </Text>
-      </View>
-
-      <View
-        style={styles.segmentTrack}
-        accessible
-        accessibilityRole="progressbar"
-        accessibilityLabel={`${label}, ${zoneText}`}
-        accessibilityValue={{ min: 0, max: 200, now: clamped, text: `${clamped}%` }}
-      >
-        {Array.from({ length: STROKE_SEGMENTS }, (_, i) => {
-          const fill = Math.max(0, Math.min(1, (clamped - i * 20) / 20));
-          const segColor = i < STROKE_SEGMENTS / 2 ? aqaColors.accent : aqaColors.warning;
-          return (
-            <View key={i} style={[styles.segment, i === STROKE_SEGMENTS / 2 && styles.segmentZoneStart]}>
-              {fill > 0 ? (
-                <View style={{ width: `${fill * 100}%`, height: "100%", backgroundColor: segColor }} />
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
-
-      <View style={styles.trackLegendRow} importantForAccessibility="no-hide-descendants">
-        <Text style={styles.trackLegendMuted}>0%</Text>
-        <Text style={styles.trackLegendTeal}>{t("progress.legend_tech_done")}</Text>
-        <Text style={styles.trackLegendElite}>{t("progress.legend_elite")}</Text>
-      </View>
-    </View>
-  );
-}
-
-/** A number with its label, read as one item by screen readers. */
-export function AqaStatTile({
-  label,
-  value,
-  icon,
-  accentColor = aqaColors.accent,
-  style,
-}: {
-  label: string;
-  value: string;
-  icon?: AqaIconName;
-  accentColor?: string;
-  style?: StyleProp<ViewStyle>;
-}) {
-  return (
-    <View style={[styles.statTile, style]} accessible accessibilityLabel={`${label}: ${value}`}>
-      <View style={styles.statTileTop}>
-        <Text style={styles.statLabel} numberOfLines={2}>
-          {label}
-        </Text>
-        {icon ? <Ionicons name={icon} size={T.icon.sm} color={accentColor} accessible={false} /> : null}
-      </View>
-      <Text style={[styles.statValue, { color: accentColor }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-/**
- * Row of 2-4 key numbers split by hairlines, like a scoreboard. Each cell is read as
- * "label: value" by screen readers.
- */
-export function AqaStatStrip({
-  items,
-  style,
-}: {
-  items: Array<{ key: string; label: string; value: string; suffix?: string; color?: string }>;
-  style?: StyleProp<ViewStyle>;
-}) {
-  return (
-    <View style={[styles.statStrip, style]}>
-      {items.map((item, idx) => (
-        <View
-          key={item.key}
-          style={[styles.statStripCell, idx > 0 && styles.statStripDivider]}
-          accessible
-          accessibilityLabel={`${item.label}: ${item.value}${item.suffix ?? ""}`}
-        >
-          <Text style={styles.statStripLabel} numberOfLines={1}>
-            {item.label}
-          </Text>
-          <Text style={[styles.statStripValue, item.color ? { color: item.color } : null]} numberOfLines={1}>
-            {item.value}
-            {item.suffix ? <Text style={styles.statStripSuffix}>{item.suffix}</Text> : null}
-          </Text>
-        </View>
-      ))}
     </View>
   );
 }
@@ -677,7 +523,9 @@ export function AqaErrorBanner({ message }: { message: string }) {
   return (
     <View style={styles.errorBanner} accessibilityRole="alert" accessibilityLiveRegion="assertive">
       <Ionicons name="alert-circle" size={T.icon.md} color={aqaColors.dangerText} accessible={false} />
-      <Text style={styles.errorBannerText}>{message}</Text>
+      <Txt v="strong" color={aqaColors.dangerText} style={{ flex: 1 }}>
+        {message}
+      </Txt>
     </View>
   );
 }
@@ -689,202 +537,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: -60,
     bottom: -60,
-  },
-  screenTitleRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    marginBottom: T.spacing.xs,
-  },
-  screenTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.display + 4,
-    letterSpacing: T.letterSpacing.title,
-    textTransform: "uppercase",
-  },
-  screenTitleBar: {
-    width: 28,
-    height: 3,
-    backgroundColor: aqaColors.accent,
-    marginTop: 2,
-  },
-  strokeRow: {
-    paddingVertical: T.spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: aqaColors.borderSubtle,
-  },
-  strokeRowRecent: {
-    borderBottomColor: aqaColors.borderAccent,
-  },
-  strokeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  strokeMascotImg: {
-    width: 28,
-    height: 28,
-  },
-  strokeTitleLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-  },
-  strokeTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: T.fontSize.title,
-    letterSpacing: T.letterSpacing.title,
-    textTransform: "uppercase",
-    flexShrink: 1,
-  },
-  strokeZone: {
-    fontFamily: F.display,
-    fontSize: T.fontSize.caption,
-    letterSpacing: T.letterSpacing.label,
-    textTransform: "uppercase",
-    marginTop: 1,
-  },
-  recentChip: {
-    borderRadius: T.radii.xs,
-    borderWidth: 1,
-    borderColor: aqaColors.accent,
-    backgroundColor: aqaColors.accentTint,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-  },
-  recentChipText: {
-    color: aqaColors.accent,
-    fontFamily: F.display,
-    fontSize: T.fontSize.caption,
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
-  },
-  strokeValue: {
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.stat,
-    fontVariant: ["tabular-nums"],
-    lineHeight: T.fontSize.stat + 2,
-  },
-  strokeValueUnit: {
-    fontFamily: F.displaySemi,
-    fontSize: T.fontSize.body,
-    color: aqaColors.textMuted,
-  },
-  segmentTrack: {
-    flexDirection: "row",
-    gap: 3,
-    marginTop: T.spacing.xs,
-  },
-  segment: {
-    flex: 1,
-    height: 10,
-    backgroundColor: aqaColors.surfaceControl,
-    overflow: "hidden",
-  },
-  segmentZoneStart: {
-    // A slightly wider gap marks the 100 % line between technique and elite.
-    marginStart: 3,
-  },
-  trackLegendRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 6,
-    gap: 6,
-  },
-  trackLegendMuted: {
-    color: aqaColors.textLight,
-    fontFamily: F.displaySemi,
-    fontSize: T.fontSize.caption,
-    letterSpacing: 0.4,
-  },
-  trackLegendTeal: {
-    color: aqaColors.accent,
-    fontFamily: F.displaySemi,
-    fontSize: T.fontSize.caption,
-    letterSpacing: 0.4,
-    flexShrink: 1,
-    textAlign: "center",
-  },
-  trackLegendElite: {
-    color: aqaColors.warning,
-    fontFamily: F.displaySemi,
-    fontSize: T.fontSize.caption,
-    letterSpacing: 0.4,
-  },
-  statTile: {
-    flex: 1,
-    minWidth: 100,
-    backgroundColor: aqaColors.surface,
-    borderRadius: T.radii.md,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    padding: 12,
-    gap: 6,
-  },
-  statTileTop: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  statValue: {
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.display + 2,
-    fontVariant: ["tabular-nums"],
-  },
-  statLabel: {
-    flex: 1,
-    color: aqaColors.textMuted,
-    fontFamily: F.display,
-    fontSize: T.fontSize.caption,
-    letterSpacing: T.letterSpacing.label,
-    textTransform: "uppercase",
-  },
-  statStrip: {
-    flexDirection: "row",
-    backgroundColor: aqaColors.surface,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-  },
-  statStripCell: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: T.spacing.sm,
-    paddingHorizontal: 6,
-  },
-  statStripDivider: {
-    borderStartWidth: 1,
-    borderStartColor: aqaColors.borderSubtle,
-  },
-  statStripLabel: {
-    color: aqaColors.textMuted,
-    fontFamily: F.display,
-    fontSize: T.fontSize.caption,
-    letterSpacing: T.letterSpacing.label,
-    textTransform: "uppercase",
-  },
-  statStripValue: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.stat,
-    fontVariant: ["tabular-nums"],
-    marginTop: 2,
-  },
-  statStripSuffix: {
-    color: aqaColors.textMuted,
-    fontFamily: F.displaySemi,
-    fontSize: T.fontSize.bodyLarge,
-  },
-  fieldLabel: {
-    color: aqaColors.textMuted,
-    fontFamily: F.display,
-    fontSize: T.fontSize.caption,
-    letterSpacing: T.letterSpacing.label,
-    textTransform: "uppercase",
-    marginBottom: 8,
   },
   input: {
     backgroundColor: aqaColors.surfaceControl,
@@ -920,13 +572,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(248, 113, 113, 0.55)",
     padding: 12,
   },
-  errorBannerText: {
-    flex: 1,
-    color: aqaColors.dangerText,
-    fontFamily: F.bodySemi,
-    fontSize: T.fontSize.body,
-    lineHeight: 20,
-  },
   ambientRoot: {
     flex: 1,
     backgroundColor: aqaColors.background,
@@ -953,11 +598,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
   },
-  buttonText: {
-    fontFamily: F.display,
-    letterSpacing: T.letterSpacing.label,
-    textTransform: "uppercase",
-  },
   sectionHeaderRow: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -973,19 +613,6 @@ const styles = StyleSheet.create({
     letterSpacing: T.letterSpacing.label,
     textTransform: "uppercase",
     marginBottom: 2,
-  },
-  sectionTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.headline,
-    letterSpacing: T.letterSpacing.title,
-    textTransform: "uppercase",
-  },
-  sectionSubtitle: {
-    color: aqaColors.textMuted,
-    fontFamily: F.body,
-    fontSize: T.fontSize.label,
-    marginTop: 2,
   },
   langPillWrap: {
     flexDirection: "row",
@@ -1036,16 +663,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: aqaColors.borderAccent,
   },
-  segmentedText: {
-    color: aqaColors.textMuted,
-    fontFamily: F.display,
-    fontSize: T.fontSize.body,
-    letterSpacing: 0.8,
-    textTransform: "uppercase",
-  },
-  segmentedTextActive: {
-    color: aqaColors.accent,
-  },
   emptyWrap: {
     alignItems: "center",
     paddingVertical: T.spacing.lg,
@@ -1062,22 +679,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: aqaColors.borderAccent,
     marginBottom: T.spacing.xs,
-  },
-  emptyTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.title + 2,
-    letterSpacing: T.letterSpacing.title,
-    textTransform: "uppercase",
-    textAlign: "center",
-  },
-  emptyBody: {
-    color: aqaColors.textMuted,
-    fontFamily: F.body,
-    fontSize: T.fontSize.body,
-    lineHeight: 22,
-    textAlign: "center",
-    maxWidth: 340,
   },
   screenHeader: {
     flexDirection: "row",
@@ -1098,18 +699,5 @@ const styles = StyleSheet.create({
     backgroundColor: aqaColors.surface,
     alignItems: "center",
     justifyContent: "center",
-  },
-  screenHeaderTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: T.fontSize.headline,
-    letterSpacing: T.letterSpacing.title,
-    textTransform: "uppercase",
-  },
-  screenHeaderSubtitle: {
-    color: aqaColors.textMuted,
-    fontFamily: F.body,
-    fontSize: T.fontSize.label,
-    marginTop: 1,
   },
 });

@@ -370,6 +370,8 @@ model Coach {
   apneaPresences   SwimApneaPresence[]
   apneaTerminals   SwimApneaTerminal[]
   chatThreads      ChatThread[]
+  photoPublicId    String?   // coach photo on the media host, chosen in the coach app
+  photoVersion     Int?
 }
 
 model EquipmentAsset {
@@ -1124,7 +1126,92 @@ model SwimNewsPost {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  media    SwimPostMedia[]
+  likes    SwimPostLike[]
+  comments SwimPostComment[]
+
   @@index([status, publishedAt])
+}
+
+// Pictures, GIFs and videos of a post. The files are on the media host (Cloudinary), only their id is here.
+model SwimPostMedia {
+  id         String   @id @default(cuid())
+  postId     String
+  position   Int
+  kind       String   // "image" | "gif" | "video"
+  publicId   String   @unique
+  version    Int
+  width      Int
+  height     Int
+  durationMs Int?     // videos only
+  createdAt  DateTime @default(now())
+
+  post SwimNewsPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, position])
+}
+
+// One like per family account or coach.
+model SwimPostLike {
+  id        String   @id @default(cuid())
+  postId    String
+  accountId String?
+  coachId   String?
+  createdAt DateTime @default(now())
+
+  post SwimNewsPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, accountId])
+  @@unique([postId, coachId])
+}
+
+model SwimPostComment {
+  id              String    @id // made by the phone: sending twice stores it once
+  postId          String
+  accountId       String?   // family account
+  memberId        String?   // the swimmer whose first name is shown
+  coachId         String?
+  body            String    // max 500 characters
+  deletedAt       DateTime? // removed by its author
+  hiddenAt        DateTime? // removed by AQA staff
+  hiddenByAdminId String?
+  createdAt       DateTime  @default(now())
+
+  post    SwimNewsPost        @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reports SwimCommentReport[]
+
+  @@index([postId, createdAt])
+}
+
+model SwimCommentReport {
+  id                String    @id @default(cuid())
+  commentId         String
+  reporterAccountId String?
+  reporterCoachId   String?
+  status            String    @default("open") // "open" | "resolved"
+  resolvedByAdminId String?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  comment SwimPostComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, reporterAccountId])
+  @@unique([commentId, reporterCoachId])
+  @@index([status, createdAt])
+}
+
+// YELL: one short message from a coach to everybody, shown as a banner in the apps.
+model CoachYell {
+  id              String    @id // made by the phone: sending twice stores it once
+  coachId         String
+  audience        String    // "all" | "coaches" | "families"
+  body            String    // max 280 characters
+  hiddenAt        DateTime? // removed by its author or by AQA staff
+  hiddenByAdminId String?
+  createdAt       DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([coachId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,10 +1221,12 @@ model SwimNewsPost {
 
 model ChatThread {
   id            String    @id @default(cuid())
-  kind          String    // "group" | "direct"
+  kind          String    // "group" | "direct" | "coach_direct" (two coaches) | "coaches" (every coach)
+  key           String?   @unique // coach threads: "coach:<id>:<id>" (ids sorted) or "coaches"
   groupId       String?   @unique // group thread
   memberId      String?   // direct thread: the swimmer the family writes about
   coachId       String?   // direct thread: the coach
+  coach2Id      String?   // coach_direct: the other coach
   isLocked      Boolean   @default(false) // group thread read-only for families (coach or staff decision)
   lastMessageAt DateTime?
   createdAt     DateTime  @default(now())
@@ -1152,6 +1241,7 @@ model ChatThread {
   @@unique([memberId, coachId])
   @@index([lastMessageAt])
   @@index([coachId])
+  @@index([coach2Id])
 }
 
 // Plain text. Hidden messages stay stored (for staff) but are never sent to families or coaches.

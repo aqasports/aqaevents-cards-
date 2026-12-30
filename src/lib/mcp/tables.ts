@@ -61,7 +61,7 @@ export const TABLES: Record<string, { about: string; fields: string[] }> = {
     fields: ["id", "memberId", "sessionDate", "status", "markedAt"],
   },
   swimNewsPost: {
-    about: "News of the members app. status: draft, published, archived. audience: all, category or group, named in audienceValue. authorCoachId is set when a coach wrote it.",
+    about: "Posts of the AQA feed, seen by every family and coach in the apps. status: draft, published, archived. audience: all; older posts may name one category or group in audienceValue and are not in the feed. authorCoachId is set when a coach wrote it.",
     fields: ["id", "title", "body", "titleAr", "bodyAr", "imageUrl", "audience", "audienceValue", "status", "pinned", "publishedAt", "notifiedAt", "authorCoachId", "createdAt", "updatedAt"],
   },
   swimEquipmentSale: {

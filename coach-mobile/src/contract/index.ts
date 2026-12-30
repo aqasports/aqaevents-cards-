@@ -2,6 +2,7 @@ export * from "./coach-contract";
 export * from "./chat-contract";
 
 import type { CoachRole, StrokeBars } from "./coach-contract";
+import { yellSchema, type Yell } from "./feed-contract";
 
 export interface CoachUserProfile {
   id: string;
@@ -17,6 +18,7 @@ export interface CoachUserProfile {
   specialties: string[];
   categories: string[];
   status?: string;
+  photoUrl?: string | null;
 }
 
 export interface SwimGroupSummary {
@@ -178,6 +180,7 @@ export interface CoachColleague {
   name: string;
   phone?: string | null;
   role?: string;
+  photoUrl?: string | null;
 }
 
 export interface CoachBootstrapPayload {
@@ -197,6 +200,12 @@ export interface CoachBootstrapPayload {
   appConfig: Record<string, unknown>;
   /** A team or family thread has a message the coach has not read (Messages badge). */
   chatUnread: boolean;
+  /** YELLs of the last 3 days this coach may read, newest first. */
+  yells: Yell[];
+  /** How many YELLs the coach may still send today; always 0 for assistants. */
+  yellsLeft: number;
+  /** False until AQA has a media account: posts are then text only. */
+  mediaReady: boolean;
   todayDate: string;
   serverTime: string;
 }
@@ -267,6 +276,7 @@ export function normalizeCoachUser(raw: Record<string, unknown>): CoachUserProfi
     specialties,
     categories,
     status: asString(raw.status, "active"),
+    photoUrl: typeof raw.photoUrl === "string" ? raw.photoUrl : null,
   };
 }
 
@@ -636,6 +646,7 @@ export function normalizeBootstrapPayload(
       name: asString(c.name, asString(c.fullName, "Coach AQA")),
       phone: typeof c.phone === "string" ? c.phone : null,
       role: asString(c.role, "coach"),
+      photoUrl: typeof c.photoUrl === "string" ? c.photoUrl : null,
     }));
 
   const rawPending = Array.isArray(raw.pendingRequests)
@@ -714,6 +725,12 @@ export function normalizeBootstrapPayload(
     coachNotifications,
     appConfig,
     chatUnread: raw.chatUnread === true,
+    yells: (Array.isArray(raw.yells) ? raw.yells : []).flatMap((y) => {
+      const parsed = yellSchema.safeParse(y);
+      return parsed.success ? [parsed.data] : [];
+    }),
+    yellsLeft: typeof raw.yellsLeft === "number" ? raw.yellsLeft : 0,
+    mediaReady: raw.mediaReady === true,
     todayDate: asString(raw.todayDate, new Date().toISOString().slice(0, 10)),
     serverTime: asString(raw.serverTime, new Date().toISOString()),
   };

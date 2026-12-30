@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { coachApiClient } from "../../../src/api/client";
+import { coachApiClient, errorText } from "../../../src/api/client";
 import { AQA_OFFICIAL_BADGES, getBadgeLabel } from "../../../src/assets/badges";
 import {
   AqaBadgePicker,
@@ -27,6 +27,7 @@ import {
   type StrokeBars,
 } from "../../../src/contract";
 import { canHaveVolume } from "../../../src/contract/rules";
+import { tell, toast } from "../../../src/social";
 import { useCoachStore } from "../../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../../src/theme/tokens";
 
@@ -153,16 +154,10 @@ export default function TechReviewAndBilanFormScreen() {
       });
 
       await refreshWorkspace();
-      Alert.alert(
-        t("app.title"),
-        res.mode === "online" ? t("suivi.saved_online") : t("suivi.saved_offline")
-      );
+      toast(res.mode === "online" ? t("suivi.saved_online") : t("suivi.saved_offline"));
       router.back();
     } catch (err) {
-      Alert.alert(
-        t("common.error"),
-        err instanceof Error ? err.message : t("common.error")
-      );
+      void tell(t("common.error"), errorText(err, t));
     } finally {
       setSaving(false);
     }

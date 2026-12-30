@@ -25,6 +25,7 @@ describe("backup", () => {
     for (const key of [
       "memberAccounts", "memberAccountLinks", "memberAuthSessions", "memberInvites", "swimGroupChangeRequests",
       "swimNewsPosts", "chatThreads", "chatMessages", "chatReadMarkers", "chatReports",
+      "swimPostMedia", "swimPostLikes", "swimPostComments", "swimCommentReports", "coachYells",
     ]) {
       expect(data).toHaveProperty(key);
     }

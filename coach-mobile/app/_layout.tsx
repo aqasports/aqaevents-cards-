@@ -1,23 +1,25 @@
 import React, { useEffect, useRef } from "react";
-import { Alert, Image, StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { Stack, usePathname, useRouter, useSegments } from "expo-router";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
 import { AQA_IMAGES } from "../src/assets/badges";
 import { AqaButton, AqaLoading, Txt } from "../src/components/AqaUi";
-import { readChatPushThreadId } from "../src/notifications/push";
+import { readCoachPush } from "../src/notifications/push";
+import { ask, DialogHost, feedChanged } from "../src/social";
 import { CoachStoreProvider, useCoachStore } from "../src/state/CoachStore";
 import { AQA_FONT_FILES, AqaTokens, aqaColors } from "../src/theme/tokens";
 
 /**
- * A tapped message notification (including the tap that opened the app) opens that conversation.
+ * A tapped notification (including the tap that opened the app) opens its conversation or post; a
+ * YELL shows at the top of the tabs.
  * Rendered only once the coach is signed in and unlocked, so a tap made while locked waits for unlock.
  */
-function ChatPushBridge() {
+function PushBridge() {
   const router = useRouter();
   const pathname = usePathname();
-  const { onChatPush } = useCoachStore();
+  const { onChatPush, loadYells } = useCoachStore();
   const lastResponse = Notifications.useLastNotificationResponse();
   const handledRef = useRef(new Set<string>());
 
@@ -26,13 +28,23 @@ function ChatPushBridge() {
     const id = lastResponse.notification.request.identifier;
     if (handledRef.current.has(id)) return;
     handledRef.current.add(id);
-    const threadId = readChatPushThreadId(lastResponse.notification);
-    if (!threadId) return;
+    const push = readCoachPush(lastResponse.notification);
+    if (push?.type === "feed") {
+      feedChanged();
+      router.push(`/feed/${push.postId}`);
+      return;
+    }
+    if (push?.type === "yell") {
+      void loadYells().catch(() => {});
+      return;
+    }
+    if (push?.type !== "chat") return;
+    const { threadId } = push;
     onChatPush(threadId);
     // From one conversation to another: replace it, so a hidden one is never marked as read.
     if (/^\/messages\/./.test(pathname)) router.replace(`/messages/${threadId}`);
     else router.push(`/messages/${threadId}`);
-  }, [lastResponse, onChatPush, pathname, router]);
+  }, [lastResponse, onChatPush, loadYells, pathname, router]);
 
   return null;
 }
@@ -91,13 +103,18 @@ function RootNavigationGate({ fontsReady }: { fontsReady: boolean }) {
           label={t("auth.logout")}
           kind="secondary"
           onPress={() =>
-            Alert.alert(t("auth.logout"), t("auth.lock_signout_warning"), [
-              { text: t("common.cancel"), style: "cancel" },
-              { text: t("auth.logout"), style: "destructive", onPress: () => void signOut() },
-            ])
+            void ask({
+              title: t("auth.logout"),
+              body: t("auth.lock_signout_warning"),
+              confirm: t("auth.logout"),
+              danger: true,
+            }).then((yes) => {
+              if (yes) void signOut();
+            })
           }
           style={styles.lockButton}
         />
+        <DialogHost />
       </View>
     );
   }
@@ -105,10 +122,11 @@ function RootNavigationGate({ fontsReady }: { fontsReady: boolean }) {
   return (
     <View style={[styles.root, { direction: isRtl ? "rtl" : "ltr" }]}>
       <StatusBar style="light" />
-      {user ? <ChatPushBridge /> : null}
+      {user ? <PushBridge /> : null}
       {/* A stack, not a Slot: a Slot destroyed the screen underneath, so opening a swimmer's file
           from an attendance sheet threw away the marks that were not saved yet. */}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: aqaColors.background } }} />
+      <DialogHost />
     </View>
   );
 }

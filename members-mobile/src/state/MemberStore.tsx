@@ -9,13 +9,13 @@ import React, {
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { MemberApiError, memberApiClient, type MemberClientErrorCode } from "../api/client";
+import { MemberApiError, memberApiClient, type MemberClientErrorCode, type MemberLatestPost } from "../api/client";
 import {
-  memberNewsResponseSchema,
+  memberEventsCardsResponseSchema,
   memberProgressResponseSchema,
   type ChatThreadSummary,
   type MemberAccountProfile,
-  type MemberNewsPost,
+  type MemberEventsCard,
   type MemberProgressResponse,
   type MemberSwimmerSummary,
 } from "../contract";
@@ -25,13 +25,19 @@ import {
   translate,
   type SupportedLocale,
 } from "../i18n/translations";
+import { formatLongDate } from "../i18n/format";
 import { disableMemberPush, enableMemberPush, type MemberPushState } from "../notifications/push";
+import type { Yell } from "../contract/feed-contract";
+import { feedChanged, resetFeed } from "../social/store";
+import { planReminders } from "../notifications/reminder-plan";
+import { syncReminders } from "../notifications/reminders";
 
 const LOCALE_STORAGE_KEY = "aqa_member_v1_locale";
 const ACTIVE_SWIMMER_KEY = "aqa_member_v1_active_swimmer";
 const PUSH_PREF_KEY = "aqa_member_v1_push_enabled";
 const PROGRESS_CACHE_PREFIX = "aqa_member_v1_progress_";
-const NEWS_CACHE_KEY = "aqa_member_v1_news";
+const EVENTS_CARDS_CACHE_KEY = "aqa_member_v1_events_cards";
+const ABSENCES_KEY = "aqa_member_v1_absences";
 const NEWS_SEEN_KEY = "aqa_member_v1_news_seen_at";
 // Same gate as the coach app: returning to the app refreshes at most once every 2 minutes.
 const FOREGROUND_REFRESH_MIN_MS = 120_000;
@@ -60,15 +66,24 @@ interface MemberStoreValue {
   /** Changes when a group request answer arrives, so an open Group screen reloads. */
   groupsVersion: number;
   onGroupPush: (swimmerId: string) => void;
-  /** AQA news for this family: last fetched, or saved on the phone. */
-  news: MemberNewsPost[] | null;
-  isLoadingNews: boolean;
-  newsError: MemberClientErrorCode | null;
+  /** Newest news post for this family, for Home. */
+  latestPost: MemberLatestPost | null;
+  /** YELLs of the last 3 days for families, newest first. */
+  yells: Yell[];
   /** A post newer than the last one seen on this phone exists (tab dot). */
   hasUnreadNews: boolean;
-  /** Fetches the feed; without `force`, skips if it was fetched in the last 2 minutes. */
-  loadNews: (force?: boolean) => Promise<void>;
-  markNewsSeen: () => void;
+  /** The reader saw the feed up to this date. */
+  markNewsSeen: (upTo?: string) => void;
+  /** A post or a YELL was announced. */
+  onNewsPush: () => void;
+  /** AQA Events cards of this family: last fetched, or saved on the phone (works offline). */
+  eventsCards: MemberEventsCard[] | null;
+  eventsCardsError: MemberClientErrorCode | null;
+  /** Fetches the cards; without `force`, skips if they were fetched in the last 2 minutes. */
+  loadEventsCards: (force?: boolean) => Promise<void>;
+  /** Sessions the coach was told the swimmer will miss (see absenceKey), kept on this phone only. */
+  absences: string[];
+  setAbsence: (key: string, absent: boolean) => void;
   /** Conversations this family can use (memory only: chat is not kept on the phone). */
   chatThreads: ChatThreadSummary[] | null;
   isLoadingChat: boolean;
@@ -138,13 +153,15 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
   const [pushEnabled, setPushEnabledState] = useState(true);
   const [pushState, setPushState] = useState<MemberPushState | null>(null);
   const [groupsVersion, setGroupsVersion] = useState(0);
-  const [news, setNews] = useState<MemberNewsPost[] | null>(null);
-  const [isLoadingNews, setIsLoadingNews] = useState(false);
-  const [newsError, setNewsError] = useState<MemberClientErrorCode | null>(null);
+  const [yells, setYells] = useState<Yell[]>([]);
   const [newsLatestAt, setNewsLatestAt] = useState<string | null>(null);
   const [newsSeenAt, setNewsSeenAt] = useState<string | null>(null);
-  const newsFetchedAtRef = useRef(0);
-  const newsInFlightRef = useRef(false);
+  const [latestPost, setLatestPost] = useState<MemberLatestPost | null>(null);
+  const [eventsCards, setEventsCards] = useState<MemberEventsCard[] | null>(null);
+  const [eventsCardsError, setEventsCardsError] = useState<MemberClientErrorCode | null>(null);
+  const [absences, setAbsences] = useState<string[]>([]);
+  const eventsCardsFetchedAtRef = useRef(0);
+  const eventsCardsInFlightRef = useRef(false);
   const [chatThreads, setChatThreads] = useState<ChatThreadSummary[] | null>(null);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [chatError, setChatError] = useState<MemberClientErrorCode | null>(null);
@@ -193,15 +210,19 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
 
   const resetSignedOut = useCallback(() => {
     void clearCachedProgress((accountRef.current?.swimmers ?? []).map((s) => s.id));
-    void AsyncStorage.removeItem(NEWS_CACHE_KEY).catch(() => undefined);
+    void AsyncStorage.multiRemove([EVENTS_CARDS_CACHE_KEY, ABSENCES_KEY]).catch(() => undefined);
     setAccount(null);
     setActiveSwimmerId(null);
     setProgressById({});
     setProgressError(null);
-    setNews(null);
-    setNewsError(null);
+    resetFeed();
+    setYells([]);
     setNewsLatestAt(null);
-    newsFetchedAtRef.current = 0;
+    setLatestPost(null);
+    setEventsCards(null);
+    setEventsCardsError(null);
+    eventsCardsFetchedAtRef.current = 0;
+    setAbsences([]);
     setChatThreads(null);
     setChatError(null);
     setChatUnreadFromMe(false);
@@ -247,28 +268,33 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     });
   }, []);
 
-  const loadNews = useCallback(async (force = false) => {
-    if (newsInFlightRef.current) return;
-    if (!force && Date.now() - newsFetchedAtRef.current < FOREGROUND_REFRESH_MIN_MS) return;
-    newsInFlightRef.current = true;
-    setIsLoadingNews(true);
+  const loadEventsCards = useCallback(async (force = false) => {
+    if (eventsCardsInFlightRef.current) return;
+    if (!force && Date.now() - eventsCardsFetchedAtRef.current < FOREGROUND_REFRESH_MIN_MS) return;
+    eventsCardsInFlightRef.current = true;
+    const accountId = accountRef.current?.id;
     try {
-      const posts = await memberApiClient.getNews();
-      newsFetchedAtRef.current = Date.now();
-      setNews(posts);
-      setNewsError(null);
-      const newest = posts.reduce<string | null>(
-        (max, p) => (!max || p.publishedAt > max ? p.publishedAt : max),
-        null
-      );
-      if (newest) setNewsLatestAt((prev) => (!prev || newest > prev ? newest : prev));
-      await AsyncStorage.setItem(NEWS_CACHE_KEY, JSON.stringify({ posts })).catch(() => undefined);
+      const cards = await memberApiClient.getEventsCards();
+      // Signed out, or in with another number, while this was loading: not this family's card.
+      if (!accountId || accountRef.current?.id !== accountId) return;
+      eventsCardsFetchedAtRef.current = Date.now();
+      setEventsCards(cards);
+      setEventsCardsError(null);
+      await AsyncStorage.setItem(EVENTS_CARDS_CACHE_KEY, JSON.stringify({ cards })).catch(() => undefined);
     } catch (err) {
-      setNewsError(err instanceof MemberApiError ? err.code : "SERVER_ERROR");
+      setEventsCardsError(err instanceof MemberApiError ? err.code : "SERVER_ERROR");
     } finally {
-      newsInFlightRef.current = false;
-      setIsLoadingNews(false);
+      eventsCardsInFlightRef.current = false;
     }
+  }, []);
+
+  const setAbsence = useCallback((key: string, absent: boolean) => {
+    setAbsences((prev) => {
+      // The newest 20 are enough: only sessions of the next weeks are ever looked up.
+      const next = [...prev.filter((k) => k !== key), ...(absent ? [key] : [])].slice(-20);
+      void AsyncStorage.setItem(ABSENCES_KEY, JSON.stringify(next)).catch(() => undefined);
+      return next;
+    });
   }, []);
 
   const refreshAccount = useCallback(async () => {
@@ -279,7 +305,9 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       const me = await memberApiClient.getMe();
       setAccount(me.account);
       setNewsLatestAt(me.newsLatestAt);
+      setLatestPost(me.latestPost);
       setChatUnreadFromMe(me.chatUnread);
+      setYells(me.yells);
     } catch {
       // Keep the cached account offline; a refused session is handled by onUnauthorized.
     } finally {
@@ -323,21 +351,30 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     let cancelled = false;
     (async () => {
       try {
-        const [savedLocale, savedActive, savedPush, savedNewsSeen, savedNews, storedProfile] =
+        const [savedLocale, savedActive, savedPush, savedNewsSeen, savedCards, savedAbsences, storedProfile] =
           await Promise.all([
             AsyncStorage.getItem(LOCALE_STORAGE_KEY).catch(() => null),
             AsyncStorage.getItem(ACTIVE_SWIMMER_KEY).catch(() => null),
             AsyncStorage.getItem(PUSH_PREF_KEY).catch(() => null),
             AsyncStorage.getItem(NEWS_SEEN_KEY).catch(() => null),
-            AsyncStorage.getItem(NEWS_CACHE_KEY).catch(() => null),
+            AsyncStorage.getItem(EVENTS_CARDS_CACHE_KEY).catch(() => null),
+            AsyncStorage.getItem(ABSENCES_KEY).catch(() => null),
             memberApiClient.getStoredProfile(),
           ]);
         if (cancelled) return;
         setNewsSeenAt(savedNewsSeen);
-        if (storedProfile && savedNews) {
+        if (storedProfile && savedCards) {
           try {
-            const parsed = memberNewsResponseSchema.safeParse(JSON.parse(savedNews));
-            if (parsed.success) setNews(parsed.data.posts);
+            const parsed = memberEventsCardsResponseSchema.safeParse(JSON.parse(savedCards));
+            if (parsed.success) setEventsCards(parsed.data.cards);
+          } catch {
+            // Ignore a corrupt cache.
+          }
+        }
+        if (storedProfile && savedAbsences) {
+          try {
+            const parsed: unknown = JSON.parse(savedAbsences);
+            if (Array.isArray(parsed)) setAbsences(parsed.filter((k): k is string => typeof k === "string"));
           } catch {
             // Ignore a corrupt cache.
           }
@@ -443,8 +480,14 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     [loadProgress]
   );
 
-  const markNewsSeen = useCallback(() => {
-    const newest = newsLatestAt;
+  const onNewsPush = useCallback(() => {
+    feedChanged();
+    // One request brings the newest post for Home, the dot of the tab and the YELLs.
+    void refreshAccount();
+  }, [refreshAccount]);
+
+  const markNewsSeen = useCallback((upTo = "") => {
+    const newest = newsLatestAt && newsLatestAt > upTo ? newsLatestAt : upTo;
     if (!newest) return;
     setNewsSeenAt((prev) => {
       if (prev && prev >= newest) return prev;
@@ -453,7 +496,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     });
   }, [newsLatestAt]);
 
-  // An approved request changes the swimmer's groups, which Progression also shows.
+  // An approved request changes the swimmer's groups, which the other screens also show.
   const onGroupPush = useCallback(
     (swimmerId: string) => {
       if (!accountRef.current?.swimmers.some((s) => s.id === swimmerId)) return;
@@ -518,6 +561,40 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     [locale]
   );
 
+  // Reminders live on the phone. Every swimmer whose data is saved here gets theirs, not only the one
+  // shown; signed out or switched off leaves none. `pushState` changes once permission is answered.
+  useEffect(() => {
+    if (isBooting) return;
+    const swimmers = account && pushEnabled ? account.swimmers : [];
+    syncReminders(async () => {
+      const saved = await Promise.all(swimmers.map(async (s) => progressById[s.id] ?? (await readCachedProgress(s.id))));
+      return saved.flatMap((p) =>
+        p
+          ? planReminders(p, absences, new Date()).map((r) => {
+              const name = p.swimmer.firstName || p.swimmer.fullName;
+              return r.kind === "session"
+                ? {
+                    id: r.id,
+                    at: r.at,
+                    title: t("reminder.session_title", { name, time: r.session.time }),
+                    body: [formatLongDate(t, r.session.date, "weekday"), r.session.groupName, r.session.location]
+                      .filter(Boolean)
+                      .join(" - "),
+                    data: { type: "session_reminder" as const, swimmerId: r.swimmerId },
+                  }
+                : {
+                    id: r.id,
+                    at: r.at,
+                    title: t("reminder.renewal_title", { name }),
+                    body: t("reminder.renewal_body", { date: formatLongDate(t, r.validUntil, "year") }),
+                    data: { type: "renewal_reminder" as const, swimmerId: r.swimmerId },
+                  };
+            })
+          : []
+      );
+    });
+  }, [isBooting, account, pushEnabled, pushState, progressById, absences, t]);
+
   const progress = activeId ? progressById[activeId] ?? null : null;
   const hasUnreadNews = Boolean(newsLatestAt && (!newsSeenAt || newsLatestAt > newsSeenAt));
   const isLoadingProgress = activeId !== null && loadingProgressId === activeId;
@@ -540,12 +617,16 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       openSwimmerFromPush,
       groupsVersion,
       onGroupPush,
-      news,
-      isLoadingNews,
-      newsError,
+      yells,
+      latestPost,
       hasUnreadNews,
-      loadNews,
       markNewsSeen,
+      onNewsPush,
+      eventsCards,
+      eventsCardsError,
+      loadEventsCards,
+      absences,
+      setAbsence,
       chatThreads,
       isLoadingChat,
       chatError,
@@ -574,12 +655,16 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       markChatThreadRead,
       groupsVersion,
       onGroupPush,
-      news,
-      isLoadingNews,
-      newsError,
+      yells,
+      latestPost,
       hasUnreadNews,
-      loadNews,
       markNewsSeen,
+      onNewsPush,
+      eventsCards,
+      eventsCardsError,
+      loadEventsCards,
+      absences,
+      setAbsence,
       isBooting,
       isRefreshing,
       locale,

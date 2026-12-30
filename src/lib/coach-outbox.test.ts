@@ -19,7 +19,7 @@ vi.mock("../../coach-mobile/node_modules/expo-secure-store", () => ({
 
 import { CoachApiClient } from "../../coach-mobile/src/api/client";
 import { CoachOfflineOutbox, type OutboxMutation } from "../../coach-mobile/src/sync/outbox";
-import { coachPostRequestSchema } from "./coach-contract";
+import { feedPublishRequestSchema } from "./feed-contract";
 
 const item = (id: string, ownerId?: string): OutboxMutation => ({
   id,
@@ -108,13 +108,18 @@ describe("coach post", () => {
     client.request = async (_path: string, options: { body: any }) => {
       sent.push(options.body);
       if (sent.length === 1) throw new Error("connection lost");
-      return { post: { id: options.body.id, title: "A", body: "B", audience: "group", audienceName: "Kids", publishedAt: "2026-01-01T00:00:00.000Z" } };
+      return {
+        post: {
+          id: options.body.id, author: { kind: "coach", name: "A", photoUrl: null }, title: null, text: "B", titleAr: null, textAr: null,
+          media: [], pinned: false, publishedAt: "2026-01-01T00:00:00.000Z", likes: 0, comments: 0, liked: false, mine: true,
+        },
+      };
     };
-    const post = { title: "A", body: "B", groupId: "g1" };
+    const post = { text: "B", media: [] };
     await expect(client.publishPost(post)).rejects.toThrow("connection lost");
     await client.publishPost(post);
     await client.publishPost(post);
-    expect(sent.every((body) => coachPostRequestSchema.safeParse(body).success)).toBe(true);
+    expect(sent.every((body) => feedPublishRequestSchema.safeParse(body).success)).toBe(true);
     expect(sent[1].id).toBe(sent[0].id);
     // The second one went through: the same text again is a new post.
     expect(sent[2].id).not.toBe(sent[1].id);

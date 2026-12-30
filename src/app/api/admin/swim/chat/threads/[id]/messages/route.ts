@@ -10,6 +10,7 @@ import { CHAT_MESSAGE_MAX } from "@/lib/member-contract";
 import {
   chatMessageSelect,
   chatThreadSelect,
+  isCoachOnlyThread,
   loadSenderDirectory,
   scheduleChatPush,
   storeChatMessage,
@@ -21,7 +22,10 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const postSchema = z.object({ body: z.string().trim().min(1).max(CHAT_MESSAGE_MAX) });
 
-/** Staff view of a conversation: 200 latest messages, hidden ones with their text, and reports. */
+/**
+ * Staff view of a conversation: 200 latest messages, hidden ones with their text, and reports.
+ * Between coaches: only the messages someone reported.
+ */
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -42,7 +46,10 @@ export async function GET(
         },
       }),
       prisma.chatMessage.findMany({
-        where: { threadId: id },
+        where: {
+          threadId: id,
+          OR: [{ thread: { kind: { in: ["group", "direct"] } } }, { reports: { some: {} } }],
+        },
         orderBy: { createdAt: "desc" },
         take: 200,
         select: {
@@ -57,6 +64,7 @@ export async function GET(
     ]);
     if (!thread) return NextResponse.json({ error: "Conversation not found" }, { status: 404, headers: NO_STORE });
 
+    const coachOnly = isCoachOnlyThread(thread.kind);
     const rows = rowsDesc.reverse();
     const dir = await loadSenderDirectory(rows);
     return NextResponse.json(
@@ -65,8 +73,9 @@ export async function GET(
           id: thread.id,
           kind: thread.kind,
           isLocked: thread.isLocked,
-          title:
-            thread.kind === "group"
+          title: coachOnly
+            ? "Coaches only: reported messages"
+            : thread.kind === "group"
               ? thread.group?.name ?? "Group"
               : `${thread.member?.fullName ?? "Swimmer"} (${thread.member?.swimId ?? "-"}) - ${thread.coach?.name ?? "former coach"}`,
         },
@@ -109,7 +118,9 @@ export async function POST(
       where: { id },
       select: { ...chatThreadSelect, group: { select: { name: true } } },
     });
-    if (!thread) return NextResponse.json({ error: "Conversation not found" }, { status: 404, headers: NO_STORE });
+    if (!thread || isCoachOnlyThread(thread.kind)) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404, headers: NO_STORE });
+    }
 
     const adminId = session.user?.id || null;
     const { row } = await storeChatMessage({

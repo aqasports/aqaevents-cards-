@@ -1,19 +1,21 @@
-import React from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import React, { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useRouter } from "expo-router";
 import Constants from "expo-constants";
+import { coachApiClient, errorText } from "../../src/api/client";
 import {
   AqaButton,
   AqaRow,
   AqaScreen,
   AqaSection,
-  AqaTabHeader,
   AqaTag,
   ForwardIcon,
   Icon,
   LanguageSwitch,
   Txt,
 } from "../../src/components/AqaUi";
+import { AqaTabHeader } from "../../src/components/TabHeader";
+import { ask, Avatar, toast } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
@@ -129,26 +131,33 @@ export default function ProfileScreen() {
     flushOfflineOutbox,
     clearRejectedQueue,
     signOut,
+    bootstrap,
+    setMyPhoto,
   } = useCoachStore();
+  const [removingPhoto, setRemovingPhoto] = useState(false);
 
-  const confirmLogout = () => {
+  const removePhoto = async () => {
+    if (!(await ask({ title: t("photo.remove_title"), body: t("photo.remove_body"), confirm: t("photo.remove"), danger: true }))) return;
+    setRemovingPhoto(true);
+    try {
+      await setMyPhoto(await coachApiClient.setPhoto(null));
+    } catch (err) {
+      toast(errorText(err, t), "bad");
+    } finally {
+      setRemovingPhoto(false);
+    }
+  };
+
+  const confirmLogout = async () => {
     const pendingCount = outboxItems.length;
     const message =
       pendingCount > 0
         ? t("profile.logout_pending_warning", { count: pendingCount })
         : t("profile.logout_confirm");
 
-    Alert.alert(t("auth.logout"), message, [
-      { text: t("common.cancel"), style: "cancel" },
-      {
-        text: t("auth.logout"),
-        style: "destructive",
-        onPress: async () => {
-          await signOut();
-          router.replace("/login");
-        },
-      },
-    ]);
+    if (!(await ask({ title: t("auth.logout"), body: message, confirm: t("auth.logout"), danger: true }))) return;
+    await signOut();
+    router.replace("/login");
   };
 
   const synced = outboxItems.length === 0 && rejectedItems.length === 0;
@@ -159,6 +168,28 @@ export default function ProfileScreen() {
       <AqaTabHeader title={t("nav.profile")} />
       <ScrollView contentContainerStyle={{ paddingBottom: AqaTokens.spacing.xl }}>
         <View style={styles.identity}>
+          <View style={styles.photo}>
+            <Avatar name={user?.name ?? ""} photoUrl={user?.photoUrl} size={88} />
+            {bootstrap?.mediaReady ? (
+              <View style={styles.photoActions}>
+                <AqaButton
+                  compact
+                  kind="secondary"
+                  icon="camera-outline"
+                  label={t(user?.photoUrl ? "photo.change" : "photo.add")}
+                  disabled={removingPhoto}
+                  onPress={() => router.push("/photo")}
+                />
+                {user?.photoUrl ? (
+                  <AqaButton compact kind="danger" label={t("photo.remove")} loading={removingPhoto} onPress={() => void removePhoto()} />
+                ) : null}
+              </View>
+            ) : (
+              <Txt v="meta" color={C.textMuted} style={styles.flex}>
+                {t("media.not_ready")}
+              </Txt>
+            )}
+          </View>
           <Txt v="screen" style={{ textTransform: "none" }}>
             {user?.name || "Coach AQA"}
           </Txt>
@@ -180,14 +211,10 @@ export default function ProfileScreen() {
           <AqaRow
             onPress={() => router.push("/posts")}
             accessibilityLabel={t("posts.title")}
-            accessibilityHint={t("posts.sub")}
           >
-            <View style={styles.flex}>
-              <Txt v="strong">{t("posts.title")}</Txt>
-              <Txt v="meta" color={C.textMuted}>
-                {t("posts.sub")}
-              </Txt>
-            </View>
+            <Txt v="strong" style={styles.flex}>
+              {t("posts.title")}
+            </Txt>
             <ForwardIcon />
           </AqaRow>
         ) : null}
@@ -277,7 +304,7 @@ export default function ProfileScreen() {
 
         <View style={styles.footer}>
           <AqaButton label={t("profile.test_notification")} kind="secondary" onPress={() => void sendTestLocalNotification()} />
-          <AqaButton label={t("auth.logout")} icon="log-out-outline" kind="danger" onPress={confirmLogout} />
+          <AqaButton label={t("auth.logout")} icon="log-out-outline" kind="danger" onPress={() => void confirmLogout()} />
           <Txt v="meta" color={C.textMuted} style={{ textAlign: "center" }}>
             {t("app.title")} {Constants.expoConfig?.version ?? "--"}
           </Txt>
@@ -300,6 +327,8 @@ const styles = StyleSheet.create({
     borderBottomColor: C.border,
   },
   identity: { gap: 4, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
+  photo: { flexDirection: "row", alignItems: "center", gap: AqaTokens.spacing.md, marginBottom: AqaTokens.spacing.xs },
+  photoActions: { flexDirection: "row", flexWrap: "wrap", flexShrink: 1, gap: AqaTokens.spacing.xs },
   topLine: { borderTopWidth: 1, borderTopColor: C.border },
   rejected: { backgroundColor: C.dangerSoft, borderRadius: AqaTokens.radii.sm, padding: 12 },
   footer: { gap: 12, padding: 16, paddingTop: 24 },

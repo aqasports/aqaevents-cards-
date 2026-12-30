@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,15 +21,16 @@ import {
   AqaSegmentedControl,
   AqaTextField,
 } from "../src/components/AqaUi";
+import { GroupFinder, useGroups } from "../src/components/GroupFinder";
 import { MemberApiError, memberApiClient } from "../src/api/client";
 import {
   MEMBER_GROUP_REQUEST_NOTE_MAX,
   type MemberGroupOption,
   type MemberGroupRequest,
   type MemberGroupRequestKind,
-  type MemberGroupsResponse,
 } from "../src/contract";
 import { formatDate, formatGroupSlots } from "../src/i18n/format";
+import { ask as askFirst } from "../src/social";
 import { useMemberStore } from "../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
@@ -53,27 +53,24 @@ function GroupLine({ group }: { group: MemberGroupOption }) {
   );
 }
 
-/** A selectable group row (radio), with its places left. */
+/** A selectable group row (radio): the group to leave. */
 function GroupChoice({
   group,
   selected,
   onSelect,
-  showPlaces,
 }: {
   group: MemberGroupOption;
   selected: boolean;
   onSelect: () => void;
-  showPlaces: boolean;
 }) {
   const { t } = useMemberStore();
-  const places = group.placesLeft > 0 ? t("groups.places_left", { count: group.placesLeft }) : t("groups.full");
   const slots = formatGroupSlots(t, group.slots);
   return (
     <Pressable
       onPress={onSelect}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={[group.name, slots, showPlaces ? places : ""].filter(Boolean).join(", ")}
+      accessibilityLabel={[group.name, slots].filter(Boolean).join(", ")}
       android_ripple={{ color: aqaColors.rippleLight }}
       style={({ pressed }) => [styles.choice, selected && styles.choiceSelected, pressed && { opacity: 0.82 }]}
     >
@@ -87,9 +84,6 @@ function GroupChoice({
         <Text style={styles.groupName}>{group.name}</Text>
         {slots ? <Text style={styles.muted}>{slots}</Text> : null}
       </View>
-      {showPlaces ? (
-        <Text style={[styles.places, group.placesLeft > 0 ? styles.placesOpen : styles.placesFull]}>{places}</Text>
-      ) : null}
     </Pressable>
   );
 }
@@ -110,94 +104,49 @@ const STATUS_COLOR: Record<MemberGroupRequest["status"], string> = {
 
 /** Current groups, answer to a proposed group, change requests and their answers. */
 export default function GroupsScreen() {
-  const { t, activeSwimmer, groupsVersion, refreshAll } = useMemberStore();
+  const { t, activeSwimmer, refreshAll } = useMemberStore();
   const swimmerId = activeSwimmer?.id ?? null;
 
-  const [data, setData] = useState<MemberGroupsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { data, loading, error, busyId, load, ask, cancel } = useGroups(swimmerId);
 
-  const [kind, setKind] = useState<MemberGroupRequestKind>("move");
-  const [fromGroupId, setFromGroupId] = useState<string | null>(null);
-  const [toGroupId, setToGroupId] = useState<string | null>(null);
+  const [chosenKind, setKind] = useState<MemberGroupRequestKind>("move");
+  const [chosenFrom, setFromGroupId] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [sending, setSending] = useState(false);
-  const [formMessage, setFormMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const current = data?.current ?? [];
+  // Nothing to move from: only "add" makes sense.
+  const kind = current.length === 0 ? "add" : chosenKind;
+  const fromGroupId = current.length === 1 ? current[0].id : current.find((g) => g.id === chosenFrom)?.id ?? null;
 
   const [declining, setDeclining] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
   const [answering, setAnswering] = useState(false);
   const [answerMessage, setAnswerMessage] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!swimmerId) return;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const fresh = await memberApiClient.getGroups(swimmerId);
-      setData(fresh);
-      // Nothing to move from: only "add" makes sense.
-      if (fresh.current.length === 0) setKind("add");
-      setFromGroupId((prev) =>
-        prev && fresh.current.some((g) => g.id === prev) ? prev : fresh.current.length === 1 ? fresh.current[0].id : null
-      );
-      setToGroupId((prev) => (prev && fresh.options.some((g) => g.id === prev) ? prev : null));
-    } catch (err) {
-      setLoadError(errorText(t, err));
-    } finally {
-      setLoading(false);
-    }
-  }, [swimmerId, t]);
-
-  useEffect(() => {
-    void load();
-  }, [load, groupsVersion]);
-
-  const canSend = useMemo(() => {
-    if (!data || data.hasPendingRequest || !toGroupId || sending) return false;
-    return kind === "add" || Boolean(fromGroupId);
-  }, [data, toGroupId, sending, kind, fromGroupId]);
-
-  const sendRequest = async () => {
-    if (!swimmerId || !canSend || !toGroupId) return;
-    setSending(true);
-    setFormMessage(null);
-    try {
-      await memberApiClient.createGroupRequest(swimmerId, {
-        kind,
-        toGroupId,
-        ...(kind === "move" && fromGroupId ? { fromGroupId } : {}),
-        ...(note.trim() ? { note: note.trim() } : {}),
-      });
-      setNote("");
-      setToGroupId(null);
-      setFormMessage({ text: t("groups.sent"), isError: false });
-      await load();
-    } catch (err) {
-      setFormMessage({ text: errorText(t, err), isError: true });
-    } finally {
-      setSending(false);
-    }
+  const sendRequest = async (toGroupId: string) => {
+    setSent(false);
+    const ok = await ask({
+      kind,
+      toGroupId,
+      ...(kind === "move" && fromGroupId ? { fromGroupId } : {}),
+      ...(note.trim() ? { note: note.trim() } : {}),
+    });
+    if (!ok) return;
+    setNote("");
+    setSent(true);
   };
 
-  const confirmCancel = (requestId: string) => {
-    Alert.alert(t("groups.cancel_request"), t("groups.cancel_confirm"), [
-      { text: t("common.back"), style: "cancel" },
-      {
-        text: t("groups.cancel_request"),
-        style: "destructive",
-        onPress: () => {
-          void (async () => {
-            try {
-              await memberApiClient.cancelGroupRequest(requestId);
-              await load();
-            } catch (err) {
-              setFormMessage({ text: errorText(t, err), isError: true });
-            }
-          })();
-        },
-      },
-    ]);
+  const confirmCancel = async (requestId: string) => {
+    const yes = await askFirst({
+      title: t("groups.cancel_request"),
+      body: t("groups.cancel_confirm"),
+      confirm: t("groups.cancel_request"),
+      danger: true,
+    });
+    if (!yes) return;
+    setSent(false);
+    await cancel(requestId);
   };
 
   const answer = async (accept: boolean) => {
@@ -218,8 +167,7 @@ export default function GroupsScreen() {
     }
   };
 
-  const kindValues: MemberGroupRequestKind[] =
-    data && data.current.length === 0 ? ["add"] : ["move", "add"];
+  const kindValues: MemberGroupRequestKind[] = current.length === 0 ? ["add"] : ["move", "add"];
 
   return (
     <AqaAmbientBackground>
@@ -238,9 +186,9 @@ export default function GroupsScreen() {
           }
         >
           {!data ? (
-            loadError ? (
+            error ? (
               <AqaDoubleBezelCard>
-                <AqaErrorBanner message={loadError} />
+                <AqaErrorBanner message={error} />
                 <AqaIslandButton
                   label={t("common.retry")}
                   icon="refresh"
@@ -256,8 +204,6 @@ export default function GroupsScreen() {
             )
           ) : (
             <>
-              {loadError ? <AqaErrorBanner message={loadError} /> : null}
-
               <AqaDoubleBezelCard style={styles.card}>
                 <AqaSectionHeader title={t("groups.current")} />
                 {data.current.length === 0 ? (
@@ -335,37 +281,19 @@ export default function GroupsScreen() {
                       </View>
                     ) : null}
 
-                    {kind === "move" && data.current.length > 1 ? (
+                    {kind === "move" && current.length > 1 ? (
                       <View style={styles.spacedTop} accessibilityRole="radiogroup">
                         <Text style={styles.subheading}>{t("groups.leave_which")}</Text>
-                        {data.current.map((g) => (
+                        {current.map((g) => (
                           <GroupChoice
                             key={g.id}
                             group={g}
                             selected={fromGroupId === g.id}
                             onSelect={() => setFromGroupId(g.id)}
-                            showPlaces={false}
                           />
                         ))}
                       </View>
                     ) : null}
-
-                    <View style={styles.spacedTop} accessibilityRole="radiogroup">
-                      <Text style={styles.subheading}>{t("groups.choose_target")}</Text>
-                      {data.options.length === 0 ? (
-                        <Text style={styles.muted}>{t("groups.no_options")}</Text>
-                      ) : (
-                        data.options.map((g) => (
-                          <GroupChoice
-                            key={g.id}
-                            group={g}
-                            selected={toGroupId === g.id}
-                            onSelect={() => setToGroupId(g.id)}
-                            showPlaces
-                          />
-                        ))
-                      )}
-                    </View>
 
                     <AqaTextField
                       nativeID="groupRequestNote"
@@ -375,25 +303,25 @@ export default function GroupsScreen() {
                       multiline
                       style={styles.spacedTop}
                     />
-                    <AqaIslandButton
-                      label={t("groups.send")}
-                      icon="send-outline"
-                      loading={sending}
-                      disabled={!canSend}
-                      onPress={() => void sendRequest()}
-                      style={styles.spacedTop}
-                    />
                   </>
                 )}
-                {formMessage ? (
-                  formMessage.isError ? (
-                    <AqaErrorBanner message={formMessage.text} />
-                  ) : (
-                    <Text style={[styles.body, styles.spacedTop]} accessibilityLiveRegion="polite">
-                      {formMessage.text}
-                    </Text>
-                  )
+                {/* Next to the buttons it is about: a refused request, or a failed reload. */}
+                {error ? <AqaErrorBanner message={error} /> : null}
+                {sent && !error ? (
+                  <Text style={[styles.body, styles.spacedTop]} accessibilityLiveRegion="polite">
+                    {t("groups.sent")}
+                  </Text>
                 ) : null}
+                <View style={styles.spacedTop}>
+                  {data.hasPendingRequest ? null : <Text style={styles.subheading}>{t("groups.choose_target")}</Text>}
+                  <GroupFinder
+                    data={data}
+                    busyId={busyId}
+                    onAsk={(id) => void sendRequest(id)}
+                    onCancel={confirmCancel}
+                    disabled={kind === "move" && !fromGroupId}
+                  />
+                </View>
               </AqaDoubleBezelCard>
 
               <AqaDoubleBezelCard style={styles.card}>
@@ -507,16 +435,6 @@ const styles = StyleSheet.create({
   choiceSelected: {
     borderColor: aqaColors.borderAccent,
     backgroundColor: aqaColors.surfaceSelected,
-  },
-  places: {
-    fontSize: AqaTokens.fontSize.caption,
-    fontFamily: aqaFonts.bodyBold,
-  },
-  placesOpen: {
-    color: aqaColors.success,
-  },
-  placesFull: {
-    color: aqaColors.warning,
   },
   requestRow: {
     marginTop: AqaTokens.spacing.sm,

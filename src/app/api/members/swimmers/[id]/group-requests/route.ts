@@ -78,6 +78,7 @@ export async function POST(
         decisionNote: true,
         createdAt: true,
         decidedAt: true,
+        toGroupId: true,
         toGroup: { select: { name: true } },
       },
     });

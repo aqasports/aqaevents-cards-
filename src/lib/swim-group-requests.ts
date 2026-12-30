@@ -94,6 +94,7 @@ export function toMemberGroupRequest(
     id: string;
     kind: string;
     fromGroupId: string | null;
+    toGroupId: string;
     status: string;
     note: string | null;
     decisionNote: string | null;
@@ -106,6 +107,7 @@ export function toMemberGroupRequest(
   return {
     id: row.id,
     kind: row.kind === "add" ? "add" : "move",
+    toGroupId: row.toGroupId,
     fromGroupName: row.fromGroupId ? groupNameById.get(row.fromGroupId) ?? null : null,
     toGroupName: row.toGroup.name,
     status: (STATUSES.includes(row.status) ? row.status : "pending") as MemberGroupRequestStatus,

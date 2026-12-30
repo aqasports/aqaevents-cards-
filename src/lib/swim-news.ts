@@ -122,15 +122,15 @@ export function selectFamilyNews(
     }));
 }
 
-/** Newest publication date among posts for this family, or null. */
-export function latestFamilyNewsAt(
-  posts: Array<{ audience: string; audienceValue: string | null; publishedAt: Date | null }>,
+/** Newest published post for this family, or null. */
+export function latestFamilyPost<T extends { audience: string; audienceValue: string | null; publishedAt: Date | null }>(
+  posts: T[],
   swimmers: AudienceSwimmer[]
-): string | null {
-  let latest: Date | null = null;
+): (T & { publishedAt: Date }) | null {
+  let latest: (T & { publishedAt: Date }) | null = null;
   for (const p of posts) {
     if (!p.publishedAt || !postMatchesSwimmers(p, swimmers)) continue;
-    if (!latest || p.publishedAt > latest) latest = p.publishedAt;
+    if (!latest || p.publishedAt > latest.publishedAt) latest = { ...p, publishedAt: p.publishedAt };
   }
-  return latest ? latest.toISOString() : null;
+  return latest;
 }

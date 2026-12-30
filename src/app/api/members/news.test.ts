@@ -98,6 +98,7 @@ describe("GET /api/members/me news date", () => {
     const body = await res.json();
     expect(memberMeResponseSchema.safeParse(body).success).toBe(true);
     expect(body.newsLatestAt).toBe("2026-11-25T10:00:00.000Z");
+    expect(body.latestPost.publishedAt).toBe(body.newsLatestAt);
     expect(JSON.stringify(body)).not.toContain("DEBT");
   });
 });

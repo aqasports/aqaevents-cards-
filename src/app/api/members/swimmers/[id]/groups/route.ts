@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { memberGroupStatus } from "@/lib/member-home";
 import { countSecondaryByGroup, decodeMemberGroupIds } from "@/lib/swim-groups";
 import { toGroupOption, toMemberGroupRequest } from "@/lib/swim-group-requests";
 import { memberError, memberJson, requireMemberAuth } from "@/lib/member-auth";
@@ -57,6 +58,7 @@ export async function GET(
           decisionNote: true,
           createdAt: true,
           decidedAt: true,
+          toGroupId: true,
           toGroup: { select: { name: true } },
         },
       }),
@@ -93,7 +95,7 @@ export async function GET(
     const nameById = new Map(Array.from(byId.values()).map((g) => [g.id, g.name]));
 
     return memberJson({
-      groupStatus: member.groupStatus,
+      groupStatus: memberGroupStatus(member),
       current,
       options,
       requests: requests.map((r) => toMemberGroupRequest(r, nameById)),

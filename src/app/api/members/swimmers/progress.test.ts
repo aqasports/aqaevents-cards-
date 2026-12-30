@@ -8,6 +8,10 @@ const { db } = vi.hoisted(() => ({
     swimApneaPresence: { groupBy: vi.fn() },
     swimApneaRecord: { groupBy: vi.fn() },
     swimGroup: { findMany: vi.fn() },
+    swimCard: { findUnique: vi.fn() },
+    swimPayment: { findMany: vi.fn() },
+    swimSession: { findMany: vi.fn() },
+    coach: { findMany: vi.fn() },
   },
 }));
 
@@ -26,6 +30,10 @@ function get(withToken = true) {
   });
 }
 
+function group(id: string, name: string, schedule: string) {
+  return { id, name, level: "beginner", schedule, active: true, coachName: null, staff: [{ coachId: "co_1", role: "lead" }] };
+}
+
 function member(overrides: Record<string, unknown> = {}) {
   return {
     id: "mem_1",
@@ -36,7 +44,15 @@ function member(overrides: Record<string, unknown> = {}) {
     photoUrl: null,
     groupId: "grp_1",
     notes: "Paiement en 2 fois [DEBT:2000]",
-    group: { id: "grp_1", name: "Kids Dauphins", level: "beginner", schedule: "Samedi 18:00 · Azal" },
+    group: group("grp_1", "Kids Dauphins", "Samedi 18:00 · Azal"),
+    groupStatus: "accepted",
+    formula: "G10",
+    duration: "6m",
+    priceDA: 1000,
+    paymentStatus: "unpaid",
+    dateOfStart: new Date("2026-10-01T00:00:00Z"),
+    subscriptionStart: null,
+    subscriptionEnd: new Date("2027-05-21T00:00:00Z"),
     attendances: [],
     techReviews: [],
     ...overrides,
@@ -53,6 +69,10 @@ beforeEach(() => {
   db.swimApneaPresence.groupBy.mockResolvedValue([]);
   db.swimApneaRecord.groupBy.mockResolvedValue([]);
   db.swimGroup.findMany.mockResolvedValue([]);
+  db.swimCard.findUnique.mockResolvedValue({ publicToken: "tok_public", status: "active" });
+  db.swimPayment.findMany.mockResolvedValue([{ amount: 1000, notes: null, paidAt: new Date("2026-10-02T00:00:00Z") }]);
+  db.swimSession.findMany.mockResolvedValue([]);
+  db.coach.findMany.mockResolvedValue([{ id: "co_1", name: "Amine Test" }]);
 });
 
 describe("GET /api/members/swimmers/[id]/progress", () => {
@@ -73,11 +93,11 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
     });
   });
 
-  it("does not read coach free text from the database", async () => {
+  it("does not read the coach's private text from the database", async () => {
     await GET(get(), params());
     const select = db.swimMember.findFirst.mock.calls[0][0].select;
     expect(Object.keys(select.techReviews.select).sort()).toEqual(
-      ["createdAt", "metrics", "recommendedLevel", "skills"].sort()
+      ["coachId", "createdAt", "metrics", "recommendedLevel", "skills"].sort()
     );
     expect(select.techReviews.where).toEqual({ status: { not: "draft" } });
   });
@@ -114,7 +134,7 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
       member({ notes: encodeMemberGroupIds("", ["grp_1", "grp_2"]) })
     );
     db.swimGroup.findMany.mockResolvedValueOnce([
-      { id: "grp_2", name: "Kids Requins", level: "intermediate", schedule: "Mercredi 17:30 · Azal" },
+      group("grp_2", "Kids Requins", "Mercredi 17:30 · Azal"),
     ]);
     const body = await (await GET(get(), params())).json();
     expect(db.swimGroup.findMany).toHaveBeenCalledWith(
@@ -122,6 +142,34 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
     );
     expect(body.groups.map((g: { id: string }) => g.id)).toEqual(["grp_1", "grp_2"]);
     expect(body.groups[1].slots).toEqual([{ day: "wednesday", time: "17:30", location: "Azal" }]);
+  });
+
+  it("returns the next sessions and the card, with a payment status but no amount", async () => {
+    const body = await (await GET(get(), params())).json();
+    expect(body.groupStatus).toBe("accepted");
+    expect(body.upcoming[0]).toMatchObject({
+      time: "18:00",
+      location: "Azal",
+      groupName: "Kids Dauphins",
+      coachName: "Amine Test",
+      coachId: "co_1",
+    });
+    expect(body.card).toMatchObject({ tier: "gold", validUntil: "2027-05-21", paymentStatus: "paid" });
+    expect(body.card.qrDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(JSON.stringify(body)).not.toContain("1000");
+  });
+
+  it("shows no plan, session or QR for a swimmer without group or card", async () => {
+    db.swimMember.findFirst.mockResolvedValueOnce(
+      member({ groupId: null, group: null, notes: null, groupStatus: "proposed" })
+    );
+    db.swimCard.findUnique.mockResolvedValueOnce(null);
+    const body = await (await GET(get(), params())).json();
+    expect(body).toMatchObject({
+      groupStatus: "none",
+      upcoming: [],
+      card: { tier: "unassigned", validUntil: null, paymentStatus: null, qrDataUrl: null },
+    });
   });
 
   it("answers a server error without details", async () => {

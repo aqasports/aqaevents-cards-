@@ -17,10 +17,12 @@ import {
   type SupportedLocale,
 } from "../i18n/translations";
 import {
-  readChatPushThreadId,
+  readCoachPush,
   registerCoachPushNotifications,
   scheduleLocalSessionReminders,
 } from "../notifications/push";
+import type { Yell } from "../contract/feed-contract";
+import { feedChanged, resetFeed } from "../social/store";
 import type { OutboxMutation } from "../sync/outbox";
 
 const BOOTSTRAP_CACHE_KEY = "aqa_coach_v2_bootstrap_cache";
@@ -116,6 +118,12 @@ interface CoachStoreValue {
   markChatThreadRead: (threadId: string, newestMessageAt: string | null) => void;
   /** A team thread was locked or opened again from its screen. */
   setChatThreadLockedLocal: (threadId: string, isLocked: boolean) => void;
+  /** Fetches the YELLs: after a push, or when the YELL screen opens. */
+  loadYells: () => Promise<void>;
+  /** A YELL was sent or taken back on this phone. */
+  setYells: (change: (yells: Yell[]) => Yell[], left?: number) => void;
+  /** The coach chose or removed their photo. */
+  setMyPhoto: (photoUrl: string | null) => Promise<void>;
 }
 
 const CoachStoreContext = createContext<CoachStoreValue | null>(null);
@@ -221,6 +229,34 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     );
   }, []);
 
+  const setYells = useCallback((change: (yells: Yell[]) => Yell[], left?: number) => {
+    setBootstrap((prev) =>
+      prev ? { ...prev, yells: change(prev.yells), yellsLeft: left ?? prev.yellsLeft } : prev
+    );
+  }, []);
+
+  const loadYells = useCallback(async () => {
+    const { yells, left } = await coachApiClient.getYells();
+    setYells(() => yells, left);
+  }, [setYells]);
+
+  const setMyPhoto = useCallback(
+    async (photoUrl: string | null) => {
+      if (!user) return;
+      const next = { ...user, photoUrl };
+      setUser(next);
+      setBootstrap((prev) => {
+        if (!prev) return prev;
+        const allCoaches = prev.allCoaches.map((c) => (c.id === next.coachId ? { ...c, photoUrl } : c));
+        return { ...prev, coach: next, allCoaches, colleagues: allCoaches };
+      });
+      await coachApiClient.saveProfile(next);
+      // The coach's posts and comments carry the photo.
+      feedChanged();
+    },
+    [user]
+  );
+
   useEffect(() => {
     remindersOnRef.current = localRemindersEnabled && notifySettings.notifySessionReminder;
   }, [localRemindersEnabled, notifySettings.notifySessionReminder]);
@@ -272,6 +308,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       setUser(null);
       setBootstrap(null);
       resetChat();
+      resetFeed();
     };
 
     (async () => {
@@ -353,12 +390,11 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
 
     const appStateSub = AppState.addEventListener("change", handleAppState);
     const pushSub = Notifications.addNotificationReceivedListener((notification) => {
-      // A message only needs the conversations, not the whole workspace.
-      const chatThreadId = readChatPushThreadId(notification);
-      if (chatThreadId) {
-        onChatPush(chatThreadId);
-        return;
-      }
+      // A message, a post or a YELL needs only its own data, not the whole workspace.
+      const push = readCoachPush(notification);
+      if (push?.type === "chat") return onChatPush(push.threadId);
+      if (push?.type === "feed") return feedChanged();
+      if (push?.type === "yell") return void loadYells().catch(() => {});
       if (AppState.currentState === "active") {
         void refreshWorkspace();
       }
@@ -368,7 +404,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
       appStateSub.remove();
       pushSub.remove();
     };
-  }, [user, refreshWorkspace, biometricEnabled, onChatPush]);
+  }, [user, refreshWorkspace, biometricEnabled, onChatPush, loadYells]);
 
   const chooseGroups = useCallback(
     async (coachId: string | null) => {
@@ -518,6 +554,7 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
     setOutboxItems([]);
     setRejectedItems([]);
     resetChat();
+    resetFeed();
   }, [resetChat]);
 
   const flushOfflineOutbox = useCallback(async () => {
@@ -578,6 +615,9 @@ export function CoachStoreProvider({ children }: { children: React.ReactNode }) 
         onChatPush,
         markChatThreadRead,
         setChatThreadLockedLocal,
+        loadYells,
+        setYells,
+        setMyPhoto,
       }}
     >
       {children}

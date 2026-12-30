@@ -51,6 +51,7 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: t("nav.today"), tabBarIcon: tabIcon("calendar-outline", "calendar") }} />
+      <Tabs.Screen name="feed" options={{ title: t("nav.feed"), tabBarIcon: tabIcon("images-outline", "images") }} />
       <Tabs.Screen name="groups" options={{ title: t("nav.groups"), tabBarIcon: tabIcon("people-outline", "people") }} />
       <Tabs.Screen name="suivi-tech" options={{ title: t("nav.suivi"), tabBarIcon: tabIcon("stats-chart-outline", "stats-chart") }} />
       <Tabs.Screen

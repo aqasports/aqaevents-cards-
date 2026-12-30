@@ -314,7 +314,7 @@ export function bestReviewRecords(shapedReviews: ShapedTechReview[]): {
 }
 
 // ---------------------------------------------------------------------------
-// Members app progress (read-only, no coach free text)
+// Members app progress (read-only; the only coach text is the word written for the family)
 // ---------------------------------------------------------------------------
 
 const FRENCH_DAY_TO_KEY: Record<string, MemberWeekDay> = {
@@ -344,6 +344,37 @@ export function isPresentAttendance(status: string | null | undefined): boolean 
   return norm === "present" || norm === "late";
 }
 
+// Since this day the coach app labels this field "visible sur le dossier membre" ("visible par la
+// famille" since 2026-12-29). Words first written before it stay private.
+const COACH_WORD_VISIBLE_SINCE = new Date("2026-11-10T00:00:00Z");
+
+/**
+ * The latest word the coach wrote for the family. Each review copies the previous word when the
+ * coach leaves it alone, so the author and the day are those of the first review that has it.
+ * `shaped` must be newest first.
+ */
+function latestCoachWord(
+  shaped: ShapedTechReview[],
+  coaches: Array<{ id: string; name: string }>
+): MemberProgressResponse["coachWord"] {
+  let text = "";
+  let first: ShapedTechReview | null = null;
+  for (const review of shaped) {
+    const raw = (review.skillsJson._meta as Record<string, unknown> | undefined)?.wordFromCoach;
+    const word = typeof raw === "string" ? raw.trim() : "";
+    if (!word) continue;
+    if (first && word !== text) break;
+    text = word;
+    first = review;
+  }
+  if (!first || new Date(first.createdAt) < COACH_WORD_VISIBLE_SINCE) return null;
+  return {
+    text,
+    coachName: coaches.find((c) => c.id === first.coachId)?.name ?? null,
+    date: first.createdAt,
+  };
+}
+
 export interface MemberProgressInput {
   member: {
     id: string;
@@ -362,10 +393,12 @@ export interface MemberProgressInput {
   attendanceCounts: Array<{ status: string; _count: { _all: number } }>;
   apneaPresenceCounts: Array<{ status: string; _count: { _all: number } }>;
   apneaRecordMax: Array<{ kind: string; _max: { value: number | null } }>;
+  /** To name the author of the coach's word. */
+  coaches?: Array<{ id: string; name: string }>;
   now?: Date;
 }
 
-/** Builds the members-app progress reply. Contains no coach notes, notes, phone or payments. */
+/** Builds the members-app progress reply. Contains no technical observation, notes, phone or payments. */
 export function buildMemberProgress(input: MemberProgressInput): MemberProgressResponse {
   const { member } = input;
   const skillLabelMap = buildSkillLabelLookup(member.category);
@@ -377,8 +410,10 @@ export function buildMemberProgress(input: MemberProgressInput): MemberProgressR
 
   let present = 0;
   let absent = 0;
+  let excused = 0;
   for (const row of [...input.attendanceCounts, ...input.apneaPresenceCounts]) {
     if (isPresentAttendance(row.status)) present += row._count._all;
+    else if (row.status === "excused") excused += row._count._all;
     else absent += row._count._all;
   }
   const total = present + absent;
@@ -410,16 +445,20 @@ export function buildMemberProgress(input: MemberProgressInput): MemberProgressR
     lastTouchedBar: cumulativeBilan.lastTouchedBar,
     reviewCount: shaped.length,
     lastReviewAt: member.techReviews[0]?.createdAt.toISOString() ?? null,
+    coachWord: latestCoachWord(shaped, input.coaches ?? []),
     attendance: {
       present,
       absent,
+      excused,
       total,
       rate: total > 0 ? Math.round((present / total) * 100) : null,
       recent: member.attendances.map((a) => ({
         date: a.session.sessionDate.toISOString().slice(0, 10),
         time: a.session.startTime,
         groupName: a.session.group?.name ?? null,
+        // Apps installed before "excused" existed only accept these two values.
         status: isPresentAttendance(a.status) ? ("present" as const) : ("absent" as const),
+        ...(a.status === "excused" ? { excused: true } : {}),
       })),
     },
     records: {

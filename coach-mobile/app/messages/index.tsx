@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
 import {
+  AqaBottomBar,
+  AqaButton,
+  AqaChips,
   AqaEmpty,
   AqaLoadError,
   AqaLoading,
@@ -12,21 +15,32 @@ import {
   Icon,
   Txt,
 } from "../../src/components/AqaUi";
+import { threadKindKey, ThreadPicture, threadTitle } from "../../src/components/ThreadLook";
 import type { ChatThreadSummary } from "../../src/contract";
 import { formatChatStamp } from "../../src/i18n/format";
+import { toast } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
+type Filter = "all" | "coaches" | "groups" | "families";
+const IN_FILTER: Record<Filter, ReadonlyArray<ChatThreadSummary["kind"]>> = {
+  all: ["group", "direct", "coach_direct", "coaches"],
+  coaches: ["coaches", "coach_direct"],
+  groups: ["group"],
+  families: ["direct"],
+};
+
 /**
- * The coach's conversations: the team thread of each group they coach and, when family threads are
- * on, one thread per swimmer whose family wrote. Fetched on open (2-minute gate), on pull-to-refresh
+ * The coach's conversations: the room of all coaches, other coaches, the team thread of each group
+ * and the families. Fetched on open (2-minute gate), on pull-to-refresh
  * and when a message push arrives. No polling.
  */
 export default function MessagesScreen() {
   const router = useRouter();
-  const { t, chatThreads, isLoadingChat, chatLoadFailed, loadChatThreads } = useCoachStore();
+  const { t, user, chatThreads, isLoadingChat, chatLoadFailed, loadChatThreads } = useCoachStore();
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
 
   useEffect(() => {
     void loadChatThreads(chatThreads === null);
@@ -40,27 +54,26 @@ export default function MessagesScreen() {
       router.push(`/messages/${thread.threadId}`);
       return;
     }
-    if (!thread.groupId) return;
+    if (thread.kind !== "coaches" && !thread.groupId) return;
     setOpeningKey(thread.key);
     try {
-      const threadId = await coachApiClient.openChatThread({ groupId: thread.groupId });
+      const threadId = await coachApiClient.openChatThread(
+        thread.kind === "coaches" ? { room: "coaches" } : { groupId: thread.groupId! }
+      );
       router.push(`/messages/${threadId}`);
     } catch (err) {
-      Alert.alert(
-        t("common.error"),
-        err instanceof CoachApiError && err.isNetworkError ? t("messages.offline") : t("messages.open_error")
-      );
+      toast(err instanceof CoachApiError && err.isNetworkError ? t("messages.offline") : t("messages.open_error"), "bad");
     } finally {
       setOpeningKey(null);
     }
   };
 
   const renderItem = ({ item }: { item: ChatThreadSummary }) => {
-    const isGroup = item.kind === "group";
-    const kindLabel = isGroup ? t("messages.kind_group") : t("messages.kind_family");
+    const title = threadTitle(item, t);
+    const kindLabel = t(threadKindKey(item.kind));
     const when = item.lastMessageAt ? formatChatStamp(item.lastMessageAt) : t("messages.no_message_yet");
     const label = [
-      item.title,
+      title,
       kindLabel,
       item.isLocked ? t("messages.locked_short") : null,
       item.unread ? t("messages.unread") : null,
@@ -79,11 +92,9 @@ export default function MessagesScreen() {
         android_ripple={{ color: C.rippleLight }}
         style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
       >
-        <View style={styles.icon} importantForAccessibility="no-hide-descendants">
-          <Icon name={isGroup ? "people" : "person"} color={item.unread ? C.primary : C.textMuted} />
-        </View>
+        <ThreadPicture kind={item.kind} title={title} photoUrl={item.photoUrl} on={item.unread} />
         <View style={styles.flex} importantForAccessibility="no-hide-descendants">
-          <Txt v="name">{item.title}</Txt>
+          <Txt v="name">{title}</Txt>
           <View style={styles.line}>
             <Txt v="meta" color={C.textMuted}>
               {kindLabel}
@@ -111,14 +122,21 @@ export default function MessagesScreen() {
 
   return (
     <AqaScreen>
-      <AqaScreenHeader title={t("messages.title")} subtitle={t("messages.subtitle")} />
+      <AqaScreenHeader title={t("messages.title")} />
+      <AqaChips
+        label={t("messages.filter")}
+        value={filter}
+        onChange={(key) => setFilter(key as Filter)}
+        options={(["all", "coaches", "groups", "families"] as const).map((key) => ({ key, label: t(`messages.filter_${key}`) }))}
+      />
       {firstLoad && chatLoadFailed && !isLoadingChat ? (
         <AqaLoadError text={t("messages.load_error")} onRetry={() => void loadChatThreads(true)} />
       ) : firstLoad ? (
         <AqaLoading />
       ) : (
         <FlatList
-          data={chatThreads ?? []}
+          style={styles.flex}
+          data={(chatThreads ?? []).filter((thread) => IN_FILTER[filter].includes(thread.kind))}
           keyExtractor={(thread) => thread.key}
           renderItem={renderItem}
           ListHeaderComponent={
@@ -126,7 +144,7 @@ export default function MessagesScreen() {
               <AqaNotice icon="cloud-offline-outline" tone="danger" text={t("messages.load_error")} />
             ) : undefined
           }
-          ListEmptyComponent={<AqaEmpty icon="chatbubbles-outline" text={t("messages.empty")} />}
+          ListEmptyComponent={<AqaEmpty icon="chatbubbles-outline" text={t(filter === "all" ? "messages.empty" : "messages.empty_filter")} />}
           ListFooterComponent={
             <Txt v="meta" color={C.textMuted} style={styles.footer}>
               {t("messages.footer_hint")}
@@ -146,6 +164,12 @@ export default function MessagesScreen() {
           }
         />
       )}
+      <AqaBottomBar>
+        {user && !user.isAssistant ? (
+          <AqaButton kind="secondary" icon="megaphone-outline" label={t("yell.title")} onPress={() => router.push("/messages/yell")} style={styles.flex} />
+        ) : null}
+        <AqaButton icon="create-outline" label={t("messages.new")} onPress={() => router.push("/messages/new")} style={styles.flex} />
+      </AqaBottomBar>
     </AqaScreen>
   );
 }
@@ -162,14 +186,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: C.border,
-  },
-  icon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: C.surfaceControl,
   },
   end: { alignItems: "flex-end", gap: 6 },
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.primary },

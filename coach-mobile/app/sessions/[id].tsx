@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { coachApiClient } from "../../src/api/client";
+import { coachApiClient, errorText } from "../../src/api/client";
 import {
   AqaBadgePicker,
   AqaBottomBar,
@@ -36,6 +36,7 @@ import type {
   StrokeBars,
 } from "../../src/contract";
 import { formatDay, formatTimeRange } from "../../src/i18n/format";
+import { ask, tell, toast } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 import {
@@ -421,24 +422,19 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
   };
 
   // Closing a session is final on the server, so confirm with the counts first.
-  const confirmCloseSession = () => {
+  const confirmCloseSession = async () => {
     if (!id || saving || isViewOnly) return;
     if (rows.length === 0) {
-      Alert.alert(t("common.error"), t("errors.empty_attendance"));
+      void tell(t("common.error"), t("errors.empty_attendance"));
       return;
     }
     const present = rows.filter((r) => r.status === "present").length;
-    Alert.alert(
-      t("attendance.confirm_close_title"),
-      t("attendance.confirm_close_body", {
-        present,
-        absent: rows.length - present,
-      }),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        { text: t("attendance.close_and_save"), onPress: () => void handleSaveSession() },
-      ]
-    );
+    const yes = await ask({
+      title: t("attendance.confirm_close_title"),
+      body: t("attendance.confirm_close_body", { present, absent: rows.length - present }),
+      confirm: t("attendance.close_and_save"),
+    });
+    if (yes) await handleSaveSession();
   };
 
   const handleSaveSession = async () => {
@@ -502,21 +498,16 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
       });
 
       await refreshWorkspace();
-      Alert.alert(
-        t("app.title"),
-        res.mode === "offline"
-          ? t("attendance.saved_offline")
-          : res.honorRefused
-          ? `${t("attendance.saved_online")}\n\n${t("errors.honor_locked")}`
-          : t("attendance.saved_online")
-      );
+      // Something to know stays until read; plain success passes by.
+      if (res.mode === "online" && res.honorRefused) {
+        void tell(t("attendance.saved_online"), t("errors.honor_locked"));
+      } else {
+        toast(res.mode === "offline" ? t("attendance.saved_offline") : t("attendance.saved_online"));
+      }
       router.back();
     } catch (err) {
       const key = serverMessageKey((err as { code?: unknown }).code);
-      Alert.alert(
-        t("common.error"),
-        key ? t(key) : err instanceof Error ? err.message : t("common.error")
-      );
+      void tell(t("common.error"), key ? t(key) : errorText(err, t));
     } finally {
       setSaving(false);
     }

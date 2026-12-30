@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { memberGroupStatus } from "@/lib/member-home";
 import { memberGroupResponseRequestSchema } from "@/lib/member-contract";
 import { memberError, memberJson, readJsonBody, requireMemberAuth } from "@/lib/member-auth";
 
@@ -30,6 +31,8 @@ export async function POST(
         id: true,
         swimId: true,
         groupStatus: true,
+        groupId: true,
+        notes: true,
         fullName: true,
         phone: true,
         email: true,
@@ -40,7 +43,7 @@ export async function POST(
       },
     });
     if (!member) return memberError("NOT_FOUND", 404);
-    if (member.groupStatus !== "proposed") return memberError("NOTHING_TO_ANSWER", 409);
+    if (memberGroupStatus(member) !== "proposed") return memberError("NOTHING_TO_ANSWER", 409);
 
     if (parsed.data.accept) {
       await prisma.swimMember.update({ where: { id: member.id }, data: { groupStatus: "accepted" } });

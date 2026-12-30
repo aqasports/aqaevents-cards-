@@ -1,13 +1,15 @@
 import React from "react";
-import { StyleSheet, Text, View, type ColorValue } from "react-native";
-import { Tabs } from "expo-router";
+import { Pressable, StyleSheet, View, type ColorValue } from "react-native";
+import { Tabs, useRouter, useSegments } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AqaLogoMark, LanguageSwitcherPill, type AqaIconName } from "../../src/components/AqaUi";
+import { Txt, type AqaIconName } from "../../src/components/AqaUi";
+import { memberApiClient } from "../../src/api/client";
+import { YellBanner } from "../../src/social";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
+import { AqaTokens, aqaColors, aqaType } from "../../src/theme/tokens";
 
-const TAB_BAR_HEIGHT = 60;
+const TAB_BAR_HEIGHT = 68;
 
 /**
  * Outline icon when inactive, filled when active: one icon family, one style per state.
@@ -30,34 +32,61 @@ function tabIcon(outline: AqaIconName, filled: AqaIconName) {
   return TabIcon;
 }
 
+const TITLES: Record<string, string> = {
+  suivi: "nav.progress",
+  cards: "nav.cards",
+  news: "nav.news",
+  store: "nav.store",
+  chat: "chat.title",
+  profile: "profile.title",
+};
+
+function HeaderButton({ icon, label, onPress, dot }: { icon: AqaIconName; label: string; onPress: () => void; dot?: boolean }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={styles.headerButton}>
+      <Ionicons name={icon} size={AqaTokens.icon.lg} color={aqaColors.text} />
+      {dot ? <View style={styles.headerDot} /> : null}
+    </Pressable>
+  );
+}
+
+/** The screen's title, then Messages and Profile, which have no tab. */
 function AppTopBar() {
-  const { t, activeSwimmer } = useMemberStore();
+  const { t, hasUnreadChat } = useMemberStore();
+  const router = useRouter();
+  const segments: string[] = useSegments();
   return (
     <View style={styles.topBar}>
-      <AqaLogoMark height={30} />
-      <View style={{ flex: 1 }}>
-        <Text style={styles.topBarTitle} accessibilityRole="header" numberOfLines={1}>
-          {t("app.title")}
-        </Text>
-        <Text style={styles.topBarSubtitle} numberOfLines={1}>
-          {activeSwimmer
-            ? t("account.viewing", { name: activeSwimmer.firstName || activeSwimmer.fullName })
-            : t("app.subtitle")}
-        </Text>
-      </View>
-      <LanguageSwitcherPill compact />
+      <Txt v="screen" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>
+        {t(TITLES[segments[1] ?? ""] ?? "home.title")}
+      </Txt>
+      <HeaderButton
+        icon="chatbubbles-outline"
+        label={hasUnreadChat ? `${t("nav.chat")}, ${t("chat.unread")}` : t("nav.chat")}
+        onPress={() => router.navigate("/chat")}
+        dot={hasUnreadChat}
+      />
+      <HeaderButton icon="person-circle-outline" label={t("nav.profile")} onPress={() => router.navigate("/profile")} />
     </View>
   );
 }
 
 export default function TabsLayout() {
-  const { t, hasUnreadNews, hasUnreadChat } = useMemberStore();
+  const { t, isRtl, hasUnreadNews, yells } = useMemberStore();
+  const router = useRouter();
   // react-native-safe-area-context handles notch, status bar and gesture bar on iOS and Android.
   const insets = useSafeAreaInsets();
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <AppTopBar />
+      <YellBanner
+        yells={yells}
+        onReply={async (yell) => {
+          const threadId = await memberApiClient.replyToYell(yell.id);
+          router.push(`/chat/${threadId}`);
+        }}
+      />
       <View style={{ flex: 1 }}>
         <Tabs
           screenOptions={{
@@ -73,7 +102,7 @@ export default function TabsLayout() {
             },
             tabBarActiveTintColor: aqaColors.accent,
             tabBarInactiveTintColor: aqaColors.textLight,
-            tabBarLabelStyle: styles.tabLabel,
+            tabBarLabelStyle: aqaType("label", isRtl),
             tabBarItemStyle: { paddingHorizontal: 0 },
             tabBarAllowFontScaling: true,
           }}
@@ -81,29 +110,33 @@ export default function TabsLayout() {
           <Tabs.Screen
             name="index"
             options={{
+              title: t("nav.home"),
+              tabBarIcon: tabIcon("home-outline", "home"),
+            }}
+          />
+          <Tabs.Screen
+            name="suivi"
+            options={{
               title: t("nav.progress"),
               tabBarIcon: tabIcon("trending-up-outline", "trending-up"),
+            }}
+          />
+          <Tabs.Screen
+            name="cards"
+            options={{
+              title: t("nav.cards"),
+              tabBarIcon: tabIcon("card-outline", "card"),
             }}
           />
           <Tabs.Screen
             name="news"
             options={{
               title: t("nav.news"),
-              tabBarIcon: tabIcon("newspaper-outline", "newspaper"),
+              tabBarIcon: tabIcon("images-outline", "images"),
               // A small dot, never a number: one post or ten, the tab only says "something new".
               tabBarBadge: hasUnreadNews ? "" : undefined,
               tabBarBadgeStyle: styles.newsDot,
               tabBarAccessibilityLabel: hasUnreadNews ? `${t("nav.news")}, ${t("news.unread")}` : t("nav.news"),
-            }}
-          />
-          <Tabs.Screen
-            name="chat"
-            options={{
-              title: t("nav.chat"),
-              tabBarIcon: tabIcon("chatbubbles-outline", "chatbubbles"),
-              tabBarBadge: hasUnreadChat ? "" : undefined,
-              tabBarBadgeStyle: styles.newsDot,
-              tabBarAccessibilityLabel: hasUnreadChat ? `${t("nav.chat")}, ${t("chat.unread")}` : t("nav.chat"),
             }}
           />
           <Tabs.Screen
@@ -113,13 +146,9 @@ export default function TabsLayout() {
               tabBarIcon: tabIcon("bag-handle-outline", "bag-handle"),
             }}
           />
-          <Tabs.Screen
-            name="profile"
-            options={{
-              title: t("nav.profile"),
-              tabBarIcon: tabIcon("person-circle-outline", "person-circle"),
-            }}
-          />
+          {/* Opened from the header. */}
+          <Tabs.Screen name="chat" options={{ href: null }} />
+          <Tabs.Screen name="profile" options={{ href: null }} />
         </Tabs>
       </View>
     </View>
@@ -134,26 +163,28 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    backgroundColor: aqaColors.shell,
-    borderBottomWidth: 1,
-    borderBottomColor: aqaColors.borderSubtle,
+    gap: 8,
     paddingHorizontal: AqaTokens.spacing.md,
-    paddingVertical: 10,
-    minHeight: AqaTokens.touch.min + 12,
+    paddingVertical: 8,
   },
-  topBarTitle: {
-    color: aqaColors.textPrimary,
-    fontFamily: aqaFonts.displayHeavy,
-    fontSize: AqaTokens.fontSize.title + 2,
-    letterSpacing: AqaTokens.letterSpacing.title,
-    textTransform: "uppercase",
+  headerButton: {
+    width: AqaTokens.touch.min,
+    height: AqaTokens.touch.min,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8,
+    backgroundColor: aqaColors.surfaceControl,
   },
-  topBarSubtitle: {
-    color: aqaColors.textMuted,
-    fontFamily: aqaFonts.body,
-    fontSize: AqaTokens.fontSize.caption,
-    marginTop: 1,
+  headerDot: {
+    position: "absolute",
+    top: 7,
+    end: 7,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: aqaColors.surfaceControl,
+    backgroundColor: aqaColors.accent,
   },
   tabIconWrap: {
     alignItems: "center",
@@ -166,13 +197,6 @@ const styles = StyleSheet.create({
     width: 32,
     height: 3,
     backgroundColor: aqaColors.accent,
-  },
-  tabLabel: {
-    fontFamily: aqaFonts.display,
-    fontSize: AqaTokens.fontSize.caption,
-    // No tracking: "PROGRESSION" must fit one fifth of a 360dp screen.
-    letterSpacing: 0,
-    textTransform: "uppercase",
   },
   newsDot: {
     minWidth: 9,

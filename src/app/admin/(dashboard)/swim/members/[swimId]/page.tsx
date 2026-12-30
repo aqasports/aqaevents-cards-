@@ -3,7 +3,7 @@
 import { useEffect, useState, use, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { PageHeader, Badge, Button, Input, Card } from "@/components/admin/ui";
+import { Alert, PageHeader, Badge, Button, Input, Card } from "@/components/admin/ui";
 import { calculateSwimPrice, resolveMultiGroupFormula } from "@/lib/swim-pricing";
 import {
   isMemberPoolPaid,
@@ -268,6 +268,7 @@ export default function AdminSwimmerProfilePage({
   const [assignDuration, setAssignDuration] = useState("3m");
   const [assignFrequency, setAssignFrequency] = useState<number>(1);
   const [savingGroup, setSavingGroup] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const [confirmingGroup, setConfirmingGroup] = useState(false);
 
   // Delete profile state
@@ -824,6 +825,7 @@ export default function AdminSwimmerProfilePage({
   async function handleChangeGroup() {
     if (!member || selectedGroupIds.length === 0) return;
     setSavingGroup(true);
+    setGroupError(null);
     setError(null);
     try {
       const selectedGroupObjs = selectedGroupIds
@@ -852,7 +854,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json();
-        window.alert(d.error || "Failed to change group.");
+        setGroupError(d.error || "Failed to change group.");
         return;
       }
       setShowChangeGroup(false);
@@ -908,6 +910,7 @@ export default function AdminSwimmerProfilePage({
   async function handleRemoveGroup() {
     if (!member) return;
     setSavingGroup(true);
+    setGroupError(null);
     try {
       const parsedDebt = parseDebtFromNotes(member.notes);
       const res = await fetch(`/api/admin/swim/members/${member.id}`, {
@@ -922,7 +925,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        window.alert(d.error || "Failed to remove group.");
+        setGroupError(d.error || "Failed to remove group.");
       }
       await loadMember();
     } finally {
@@ -935,6 +938,7 @@ export default function AdminSwimmerProfilePage({
     const currentIds = member.groupIds || (member.groupId ? [member.groupId] : []);
     const remainingIds = currentIds.filter((id) => id !== slotGroupId);
     setSavingGroup(true);
+    setGroupError(null);
     try {
       const remainingGroupObjs = remainingIds
         .map((id) => groups.find((g) => g.id === id))
@@ -960,7 +964,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        window.alert(d.error || "Failed to remove group.");
+        setGroupError(d.error || "Failed to remove group.");
       }
       await loadMember();
     } finally {
@@ -1360,6 +1364,12 @@ export default function AdminSwimmerProfilePage({
                 <p className="text-xs italic text-[var(--muted)]">No active training groups assigned yet.</p>
               ) : null}
 
+              {groupError && !showChangeGroup && (
+                <div className="mt-3">
+                  <Alert tone="danger">{groupError}</Alert>
+                </div>
+              )}
+
               {appRequestNotice && (
                 <div className="mt-3 p-2.5 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-cyan-200 text-xs" aria-live="polite">
                   {appRequestNotice}
@@ -1573,6 +1583,7 @@ export default function AdminSwimmerProfilePage({
                     </div>
                   )}
 
+                  {groupError && <Alert tone="danger">{groupError}</Alert>}
                   <div className="flex gap-2">
                     <Button
                       variant="primary"

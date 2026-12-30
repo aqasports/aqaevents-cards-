@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { Alert, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { coachApiClient } from "../../src/api/client";
+import { coachApiClient, errorText } from "../../src/api/client";
 import {
   AqaButton,
   AqaEmpty,
@@ -10,12 +10,13 @@ import {
   AqaScreen,
   AqaSegmented,
   AqaSheet,
-  AqaTabHeader,
   AqaTag,
   Txt,
 } from "../../src/components/AqaUi";
+import { AqaTabHeader } from "../../src/components/TabHeader";
 import type { ReplacementItem } from "../../src/contract";
 import { formatCategory, formatDay, formatTimeRange } from "../../src/i18n/format";
+import { tell } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
@@ -53,7 +54,7 @@ export default function ReplacementsScreen() {
       await coachApiClient.respondReplacement(id, accept, reason);
       await refreshWorkspace();
     } catch (err) {
-      Alert.alert(t("common.error"), err instanceof Error ? err.message : t("common.error"));
+      void tell(t("common.error"), errorText(err, t));
     } finally {
       setBusyId(null);
     }

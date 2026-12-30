@@ -162,12 +162,14 @@ describe("buildMemberProgress", () => {
 
     expect(result.attendance).toEqual({
       present: 8,
-      absent: 2,
-      total: 10,
-      rate: 80,
+      // One real absence out of 9 counted sessions: the excused one does not lower the rate.
+      absent: 1,
+      excused: 1,
+      total: 9,
+      rate: 89,
       recent: [
         { date: "2026-11-18", time: "18:00", groupName: "Kids Dauphins", status: "present" },
-        { date: "2026-11-16", time: "18:00", groupName: null, status: "absent" },
+        { date: "2026-11-16", time: "18:00", groupName: null, status: "absent", excused: true },
       ],
     });
 
@@ -183,13 +185,42 @@ describe("buildMemberProgress", () => {
     expect(result.generatedAt).toBe("2026-11-26T12:00:00.000Z");
   });
 
-  it("never carries coach notes or body measurements", () => {
+  it("never carries the technical observation or body measurements", () => {
     const json = JSON.stringify(buildMemberProgress(input()));
     expect(json).not.toContain("Bonne glisse");
-    expect(json).not.toContain("Bravo");
     expect(json).not.toContain("weightKg");
     expect(json).not.toContain("heightCm");
     expect(json).not.toContain("wordFromCoach");
+  });
+
+  it("gives the coach's word to its first author and day, and hides words from before it was public", () => {
+    const review = (day: string, coachId: string, wordFromCoach: string | null) => ({
+      skills: v2Skills({ basics: 50, crawl: 0, backstroke: 0, breaststroke: 0, butterfly: 0 }, "floater", { wordFromCoach }),
+      metrics: null,
+      recommendedLevel: null,
+      createdAt: new Date(`${day}T19:00:00Z`),
+      coachId,
+    });
+    const word = (...techReviews: ReturnType<typeof review>[]) =>
+      buildMemberProgress(
+        input({
+          member: { ...input().member, techReviews },
+          coaches: [{ id: "co_1", name: "Amine Test" }, { id: "co_2", name: "Sara Test" }],
+        })
+      ).coachWord;
+
+    // Copied by another coach's later review: still Amine's word, from the 20th.
+    expect(
+      word(
+        review("2026-12-10", "co_2", null),
+        review("2026-12-05", "co_2", "Bravo"),
+        review("2026-11-20", "co_1", "Bravo"),
+        review("2026-11-15", "co_2", "Continue")
+      )
+    ).toEqual({ text: "Bravo", coachName: "Amine Test", date: "2026-11-20T19:00:00.000Z" });
+    expect(word(review("2026-11-20", "gone", "Bravo"))?.coachName).toBeNull();
+    expect(word(review("2026-12-05", "co_2", "Bravo"), review("2026-11-09", "co_1", "Bravo"))).toBeNull();
+    expect(word(review("2026-12-05", "co_2", null))).toBeNull();
   });
 
   it("has no rate and no review date before the first session and evaluation", () => {

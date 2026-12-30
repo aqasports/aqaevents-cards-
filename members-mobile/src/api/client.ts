@@ -14,25 +14,31 @@ import {
   type ChatThreadSummary,
   isMemberApiErrorCode,
   memberAccountProfileSchema,
+  memberActivitiesResponseSchema,
   memberAuthResponseSchema,
+  memberEventsCardsResponseSchema,
   memberGroupRequestCreateSchema,
   memberGroupResponseRequestSchema,
   memberGroupsResponseSchema,
   memberLinkRequestSchema,
   memberLinkResponseSchema,
   memberMeResponseSchema,
-  memberNewsResponseSchema,
   memberProgressResponseSchema,
   memberPushTokenRequestSchema,
   memberRedeemRequestSchema,
+  memberStoreResponseSchema,
   memberTokenResponseSchema,
   type MemberAccountProfile,
+  type MemberActivity,
   type MemberApiErrorCode,
+  type MemberEventsCard,
   type MemberGroupRequestCreate,
   type MemberGroupsResponse,
-  type MemberNewsPost,
+  type MemberMeResponse,
   type MemberProgressResponse,
+  type MemberStoreResponse,
 } from "../contract";
+import type { Yell } from "../contract/feed-contract";
 
 // Build-time override (EXPO_PUBLIC_ERP_BASE_URL via eas.json) > app.json extra.apiBaseUrl > production.
 const DEFAULT_ERP_BASE_URL =
@@ -51,7 +57,14 @@ const KEY_PROFILE = "aqa_member_v1_profile";
 // requests the server is still completing.
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/** One id per message: a retry with the same id is stored once by the server. */
+export function newMutationId(): string {
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export type MemberClientErrorCode = MemberApiErrorCode | "NETWORK_ERROR";
+
+export type MemberLatestPost = NonNullable<MemberMeResponse["latestPost"]>;
 
 export interface SignedInAccount {
   account: MemberAccountProfile;
@@ -184,7 +197,8 @@ export class MemberApiClient {
     return this.refreshPromise;
   }
 
-  private async request(
+  /** Also used by the shared feed screens (src/social/host.tsx). */
+  async request(
     path: string,
     options: { method?: "GET" | "POST"; body?: unknown; skipAuth?: boolean } = {}
   ): Promise<unknown> {
@@ -291,15 +305,56 @@ export class MemberApiClient {
     return parsed.data;
   }
 
-  /** The account, its swimmers, and the tab dots (newest news date, unread chat). */
-  async getMe(): Promise<{ account: MemberAccountProfile; newsLatestAt: string | null; chatUnread: boolean }> {
+  /** AQA Events cards recorded under the signed-in phone number. */
+  async getEventsCards(): Promise<MemberEventsCard[]> {
+    const parsed = memberEventsCardsResponseSchema.safeParse(await this.request("/api/members/events-cards"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.cards;
+  }
+
+  async getStore(): Promise<MemberStoreResponse> {
+    const parsed = memberStoreResponseSchema.safeParse(await this.request("/api/members/store"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data;
+  }
+
+  async getActivities(): Promise<MemberActivity[]> {
+    const parsed = memberActivitiesResponseSchema.safeParse(await this.request("/api/members/activities"));
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.activities;
+  }
+
+  /** Tells the club this swimmer is interested. Asking twice keeps one request. */
+  async sendActivityInterest(activityId: string, swimmerId: string): Promise<void> {
+    await this.request("/api/members/activities", { method: "POST", body: { activityId, swimmerId } });
+  }
+
+  /** Opens the private conversation with the coach who sent the YELL. */
+  async replyToYell(yellId: string): Promise<string> {
+    const parsed = chatOpenResponseSchema.safeParse(
+      await this.request(`/api/members/yells/${encodeURIComponent(yellId)}/reply`, { method: "POST", body: {} })
+    );
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data.threadId;
+  }
+
+  /** The account, its swimmers, the newest news post and the unread chat dot. */
+  async getMe(): Promise<{
+    account: MemberAccountProfile;
+    newsLatestAt: string | null;
+    latestPost: MemberLatestPost | null;
+    chatUnread: boolean;
+    yells: Yell[];
+  }> {
     const parsed = memberMeResponseSchema.safeParse(await this.request("/api/members/me"));
     if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
     await this.saveProfile(parsed.data.account);
     return {
       account: parsed.data.account,
       newsLatestAt: parsed.data.newsLatestAt ?? null,
+      latestPost: parsed.data.latestPost ?? null,
       chatUnread: parsed.data.chatUnread ?? false,
+      yells: parsed.data.yells ?? [],
     };
   }
 
@@ -343,11 +398,6 @@ export class MemberApiClient {
     });
   }
 
-  async getNews(): Promise<MemberNewsPost[]> {
-    const parsed = memberNewsResponseSchema.safeParse(await this.request("/api/members/news"));
-    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
-    return parsed.data.posts;
-  }
 
   async logout(): Promise<void> {
     try {

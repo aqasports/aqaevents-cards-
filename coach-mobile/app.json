@@ -2,7 +2,7 @@
   "expo": {
     "name": "AQA Coaches Pro",
     "slug": "aqa-coaches-pro",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/coach_logo.png",
     "scheme": "aqacoaches",
@@ -12,13 +12,15 @@
       "supportsTablet": true,
       "bundleIdentifier": "pro.aqasports.coaches",
       "infoPlist": {
-        "NSCameraUsageDescription": "AQA Coaches uses the camera to scan swimmer QR cards for session attendance.",
-        "NSFaceIDUsageDescription": "AQA Coaches uses Face ID to protect swimmer and session data on shared devices."
+        "NSCameraUsageDescription": "AQA Coaches uses the camera to scan swimmer QR cards and to take photos and videos for posts and your profile.",
+        "NSFaceIDUsageDescription": "AQA Coaches uses Face ID to protect swimmer and session data on shared devices.",
+        "NSMicrophoneUsageDescription": "AQA Coaches uses the microphone to record the sound of the videos you film for posts.",
+        "NSPhotoLibraryUsageDescription": "AQA Coaches shows your photos and videos so you can choose some for posts and your profile."
       }
     },
     "android": {
       "package": "com.aqasports.aqa_coaches",
-      "versionCode": 6,
+      "versionCode": 8,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
@@ -40,7 +42,9 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "AQA Coaches uses the camera to scan swimmer QR cards for session attendance."
+          "cameraPermission": "AQA Coaches uses the camera to scan swimmer QR cards and to take photos and videos for posts and your profile.",
+          "microphonePermission": "AQA Coaches uses the microphone to record the sound of the videos you film for posts.",
+          "recordAudioAndroid": true
         }
       ],
       [
@@ -54,6 +58,20 @@
         {
           "icon": "./assets/images/notification-icon.png",
           "color": "#00C8E6"
+        }
+      ],
+      "expo-video",
+      "expo-image",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "AQA Coaches shows your photos and videos so you can choose some for posts and your profile.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
         }
       ]
     ],

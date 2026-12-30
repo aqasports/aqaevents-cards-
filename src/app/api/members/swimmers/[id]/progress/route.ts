@@ -2,13 +2,24 @@ import type { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { algiersToday, buildMemberCard, memberGroupStatus, upcomingSessions } from "@/lib/member-home";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
 import { buildMemberProgress } from "@/lib/swim-member-progress";
 import { memberError, memberJson, requireMemberAuth } from "@/lib/member-auth";
 
 export const dynamic = "force-dynamic";
 
-const groupSelect = { id: true, name: true, level: true, schedule: true } satisfies Prisma.SwimGroupSelect;
+const groupSelect = {
+  id: true,
+  name: true,
+  level: true,
+  schedule: true,
+  active: true,
+  coachName: true,
+  staff: { where: { endsOn: null }, select: { coachId: true, role: true } },
+} satisfies Prisma.SwimGroupSelect;
+
+const cancelledSelect = { groupId: true, sessionDate: true, startTime: true } satisfies Prisma.SwimSessionSelect;
 
 const progressMemberSelect = {
   id: true,
@@ -18,28 +29,37 @@ const progressMemberSelect = {
   level: true,
   photoUrl: true,
   groupId: true,
-  // Read only to find secondary groups ([GROUPS:...] tag); never returned.
+  groupStatus: true,
+  // Read only for secondary groups ([GROUPS:...] tag) and the card's plan and payment; never returned.
   notes: true,
+  formula: true,
+  duration: true,
+  priceDA: true,
+  paymentStatus: true,
+  dateOfStart: true,
+  subscriptionStart: true,
+  subscriptionEnd: true,
   group: { select: groupSelect },
   attendances: {
-    take: 10,
-    orderBy: { markedAt: "desc" },
+    take: 12,
+    orderBy: [{ session: { sessionDate: "desc" } }, { session: { startTime: "desc" } }],
     select: {
       status: true,
       session: { select: { sessionDate: true, startTime: true, group: { select: { name: true } } } },
     },
   },
-  // Coach free text (strengths, improvements, nextGoals) is not even read.
+  // The coach's private text (strengths, improvements, nextGoals) is not even read.
   techReviews: {
     where: { status: { not: "draft" } },
     orderBy: { createdAt: "desc" },
-    select: { skills: true, metrics: true, recommendedLevel: true, createdAt: true },
+    select: { skills: true, metrics: true, recommendedLevel: true, createdAt: true, coachId: true },
   },
 } satisfies Prisma.SwimMemberSelect;
 
 /**
- * Read-only progress of one swimmer linked to the signed-in account.
- * One database round trip (4 parallel queries), plus one for swimmers in several groups.
+ * Read-only progress of one swimmer linked to the signed-in account, with the sessions to come and
+ * the AQA card, so Home, Suivi and Cartes share one request.
+ * One database round trip (8 parallel queries), plus one for swimmers in several groups.
  */
 export async function GET(
   request: NextRequest,
@@ -54,7 +74,17 @@ export async function GET(
   try {
     // The aggregates start with the access check to save a round trip. If the swimmer is not
     // linked to this account, their results are dropped and nothing is returned.
-    const [member, attendanceCounts, apneaPresenceCounts, apneaRecordMax] = await Promise.all([
+    const cancelledWhere = { status: "cancelled", sessionDate: { gte: algiersToday() } };
+    const [
+      member,
+      attendanceCounts,
+      apneaPresenceCounts,
+      apneaRecordMax,
+      card,
+      payments,
+      cancelled,
+      coaches,
+    ] = await Promise.all([
       prisma.swimMember.findFirst({
         where: { id, appAccountLinks: { some: { accountId: auth.accountId } } },
         select: progressMemberSelect,
@@ -74,28 +104,54 @@ export async function GET(
         where: { memberId: id },
         _max: { value: true },
       }),
+      prisma.swimCard.findUnique({ where: { memberId: id }, select: { publicToken: true, status: true } }),
+      prisma.swimPayment.findMany({
+        where: { memberId: id },
+        orderBy: { paidAt: "desc" },
+        select: { amount: true, notes: true, paidAt: true },
+      }),
+      prisma.swimSession.findMany({
+        where: { ...cancelledWhere, group: { swimmers: { some: { id } } } },
+        select: cancelledSelect,
+      }),
+      prisma.coach.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     ]);
 
     if (!member) return memberError("NOT_FOUND", 404);
 
     const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
     const extraIds = groupIds.filter((groupId) => groupId !== member.group?.id);
-    const extraGroups =
+    const [extraGroups, extraCancelled] =
       extraIds.length > 0
-        ? await prisma.swimGroup.findMany({ where: { id: { in: extraIds } }, select: groupSelect })
-        : [];
+        ? await Promise.all([
+            prisma.swimGroup.findMany({ where: { id: { in: extraIds } }, select: groupSelect }),
+            prisma.swimSession.findMany({
+              where: { ...cancelledWhere, groupId: { in: extraIds } },
+              select: cancelledSelect,
+            }),
+          ])
+        : [[], []];
     extraGroups.sort((a, b) => extraIds.indexOf(a.id) - extraIds.indexOf(b.id));
     const groups = [...(member.group ? [member.group] : []), ...extraGroups];
 
-    return memberJson(
-      buildMemberProgress({
+    const groupStatus = memberGroupStatus(member);
+    return memberJson({
+      ...buildMemberProgress({
         member,
         groups,
         attendanceCounts,
         apneaPresenceCounts,
         apneaRecordMax,
-      })
-    );
+        coaches,
+      }),
+      groupStatus,
+      // A family that declined its group is no longer expected at its sessions.
+      upcoming:
+        groupStatus === "rejected"
+          ? []
+          : upcomingSessions({ groups, cancelled: [...cancelled, ...extraCancelled], coaches }),
+      card: await buildMemberCard({ ...member, payments }, card),
+    });
   } catch (err) {
     logger.error("[members/swimmers/progress] failed:", err);
     return memberError("SERVER_ERROR", 500);

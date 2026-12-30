@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { yellSchema } from "./feed-contract";
 
 /**
  * Shared contract between AQA ERP (/api/members/*) and the AQA Members app.
  * This file is copied byte-for-byte to members-mobile/src/contract/member-contract.ts
- * (src/app/api/members/members-auth.test.ts checks it), so it may only import zod.
+ * (src/app/api/members/members-auth.test.ts checks it), so it may only import zod and the other contracts beside it.
  */
 
 // ---------------------------------------------------------------------------
@@ -160,8 +161,15 @@ export const memberMeResponseSchema = z.object({
   account: memberAccountProfileSchema,
   /** Newest publication date of a news post for this family, for the tab dot (no extra request). */
   newsLatestAt: z.string().nullable().optional(),
+  /** That post's title, for Home. */
+  latestPost: z
+    .object({ id: z.string(), title: z.string(), titleAr: z.string().nullable(), publishedAt: z.string() })
+    .nullable()
+    .optional(),
   /** A chat thread has a message this account has not read yet (Messages tab dot). */
   chatUnread: z.boolean().optional(),
+  /** Messages from coaches to every family, last 3 days, for the banner. */
+  yells: z.array(yellSchema).optional(),
 });
 export type MemberMeResponse = z.infer<typeof memberMeResponseSchema>;
 
@@ -190,6 +198,31 @@ export const memberGroupSlotSchema = z.object({
   time: z.string(),
   location: z.string(),
 });
+
+/** One session to come. `startsAt` is the exact moment; date and time are what to show. */
+export const memberSessionSchema = z.object({
+  startsAt: z.string(),
+  date: z.string(),
+  time: z.string(),
+  location: z.string(),
+  groupName: z.string(),
+  coachName: z.string().nullable(),
+  /** Coach the family can write to about this session; null when that is not possible. */
+  coachId: z.string().nullable(),
+});
+export type MemberSession = z.infer<typeof memberSessionSchema>;
+
+/** AQA Swim card. Strings rather than enums, so a new tier never breaks an installed app. */
+export const memberCardSchema = z.object({
+  /** "unassigned" | "starter" | "silver" | "gold" | "diamond" | "emerald" */
+  tier: z.string(),
+  validUntil: z.string().nullable(),
+  /** "paid" | "partial" | "unpaid", or null when no payment is expected. Never an amount. */
+  paymentStatus: z.string().nullable(),
+  /** Null when the swimmer has no active card. */
+  qrDataUrl: z.string().nullable(),
+});
+export type MemberCard = z.infer<typeof memberCardSchema>;
 
 export const memberProgressResponseSchema = z.object({
   swimmer: z.object({
@@ -221,9 +254,16 @@ export const memberProgressResponseSchema = z.object({
   lastTouchedBar: z.string(),
   reviewCount: z.number(),
   lastReviewAt: z.string().nullable(),
+  /** What the coach wrote for the family, with the day it was first written. Null when there is none. */
+  coachWord: z
+    .object({ text: z.string(), coachName: z.string().nullable(), date: z.string() })
+    .nullable()
+    .optional(),
   attendance: z.object({
     present: z.number(),
     absent: z.number(),
+    /** Excused absences: not counted in absent, total or rate. */
+    excused: z.number().optional(),
     total: z.number(),
     /** Whole percent, or null before the first session. */
     rate: nullableNumber,
@@ -233,6 +273,7 @@ export const memberProgressResponseSchema = z.object({
         time: z.string(),
         groupName: z.string().nullable(),
         status: z.enum(["present", "absent"]),
+        excused: z.boolean().optional(),
       })
     ),
   }),
@@ -245,6 +286,11 @@ export const memberProgressResponseSchema = z.object({
     apneaDynamicMeters: nullableNumber,
   }),
   generatedAt: z.string(),
+  /** "none" (no group), "proposed", "accepted" or "rejected". */
+  groupStatus: z.string().optional(),
+  /** The next few sessions, soonest first: the phone shows the first one that has not ended. */
+  upcoming: z.array(memberSessionSchema).optional(),
+  card: memberCardSchema.optional(),
 });
 export type MemberProgressResponse = z.infer<typeof memberProgressResponseSchema>;
 
@@ -286,6 +332,7 @@ export type MemberGroupOption = z.infer<typeof memberGroupOptionSchema>;
 export const memberGroupRequestSchema = z.object({
   id: z.string(),
   kind: z.enum(MEMBER_GROUP_REQUEST_KINDS),
+  toGroupId: z.string().optional(),
   fromGroupName: z.string().nullable(),
   toGroupName: z.string(),
   status: z.enum(MEMBER_GROUP_REQUEST_STATUSES),
@@ -297,7 +344,7 @@ export const memberGroupRequestSchema = z.object({
 export type MemberGroupRequest = z.infer<typeof memberGroupRequestSchema>;
 
 export const memberGroupsResponseSchema = z.object({
-  /** "proposed" means staff placed the swimmer in a group that the family has not accepted yet. */
+  /** "proposed" means staff placed the swimmer in a group the family has not accepted yet; "none" is no group. */
   groupStatus: z.string(),
   current: z.array(memberGroupOptionSchema),
   options: z.array(memberGroupOptionSchema),
@@ -328,6 +375,66 @@ export const memberNewsResponseSchema = z.object({
   posts: z.array(memberNewsPostSchema),
 });
 export type MemberNewsResponse = z.infer<typeof memberNewsResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// AQA Events cards of the family, matched by the signed-in phone number (credits only, no money)
+// ---------------------------------------------------------------------------
+
+export const memberEventsCardSchema = z.object({
+  cardCode: z.string(),
+  holderName: z.string(),
+  balance: z.number(),
+  qrDataUrl: z.string(),
+  history: z.array(z.object({ label: z.string().nullable(), delta: z.number(), date: z.string() })),
+});
+export type MemberEventsCard = z.infer<typeof memberEventsCardSchema>;
+
+export const memberEventsCardsResponseSchema = z.object({ cards: z.array(memberEventsCardSchema) });
+
+// ---------------------------------------------------------------------------
+// Online shop and sea activities
+// ---------------------------------------------------------------------------
+
+export const memberStoreProductSchema = z.object({
+  id: z.string(),
+  /** Article code: the shop's search finds the product by it. */
+  code: z.string().nullable(),
+  title: z.string(),
+  titleAr: z.string().nullable(),
+  titleEn: z.string().nullable(),
+  brand: z.string().nullable(),
+  photoUrl: z.string().nullable(),
+  /** Dinars, the cheapest size. Null: no price in the shop. The shop's page has the final word. */
+  priceFrom: z.number().nullable(),
+  isNew: z.boolean(),
+});
+export type MemberStoreProduct = z.infer<typeof memberStoreProductSchema>;
+
+export const memberStoreResponseSchema = z.object({
+  /** False: the shop could not be read. Not the same as a shop with no product. */
+  available: z.boolean(),
+  products: z.array(memberStoreProductSchema),
+});
+export type MemberStoreResponse = z.infer<typeof memberStoreResponseSchema>;
+
+export const memberActivitySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  places: z.string().nullable(),
+  duration: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  /** Swimmers of this account with a request staff have not handled yet. */
+  interestedSwimmerIds: z.array(z.string()),
+});
+export type MemberActivity = z.infer<typeof memberActivitySchema>;
+
+export const memberActivitiesResponseSchema = z.object({ activities: z.array(memberActivitySchema) });
+
+export const memberActivityInterestRequestSchema = z.object({
+  activityId: z.string().min(1).max(64),
+  swimmerId: z.string().min(1).max(64),
+});
 
 // ---------------------------------------------------------------------------
 // Chat: shared with the coach app, see chat-contract.ts (same folder in every copy)

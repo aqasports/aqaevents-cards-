@@ -7,14 +7,13 @@ import {
   AqaButton,
   AqaChips,
   AqaEmpty,
-  AqaScopeLine,
   AqaScreen,
   AqaSearch,
   AqaStrokeLanes,
-  AqaTabHeader,
   AqaTag,
   Txt,
 } from "../../src/components/AqaUi";
+import { AqaScopeLine, AqaTabHeader } from "../../src/components/TabHeader";
 import type { CoachBootstrapPayload } from "../../src/contract";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { formatCategory, formatRate } from "../../src/i18n/format";

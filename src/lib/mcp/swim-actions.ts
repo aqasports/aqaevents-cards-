@@ -10,7 +10,7 @@ import { listHonorNominationsForAdmin } from "@/lib/swim-honors";
 import { assessmentInputSchema } from "@/lib/swim-kids-physical";
 import { getKidsPhysicalProfile } from "@/lib/swim-kids-physical-server";
 import { parseSwimLeadNotes } from "@/lib/swim-lead-details";
-import { NEWS_CATEGORIES, newsPostInputSchema, toNewsPostData } from "@/lib/swim-news";
+import { ownTitle, postHeadline, staffPostTextSchema } from "@/lib/feed";
 import { parsePerksFromNotes } from "@/lib/swim-perks";
 import { calculateSwimPrice, resolveMultiGroupFormula } from "@/lib/swim-pricing";
 import { AQA_SUIVI_BADGES } from "@/lib/swim-skills";
@@ -135,11 +135,16 @@ const changes = (before: Record<string, unknown>, after: Record<string, unknown>
 async function findNews(postId: string) {
   const post = await prisma.swimNewsPost.findUnique({ where: { id: postId } });
   if (!post) return stop(`No news post has the id "${postId}". Read the swimNewsPost table first.`);
-  return { ...post, content: toNewsPostData(newsPostInputSchema.parse(post)) };
+  const { title, body, titleAr, bodyAr, pinned } = post;
+  return { ...post, content: { title: ownTitle(title, body), body, titleAr: ownTitle(titleAr, bodyAr), bodyAr, pinned } };
 }
 
+/** Agents write text only. Without a title, notifications use the first line of the text. */
+const newsText = staffPostTextSchema.extend({ body: z.string().trim().min(1).max(4000) }).strict();
+const newsName = (post: { title: string | null; body: string }) => post.title ?? postHeadline(post.body, []).title;
+
 async function audienceOf(post: { audience: string; audienceValue?: string | null }) {
-  if (post.audience === "all") return "every family";
+  if (post.audience === "all") return "every family and coach";
   return post.audience === "group" ? `the group ${(await findGroup(post.audienceValue ?? "")).name}` : `the category ${post.audienceValue}`;
 }
 
@@ -616,17 +621,17 @@ export const SWIM_ACTIONS = {
 
   // ── News in the members app ───────────────────────────────────────────────
   save_news_draft: action({
-    about: `Write a news post for the members app, as a draft. audienceValue: a category (${NEWS_CATEGORIES.join(", ")}) or a group id.`,
-    input: z.strictObject({ post: newsPostInputSchema }),
-    describe: async ({ post }) => ({ key: post.title.toLowerCase(), summary: `Save the news draft "${post.title}" for ${await audienceOf(post)}. Nobody sees it yet.`, before: null, args: { post } }),
+    about: "Write a text post for the AQA feed, as a draft. Every family and every coach sees the feed. Photos and videos are added in the ERP.",
+    input: z.strictObject({ post: newsText }),
+    describe: async ({ post }) => ({ key: newsName(post).toLowerCase(), summary: `Save the feed draft "${newsName(post)}" for every family and coach. Nobody sees it yet.`, before: null, args: { post } }),
   }),
   edit_news: action({
-    about: "Replace the text and audience of a news post. Give the whole post.",
-    warning: "A post already published changes at once for the families.",
-    input: z.strictObject({ postId: id, post: newsPostInputSchema }),
+    about: "Replace the text of a post. Give the whole text. Its photos and videos stay.",
+    warning: "A post already published changes at once for the families and coaches.",
+    input: z.strictObject({ postId: id, post: newsText }),
     describe: async ({ postId, post }) => {
       const stored = await findNews(postId);
-      return { key: postId, summary: `Rewrite the ${stored.status} news "${stored.title}" as "${post.title}", for ${await audienceOf(post)}.`, before: { status: stored.status, ...stored.content }, args: { postId, post } };
+      return { key: postId, summary: `Rewrite the ${stored.status} news "${stored.title}" as "${newsName(post)}", for ${await audienceOf(stored)}.`, before: { status: stored.status, ...stored.content }, args: { postId, post } };
     },
   }),
   publish_news: action({

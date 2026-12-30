@@ -8,9 +8,6 @@ import {
   coachPushTokenRequestSchema,
   normalizeBootstrapPayload,
   normalizeCoachUser,
-  coachPostRequestSchema,
-  coachPostSchema,
-  coachPostsResponseSchema,
   chatLockRequestSchema,
   chatLockResponseSchema,
   chatMessagesResponseSchema,
@@ -28,12 +25,27 @@ import {
   type CoachChatOpenRequest,
   type CoachBootstrapPayload,
   type CoachLoginRequest,
-  type CoachPost,
-  type CoachPostRequest,
   type CoachUserProfile,
   type SubmitAttendanceRequest,
   type SubmitReviewRequest,
 } from "../contract";
+import {
+  coachPhotoRequestSchema,
+  coachPhotoResponseSchema,
+  feedPostResponseSchema,
+  feedPublishRequestSchema,
+  mediaSignResponseSchema,
+  yellRequestSchema,
+  yellSchema,
+  yellsResponseSchema,
+  type FeedPost,
+  type MediaSignRequest,
+  type MediaSignResponse,
+  type UploadedMedia,
+  type Yell,
+  type YellAudience,
+  type YellsResponse,
+} from "../contract/feed-contract";
 import { CoachOfflineOutbox, createMutationId } from "../sync/outbox";
 
 // Build-time override (EXPO_PUBLIC_ERP_BASE_URL via eas.json) > app.json extra.apiBaseUrl > production.
@@ -63,6 +75,12 @@ export class CoachApiError extends Error {
     this.status = status;
     this.isNetworkError = isNetworkError;
   }
+}
+
+/** What to tell the coach: the server's own reason, or that there is no network. */
+export function errorText(err: unknown, t: (key: string) => string): string {
+  if (err instanceof CoachApiError && err.isNetworkError) return t("messages.offline");
+  return err instanceof Error && err.message ? err.message : t("common.error");
 }
 
 export class CoachApiClient {
@@ -293,7 +311,7 @@ export class CoachApiClient {
   }
 
   async getBootstrap(): Promise<CoachBootstrapPayload> {
-    const raw = await this.request<Record<string, unknown>>("/api/coach/bootstrap");
+    const raw = await this.request<Record<string, unknown>>("/api/coach/bootstrap?v=2");
     return normalizeBootstrapPayload(raw);
   }
 
@@ -315,12 +333,12 @@ export class CoachApiClient {
   // ---------------------------------------------------------------------------
 
   async getChatThreads(): Promise<ChatThreadSummary[]> {
-    const parsed = chatThreadsResponseSchema.safeParse(await this.request("/api/coach/chat/threads"));
+    const parsed = chatThreadsResponseSchema.safeParse(await this.request("/api/coach/chat/threads?v=2"));
     if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
     return parsed.data.threads;
   }
 
-  /** Thread id of a group's team thread, created the first time someone opens it. */
+  /** Thread id of a group, a family, another coach or the room of all coaches; created the first time. */
   async openChatThread(input: CoachChatOpenRequest): Promise<string> {
     const body = coachChatOpenRequestSchema.parse(input);
     const raw = await this.request("/api/coach/chat/threads/open", { method: "POST", body });
@@ -370,26 +388,48 @@ export class CoachApiClient {
     });
   }
 
-  /** The coach's own posts now shown in the members app. */
-  async getPosts(): Promise<CoachPost[]> {
-    const parsed = coachPostsResponseSchema.safeParse(await this.request("/api/coach/posts"));
-    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
-    return parsed.data.posts;
+  // AQA feed, photo and YELL ------------------------------------------------------------------------
+  // Reading, likes and comments are in src/social/store.ts, shared with the members app.
+
+  /** Permission to send one file straight to the media host. */
+  async signUpload(input: MediaSignRequest): Promise<MediaSignResponse> {
+    return mediaSignResponseSchema.parse(await this.request("/api/coach/media/sign", { method: "POST", body: input }));
   }
 
   /** Publishes at once. Pressing Publish again after a lost answer sends the same id: one post only. */
-  async publishPost(input: Omit<CoachPostRequest, "id">): Promise<CoachPost> {
-    const path = "/api/coach/posts";
-    const body = coachPostRequestSchema.parse({ ...input, id: this.mutationId(path, "post", input) });
-    const raw = await this.request<{ post?: unknown }>(path, { method: "POST", body });
+  async publishPost(input: { text: string; media: UploadedMedia[] }): Promise<FeedPost> {
+    const path = "/api/coach/feed";
+    const body = feedPublishRequestSchema.parse({ ...input, id: this.mutationId(path, "post", input) });
+    const raw = await this.request(path, { method: "POST", body });
     this.unconfirmed.delete(path);
-    const parsed = coachPostSchema.safeParse(raw.post);
-    if (!parsed.success) throw new CoachApiError("Invalid server response", 200, false);
-    return parsed.data;
+    return feedPostResponseSchema.parse(raw).post;
   }
 
-  async removePost(postId: string): Promise<void> {
-    await this.request(`/api/coach/posts/${encodeURIComponent(postId)}/archive`, { method: "POST" });
+  /** The coach's own photo; null takes it away. Answers its address. */
+  async setPhoto(photo: UploadedMedia | null): Promise<string | null> {
+    const body = coachPhotoRequestSchema.parse({ photo });
+    return coachPhotoResponseSchema.parse(await this.request("/api/coach/photo", { method: "POST", body })).photoUrl;
+  }
+
+  async getYells(): Promise<YellsResponse> {
+    return yellsResponseSchema.parse(await this.request("/api/coach/yells"));
+  }
+
+  async sendYell(input: { audience: YellAudience; body: string }): Promise<Yell> {
+    const path = "/api/coach/yells";
+    const body = yellRequestSchema.parse({ ...input, id: this.mutationId(path, "yell", input) });
+    const raw = await this.request<{ yell?: unknown }>(path, { method: "POST", body });
+    this.unconfirmed.delete(path);
+    return yellSchema.parse(raw.yell);
+  }
+
+  async removeYell(id: string): Promise<void> {
+    await this.request(`/api/coach/yells/${encodeURIComponent(id)}/remove`, { method: "POST", body: {} });
+  }
+
+  /** Keeps the profile saved on the phone in step, without touching the tokens. */
+  async saveProfile(user: CoachUserProfile): Promise<void> {
+    await SecureStore.setItemAsync(KEY_USER_PROFILE, JSON.stringify(user));
   }
 
   /**

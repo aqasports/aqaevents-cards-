@@ -102,6 +102,11 @@ async function buildBackupPayload() {
   const chatMessages = (await prisma.chatMessage?.findMany?.()) ?? [];
   const chatReadMarkers = (await prisma.chatReadMarker?.findMany?.()) ?? [];
   const chatReports = (await prisma.chatReport?.findMany?.()) ?? [];
+  const swimPostMedia = (await prisma.swimPostMedia?.findMany?.()) ?? [];
+  const swimPostLikes = (await prisma.swimPostLike?.findMany?.()) ?? [];
+  const swimPostComments = (await prisma.swimPostComment?.findMany?.()) ?? [];
+  const swimCommentReports = (await prisma.swimCommentReport?.findMany?.()) ?? [];
+  const coachYells = (await prisma.coachYell?.findMany?.()) ?? [];
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const adminUsers = adminUsersRaw.map(({ passwordHash, ...rest }) => rest);
@@ -177,6 +182,11 @@ async function buildBackupPayload() {
           chatMessages: chatMessages.length,
           chatReadMarkers: chatReadMarkers.length,
           chatReports: chatReports.length,
+          swimPostMedia: swimPostMedia.length,
+          swimPostLikes: swimPostLikes.length,
+          swimPostComments: swimPostComments.length,
+          swimCommentReports: swimCommentReports.length,
+          coachYells: coachYells.length,
         },
       },
       data: {
@@ -239,6 +249,11 @@ async function buildBackupPayload() {
         chatMessages,
         chatReadMarkers,
         chatReports,
+        swimPostMedia,
+        swimPostLikes,
+        swimPostComments,
+        swimCommentReports,
+        coachYells,
       },
     },
   };

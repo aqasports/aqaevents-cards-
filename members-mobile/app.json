@@ -37,7 +37,9 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      "expo-video",
+      "expo-image"
     ],
     "extra": {
       "SupportsRTL": true,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from "react-native";
+import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
@@ -12,8 +12,10 @@ import {
   Icon,
   Txt,
 } from "../../src/components/AqaUi";
+import { threadKindKey, threadTitle } from "../../src/components/ThreadLook";
 import { CHAT_MESSAGE_MAX, type ChatMessage, type ChatMessagesResponse } from "../../src/contract";
 import { formatChatStamp } from "../../src/i18n/format";
+import { ask, Avatar, toast } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C, aqaType } from "../../src/theme/tokens";
 
@@ -162,55 +164,55 @@ export default function CoachConversationScreen() {
     void deliver(localId, body, clientMutationId);
   };
 
-  const report = (message: LocalMessage) => {
+  const report = async (message: LocalMessage) => {
     if (message.local || message.sender.isMe || message.hidden) return;
-    Alert.alert(t("messages.report_title"), t("messages.report_body"), [
-      { text: t("common.cancel"), style: "cancel" },
-      {
-        text: t("messages.report_confirm"),
-        style: "destructive",
-        onPress: () => {
-          void coachApiClient
-            .reportChatMessage(message.id)
-            .then(() => Alert.alert(t("messages.report_title"), t("messages.report_done")))
-            .catch((err) => setError(errorText(err)));
-        },
-      },
-    ]);
+    const yes = await ask({
+      title: t("messages.report_title"),
+      body: t("messages.report_body"),
+      confirm: t("messages.report_confirm"),
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await coachApiClient.reportChatMessage(message.id);
+      toast(t("messages.report_done"));
+    } catch (err) {
+      setError(errorText(err));
+    }
   };
 
-  const toggleLock = () => {
+  const toggleLock = async () => {
     if (!meta || meta.kind !== "group" || lockBusy) return;
     const next = !meta.isLocked;
-    Alert.alert(
-      next ? t("messages.lock_title") : t("messages.unlock_title"),
-      next ? t("messages.lock_body") : t("messages.unlock_body"),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        {
-          text: next ? t("messages.lock") : t("messages.unlock"),
-          onPress: () => {
-            setLockBusy(true);
-            void coachApiClient
-              .setChatThreadLocked(threadId, next)
-              .then((isLocked) => {
-                setMeta((prev) => (prev ? { ...prev, isLocked } : prev));
-                setChatThreadLockedLocal(threadId, isLocked);
-              })
-              .catch((err) => setError(errorText(err)))
-              .finally(() => setLockBusy(false));
-          },
-        },
-      ]
-    );
+    const yes = await ask({
+      title: next ? t("messages.lock_title") : t("messages.unlock_title"),
+      body: next ? t("messages.lock_body") : t("messages.unlock_body"),
+      confirm: next ? t("messages.lock_short") : t("messages.unlock_short"),
+    });
+    if (!yes) return;
+    setLockBusy(true);
+    try {
+      const isLocked = await coachApiClient.setChatThreadLocked(threadId, next);
+      setMeta((prev) => (prev ? { ...prev, isLocked } : prev));
+      setChatThreadLockedLocal(threadId, isLocked);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLockBusy(false);
+    }
   };
 
   // Newest at the bottom: an inverted list shows the end first and keeps it above the keyboard.
   const listData = useMemo(() => [...messages].reverse(), [messages]);
 
+  const isGroup = meta?.kind === "group";
+  // Between two people the names say nothing new.
+  const showNames = meta?.kind !== "coach_direct";
+  const allCoaches = meta?.kind === "coaches";
+
   const senderName = (m: LocalMessage) => {
     if (m.sender.kind === "staff") return "AQA";
-    if (m.sender.kind === "coach") return t("messages.coach_name", { name: m.sender.name });
+    if (m.sender.kind === "coach") return allCoaches ? m.sender.name : t("messages.coach_name", { name: m.sender.name });
     return m.sender.isParent ? t("messages.parent_of", { name: m.sender.name }) : m.sender.name;
   };
 
@@ -219,9 +221,9 @@ export default function CoachConversationScreen() {
     const when = formatChatStamp(item.createdAt);
     const text = item.hidden ? t("messages.hidden") : item.body ?? "";
     const failed = item.local === "failed" && Boolean(item.clientMutationId);
-    return (
+    const bubble = (
       <Pressable
-        onLongPress={() => report(item)}
+        onLongPress={() => void report(item)}
         onPress={failed ? () => void deliver(item.id, item.body ?? "", item.clientMutationId!) : undefined}
         accessibilityRole={failed ? "button" : "text"}
         accessibilityLabel={`${mine ? t("messages.you") : senderName(item)}, ${when}, ${text}${
@@ -232,7 +234,7 @@ export default function CoachConversationScreen() {
         }
         style={[styles.message, mine ? styles.mine : styles.theirs]}
       >
-        {!mine ? (
+        {!mine && showNames ? (
           <Txt v="label" color={item.sender.kind !== "member" ? C.primary : C.textMuted}>
             {senderName(item)}
           </Txt>
@@ -258,15 +260,20 @@ export default function CoachConversationScreen() {
         </Txt>
       </Pressable>
     );
+    if (mine || !showNames || item.sender.kind !== "coach") return bubble;
+    return (
+      <View style={styles.withPhoto}>
+        <Avatar name={item.sender.name} photoUrl={item.sender.photoUrl} size={32} />
+        {bubble}
+      </View>
+    );
   };
-
-  const isGroup = meta?.kind === "group";
 
   return (
     <AqaScreen>
       <AqaScreenHeader
-        title={meta?.title ?? t("messages.title")}
-        subtitle={meta ? (isGroup ? t("messages.kind_group") : t("messages.kind_family")) : undefined}
+        title={meta ? threadTitle(meta, t) : t("messages.title")}
+        subtitle={meta ? t(threadKindKey(meta.kind)) : undefined}
         rightSlot={
           isGroup ? (
             <AqaIconButton
@@ -274,7 +281,7 @@ export default function CoachConversationScreen() {
               color={meta?.isLocked ? C.warning : C.textMuted}
               label={meta?.isLocked ? t("messages.unlock") : t("messages.lock")}
               busy={lockBusy}
-              onPress={toggleLock}
+              onPress={() => void toggleLock()}
             />
           ) : undefined
         }
@@ -352,6 +359,7 @@ const styles = StyleSheet.create({
   message: { maxWidth: "84%", gap: 2 },
   mine: { alignSelf: "flex-end", alignItems: "flex-end" },
   theirs: { alignSelf: "flex-start", alignItems: "flex-start" },
+  withPhoto: { flexDirection: "row", alignItems: "flex-start", gap: AqaTokens.spacing.xs, paddingEnd: 32 },
   bubble: { borderRadius: AqaTokens.radii.md, paddingHorizontal: 12, paddingVertical: 8 },
   hidden: { backgroundColor: "transparent", borderWidth: 1, borderColor: C.border },
   composer: {

@@ -6,13 +6,12 @@ import {
   AqaChips,
   AqaEmpty,
   AqaRow,
-  AqaScopeLine,
   AqaScreen,
   AqaSearch,
-  AqaTabHeader,
   AqaTag,
   Txt,
 } from "../../src/components/AqaUi";
+import { AqaScopeLine, AqaTabHeader } from "../../src/components/TabHeader";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { formatCategory, formatTimeRange } from "../../src/i18n/format";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";

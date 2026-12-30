@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  Alert,
   Image,
   Pressable,
   RefreshControl,
@@ -18,10 +17,10 @@ import {
   AqaDoubleBezelCard,
   AqaIslandButton,
   AqaLogoMark,
-  AqaScreenTitle,
   LanguageSwitcherPill,
 } from "../../src/components/AqaUi";
 import { resolveMediaUrl } from "../../src/api/client";
+import { ask } from "../../src/social";
 import { useMemberStore } from "../../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
 
@@ -57,11 +56,14 @@ export default function ProfileScreen() {
     }
   };
 
-  const confirmSignOut = () => {
-    Alert.alert(t("account.sign_out"), t("account.sign_out_confirm"), [
-      { text: t("common.cancel"), style: "cancel" },
-      { text: t("account.sign_out"), style: "destructive", onPress: () => void signOut() },
-    ]);
+  const confirmSignOut = async () => {
+    const yes = await ask({
+      title: t("account.sign_out"),
+      body: t("account.sign_out_confirm"),
+      confirm: t("account.sign_out"),
+      danger: true,
+    });
+    if (yes) await signOut();
   };
 
   return (
@@ -78,8 +80,6 @@ export default function ProfileScreen() {
           />
         }
       >
-        <AqaScreenTitle title={t("profile.title")} />
-
         {account ? (
           <AqaDoubleBezelCard style={styles.card}>
             <Text style={styles.cardTitle}>{t("account.swimmers")}</Text>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { Slot, useRouter, useSegments } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
 import {
@@ -16,16 +16,17 @@ import {
   Barlow_700Bold,
 } from "@expo-google-fonts/barlow";
 import { readPushData } from "../src/notifications/push";
+import { DialogHost } from "../src/social";
 import { MemberStoreProvider, useMemberStore } from "../src/state/MemberStore";
-import { AqaTokens } from "../src/theme/tokens";
+import { AQA_ARABIC_FONT_FILES, AqaTokens } from "../src/theme/tokens";
 
 /**
  * Reacts to notifications: one arriving while the app is open reloads that swimmer's progress;
- * a tapped one (including the tap that opened the app) shows that swimmer's Progression tab.
+ * a tapped one (including the tap that opened the app) shows that swimmer's Suivi tab.
  */
 function PushBridge() {
   const router = useRouter();
-  const { account, onProgressPush, onGroupPush, openSwimmerFromPush, loadNews, onChatPush } = useMemberStore();
+  const { account, onProgressPush, onGroupPush, openSwimmerFromPush, onNewsPush, onChatPush } = useMemberStore();
   const lastResponse = Notifications.useLastNotificationResponse();
   const handledRef = useRef(new Set<string>());
   const signedIn = Boolean(account);
@@ -36,11 +37,11 @@ function PushBridge() {
       const data = readPushData(notification);
       if (data.type === "progress" && data.swimmerId) onProgressPush(data.swimmerId);
       if (data.type === "group_request" && data.swimmerId) onGroupPush(data.swimmerId);
-      if (data.type === "news") void loadNews(true);
+      if (data.type === "news" || data.type === "yell") onNewsPush();
       if (data.type === "chat" && data.threadId) onChatPush(data.threadId);
     });
     return () => sub.remove();
-  }, [signedIn, onProgressPush, onGroupPush, loadNews, onChatPush]);
+  }, [signedIn, onProgressPush, onGroupPush, onNewsPush, onChatPush]);
 
   useEffect(() => {
     if (!signedIn || !lastResponse) return;
@@ -49,20 +50,30 @@ function PushBridge() {
     handledRef.current.add(id);
     const data = readPushData(lastResponse.notification);
     if (data.type === "progress" && data.swimmerId) {
-      void openSwimmerFromPush(data.swimmerId).then(() => router.replace("/"));
+      void openSwimmerFromPush(data.swimmerId).then(() => router.replace("/suivi"));
     }
     if (data.type === "group_request" && data.swimmerId) {
       void openSwimmerFromPush(data.swimmerId).then(() => router.push("/groups"));
     }
+    if (data.type === "session_reminder" && data.swimmerId) {
+      void openSwimmerFromPush(data.swimmerId).then(() => router.navigate("/"));
+    }
+    if (data.type === "renewal_reminder" && data.swimmerId) {
+      void openSwimmerFromPush(data.swimmerId).then(() => router.navigate("/cards"));
+    }
     if (data.type === "news" && data.postId) {
-      void loadNews(true);
+      onNewsPush();
       router.push(`/news/${data.postId}`);
+    }
+    if (data.type === "yell") {
+      onNewsPush();
+      router.navigate("/");
     }
     if (data.type === "chat" && data.threadId) {
       onChatPush(data.threadId);
       router.push(`/chat/${data.threadId}`);
     }
-  }, [signedIn, lastResponse, openSwimmerFromPush, loadNews, onChatPush, router]);
+  }, [signedIn, lastResponse, openSwimmerFromPush, onNewsPush, onChatPush, router]);
 
   return null;
 }
@@ -76,7 +87,11 @@ function RootGate({ fontsReady }: { fontsReady: boolean }) {
   useEffect(() => {
     if (isBooting) return;
     const onLogin = segments[0] === "login";
-    if (!account && !onLogin) router.replace("/login");
+    if (!account && !onLogin) {
+      // The session can end several screens deep: nothing may stay under the sign-in screen.
+      if (router.canDismiss()) router.dismissAll();
+      router.replace("/login");
+    }
     else if (account && onLogin) router.replace("/");
   }, [isBooting, account, segments, router]);
 
@@ -92,7 +107,10 @@ function RootGate({ fontsReady }: { fontsReady: boolean }) {
     <View style={[styles.root, { direction: isRtl ? "rtl" : "ltr" }]}>
       <StatusBar style="light" />
       <PushBridge />
-      <Slot />
+      {/* A stack, not a Slot: a Slot destroyed the screen underneath, so coming back from a post
+          started the feed again from the top. */}
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: AqaTokens.colors.background } }} />
+      <DialogHost />
     </View>
   );
 }
@@ -109,6 +127,7 @@ export default function RootLayout() {
     Barlow_500Medium,
     Barlow_600SemiBold,
     Barlow_700Bold,
+    ...AQA_ARABIC_FONT_FILES,
   });
   return (
     <MemberStoreProvider>

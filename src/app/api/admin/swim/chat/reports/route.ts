@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { isCoachOnlyThread } from "@/lib/member-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -64,8 +65,9 @@ export async function GET(request: NextRequest) {
           },
           thread: {
             id: r.message.thread.id,
-            title:
-              r.message.thread.kind === "group"
+            title: isCoachOnlyThread(r.message.thread.kind)
+              ? "Between coaches"
+              : r.message.thread.kind === "group"
                 ? r.message.thread.group?.name ?? "Group"
                 : `${r.message.thread.member?.fullName ?? "Swimmer"} - ${r.message.thread.coach?.name ?? "former coach"}`,
           },

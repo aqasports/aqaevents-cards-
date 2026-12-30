@@ -18,6 +18,7 @@ import {
   storeChatMessage,
   toChatMessage,
 } from "@/lib/member-chat";
+import type { ChatThreadKind } from "@/lib/chat-contract";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ type ThreadWithNames = {
   kind: string;
   groupId: string | null;
   coachId: string | null;
+  coach2Id: string | null;
 };
 
 function canUse(thread: ThreadWithNames, coachId: string, groupIds: string[]): boolean {
@@ -61,15 +63,25 @@ export async function GET(
     if (!thread || !canUse(thread, coach.id, groupIds)) {
       return NextResponse.json({ error: "Not found." }, { status: 404 });
     }
-    const [rows] = await Promise.all([
+    const otherId = thread.kind === "coach_direct" ? (thread.coachId === coach.id ? thread.coach2Id : thread.coachId) : null;
+    const [rows, , other] = await Promise.all([
       loadThreadMessages(thread.id, after),
       markThreadRead(thread.id, { coachId: coach.id }),
+      otherId ? prisma.coach.findUnique({ where: { id: otherId }, select: { name: true } }) : null,
     ]);
+    const title: Record<ChatThreadKind, string> = {
+      group: thread.group?.name ?? "",
+      direct: thread.member?.fullName ?? "",
+      coach_direct: other?.name ?? "Coach",
+      // The app writes the name of the room in the coach's language.
+      coaches: "",
+    };
+    const kind = thread.kind as ChatThreadKind;
     const dir = await loadSenderDirectory(rows);
     return NextResponse.json({
       threadId: thread.id,
-      kind: thread.kind === "direct" ? "direct" : "group",
-      title: thread.kind === "group" ? thread.group?.name ?? "" : thread.member?.fullName ?? "",
+      kind,
+      title: title[kind],
       isLocked: thread.isLocked,
       canWrite: true,
       ...(thread.kind === "direct" ? { familyLinked: (thread.member?._count.appAccountLinks ?? 0) > 0 } : {}),
@@ -116,6 +128,7 @@ export async function POST(
       scheduleChatPush({
         thread,
         senderKind: "coach",
+        senderCoachId: coach.id,
         senderName: coach.name,
         body: row.body,
         groupName: thread.group?.name,

@@ -94,6 +94,20 @@ describe("admin chat", () => {
     });
   });
 
+  it("keeps conversations between coaches private: reported messages only, no reply", async () => {
+    db.chatThread.findMany.mockResolvedValue([]);
+    await listThreads();
+    expect(db.chatThread.findMany.mock.calls[0][0].where).toEqual({ kind: { in: ["group", "direct"] } });
+
+    db.chatThread.findUnique.mockResolvedValue({ id: "t_c", kind: "coach_direct", groupId: null, memberId: null, coachId: "c1", coach2Id: "c2", isLocked: false });
+    db.chatMessage.findMany.mockResolvedValue([]);
+    await readMessages(req("/api/admin/swim/chat/threads/t_c/messages"), params("t_c"));
+    expect(JSON.stringify(db.chatMessage.findMany.mock.calls[0][0].where)).toContain('"reports":{"some":{}}');
+    const reply = await postMessage(req("/api/admin/swim/chat/threads/t_c/messages", "POST", { clientMutationId: "msg_12345678", body: "AQA" }), params("t_c"));
+    expect(reply.status).toBe(404);
+    expect(db.chatMessage.create).not.toHaveBeenCalled();
+  });
+
   it("hides and shows a message, with an audit entry", async () => {
     await patchMessage(req("/api/admin/swim/chat/messages/msg_1", "PATCH", { hidden: true, reason: "Insulte" }), params("msg_1"));
     expect(db.chatMessage.updateMany.mock.calls[0][0].data).toMatchObject({ hiddenByAdminId: "admin_1", hiddenReason: "Insulte" });

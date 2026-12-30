@@ -29,7 +29,8 @@ export async function PATCH(
 
   try {
     const updated = await prisma.chatMessage.updateMany({
-      where: { id },
+      // Between coaches, staff act only on messages someone reported.
+      where: { id, OR: [{ thread: { kind: { in: ["group", "direct"] } } }, { reports: { some: {} } }] },
       data: parsed.data.hidden
         ? { hiddenAt: new Date(), hiddenByAdminId: adminId, hiddenReason: parsed.data.reason || null }
         : { hiddenAt: null, hiddenByAdminId: null, hiddenReason: null },

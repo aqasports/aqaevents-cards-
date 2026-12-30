@@ -28,6 +28,8 @@ import {
 import { getFlag } from "@/lib/feature-flags";
 import { logger } from "@/lib/logger";
 import { loadCoachChatUnread } from "@/lib/member-chat";
+import { coachPhotoUrl, mediaReady } from "@/lib/media-host";
+import { loadYells } from "@/lib/yell";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +46,8 @@ export async function OPTIONS() {
 export async function GET(req: NextRequest) {
   const { error, coach, account, role } = await requireCoachSession(req);
   if (error || !coach || !account) return error;
+  // App version 8 and later: conversations between coaches, YELL and the feed.
+  const v2 = req.nextUrl.searchParams.get("v") === "2";
 
   try {
     // 1. Resolve visible groups according to RBAC (including legacy SwimGroup.coachName)
@@ -86,6 +90,7 @@ export async function GET(req: NextRequest) {
       attendanceGroups,
       chatUnread,
       multiGroupRows,
+      yells,
     ] =
       await Promise.all([
         prisma.swimGroup.findMany({
@@ -179,7 +184,7 @@ export async function GET(req: NextRequest) {
         }),
         prisma.coach.findMany({
           where: { active: true },
-          select: { id: true, name: true, phone: true },
+          select: { id: true, name: true, phone: true, photoPublicId: true, photoVersion: true },
           orderBy: { name: "asc" },
         }),
         groupIds.length > 0
@@ -231,7 +236,7 @@ export async function GET(req: NextRequest) {
             })
           : Promise.resolve([] as Array<{ memberId: string; status: string; _count: { _all: number } }>),
         // Messages badge in the header (one query, never fails the bootstrap).
-        loadCoachChatUnread(coach.id, groupIds),
+        loadCoachChatUnread(coach.id, groupIds, v2),
         // Second groups are not in the database count.
         groupIds.length > 0
           ? prisma.swimMember.findMany({
@@ -239,6 +244,13 @@ export async function GET(req: NextRequest) {
               select: { groupId: true, notes: true },
             })
           : Promise.resolve([]),
+        // Banner at the top of the app. A problem here must not stop the coach's day from loading.
+        v2
+          ? loadYells({ kind: "coach", coachId: coach.id }, role === "assistant").catch((err) => {
+              logger.warn("[coach/bootstrap] YELL load failed:", err);
+              return { yells: [], left: 0 };
+            })
+          : Promise.resolve({ yells: [], left: 0 }),
       ]);
 
     // present + late count as present; absent + excused count as absent (same rule as before).
@@ -568,6 +580,7 @@ export async function GET(req: NextRequest) {
           name: coach.name,
           email: account.email,
           phone: coach.phone,
+          photoUrl: coachPhotoUrl(coach),
           role,
           categories: account.categories ? JSON.parse(account.categories) : null,
         },
@@ -575,6 +588,7 @@ export async function GET(req: NextRequest) {
           id: c.id,
           name: c.name,
           phone: c.phone,
+          photoUrl: coachPhotoUrl(c),
           isMe: c.id === coach.id,
         })),
         groups: shapedGroups,
@@ -605,6 +619,9 @@ export async function GET(req: NextRequest) {
         suiviStages: AQA_SUIVI_STAGES,
         appConfig,
         chatUnread,
+        yells: yells.yells,
+        yellsLeft: yells.left,
+        mediaReady: mediaReady(),
         todayDate: todayStr,
         serverTime: now.toISOString(),
       },

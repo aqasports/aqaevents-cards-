@@ -2,8 +2,9 @@
  * Members app chat: who may read and write a thread, how senders are named, how messages are stored
  * and who is notified. Transport is push-triggered fetch (Rule 6): no polling anywhere.
  *
- * Threads: one team thread per group (families of the group, its current coaches, staff) and one
- * family-coach thread per swimmer and coach. No private thread between families.
+ * Threads: one team thread per group (families of the group, its current coaches, staff), one
+ * family-coach thread per swimmer and coach, one thread per pair of coaches and one room for all
+ * coaches. No private thread between families. Staff read coach threads only where a message was reported.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -16,6 +17,7 @@ import {
   sendMemberPush,
   type MemberPushLocale,
 } from "@/lib/member-push";
+import { coachPhotoUrl } from "@/lib/media-host";
 import type { ChatMessage } from "@/lib/member-contract";
 
 export const CHAT_PAGE_SIZE = 50;
@@ -46,7 +48,20 @@ export interface ChatThreadRow {
   groupId: string | null;
   memberId: string | null;
   coachId: string | null;
+  coach2Id?: string | null;
   isLocked: boolean;
+}
+
+export const COACHES_ROOM_KEY = "coaches";
+
+/** Same key whoever opens the conversation. */
+export function coachPairKey(a: string, b: string): string {
+  return `coach:${[a, b].sort().join(":")}`;
+}
+
+/** Private to the coaches: staff see reported messages only. */
+export function isCoachOnlyThread(kind: string): boolean {
+  return kind === "coach_direct" || kind === "coaches";
 }
 
 export const chatThreadSelect = {
@@ -55,6 +70,7 @@ export const chatThreadSelect = {
   groupId: true,
   memberId: true,
   coachId: true,
+  coach2Id: true,
   isLocked: true,
 } satisfies Prisma.ChatThreadSelect;
 
@@ -104,12 +120,13 @@ export function familySwimmerForThread(
  * they coach now, or a family thread when those are on) has a message newer than their read marker.
  * One query. Never throws: the coach bootstrap must still answer if the chat tables are unavailable.
  */
-export async function loadCoachChatUnread(coachId: string, groupIds: string[]): Promise<boolean> {
+export async function loadCoachChatUnread(coachId: string, groupIds: string[], withCoachThreads = false): Promise<boolean> {
   try {
     const scopes: Prisma.ChatThreadWhereInput[] = [
       { kind: "group", groupId: { in: groupIds } },
     ];
     if (coachThreadsEnabled()) scopes.push({ kind: "direct", coachId });
+    if (withCoachThreads) scopes.push(...coachThreadScopes(coachId));
     const threads = await prisma.chatThread.findMany({
       where: { lastMessageAt: { not: null }, OR: scopes },
       select: {
@@ -127,13 +144,23 @@ export async function loadCoachChatUnread(coachId: string, groupIds: string[]): 
   }
 }
 
+/** Conversations between coaches that this coach takes part in. */
+export function coachThreadScopes(coachId: string): Prisma.ChatThreadWhereInput[] {
+  return [
+    { kind: "coaches" },
+    { kind: "coach_direct", OR: [{ coachId }, { coach2Id: coachId }] },
+  ];
+}
+
 export function coachCanUseThread(
-  thread: Pick<ChatThreadRow, "kind" | "groupId" | "coachId">,
+  thread: Pick<ChatThreadRow, "kind" | "groupId" | "coachId" | "coach2Id">,
   coachId: string,
   coachGroupIds: string[]
 ): boolean {
   if (thread.kind === "group") return Boolean(thread.groupId && coachGroupIds.includes(thread.groupId));
   if (thread.kind === "direct") return thread.coachId === coachId;
+  if (thread.kind === "coach_direct") return thread.coachId === coachId || thread.coach2Id === coachId;
+  if (thread.kind === "coaches") return true;
   return false;
 }
 
@@ -159,6 +186,7 @@ export type ChatMessageRow = Prisma.ChatMessageGetPayload<{ select: typeof chatM
 export interface SenderDirectory {
   members: Map<string, { fullName: string; category: string }>;
   coaches: Map<string, string>;
+  coachPhotos?: Map<string, string | null>;
 }
 
 /** Names of the swimmers and coaches who wrote these messages. Up to 2 parallel queries. */
@@ -170,12 +198,13 @@ export async function loadSenderDirectory(rows: ChatMessageRow[]): Promise<Sende
       ? prisma.swimMember.findMany({ where: { id: { in: memberIds } }, select: { id: true, fullName: true, category: true } })
       : Promise.resolve([]),
     coachIds.length > 0
-      ? prisma.coach.findMany({ where: { id: { in: coachIds } }, select: { id: true, name: true } })
+      ? prisma.coach.findMany({ where: { id: { in: coachIds } }, select: { id: true, name: true, photoPublicId: true, photoVersion: true } })
       : Promise.resolve([]),
   ]);
   return {
     members: new Map(members.map((m) => [m.id, { fullName: m.fullName, category: m.category }])),
     coaches: new Map(coaches.map((c) => [c.id, c.name])),
+    coachPhotos: new Map(coaches.map((c) => [c.id, coachPhotoUrl(c)])),
   };
 }
 
@@ -203,9 +232,16 @@ export function toChatMessage(row: ChatMessageRow, viewer: ChatViewer, dir: Send
     (viewer.kind === "member" && row.senderKind === "member" && row.senderAccountId === viewer.accountId) ||
     (viewer.kind === "coach" && row.senderKind === "coach" && row.senderCoachId === viewer.coachId);
   const hidden = Boolean(row.hiddenAt);
+  const photoUrl = row.senderCoachId ? dir.coachPhotos?.get(row.senderCoachId) : null;
   return {
     id: row.id,
-    sender: { kind: row.senderKind === "coach" ? "coach" : row.senderKind === "staff" ? "staff" : "member", name, isParent, isMe },
+    sender: {
+      kind: row.senderKind === "coach" ? "coach" : row.senderKind === "staff" ? "staff" : "member",
+      name,
+      isParent,
+      isMe,
+      ...(photoUrl ? { photoUrl } : {}),
+    },
     body: hidden ? null : row.body,
     hidden,
     createdAt: row.createdAt.toISOString(),
@@ -345,11 +381,13 @@ export function chatPreview(body: string): string {
 /**
  * Who is notified, after the response:
  * - family-coach thread: always the other side;
- * - group thread: families only when a coach or AQA writes; nobody for a family's message.
+ * - group thread: families only when a coach or AQA writes; nobody for a family's message;
+ * - coach threads: the other coach, or every other active coach in the room.
  */
 export function scheduleChatPush(params: {
-  thread: Pick<ChatThreadRow, "id" | "kind" | "groupId" | "memberId" | "coachId">;
+  thread: Pick<ChatThreadRow, "id" | "kind" | "groupId" | "memberId" | "coachId" | "coach2Id">;
   senderKind: "member" | "coach" | "staff";
+  senderCoachId?: string;
   senderName: string;
   body: string;
   groupName?: string | null;
@@ -357,6 +395,24 @@ export function scheduleChatPush(params: {
   const { thread, senderKind, senderName } = params;
   const preview = chatPreview(params.body);
   const data = { type: "chat", threadId: thread.id };
+
+  if (isCoachOnlyThread(thread.kind)) {
+    const from = params.senderCoachId;
+    if (senderKind !== "coach" || !from) return;
+    runAfterResponse(async () => {
+      const coachIds =
+        thread.kind === "coaches"
+          ? (await prisma.coach.findMany({ where: { active: true, id: { not: from } }, select: { id: true } })).map((c) => c.id)
+          : [thread.coachId, thread.coach2Id].filter((id): id is string => Boolean(id) && id !== from);
+      await sendCoachPushNotification({
+        coachIds,
+        title: thread.kind === "coaches" ? `Tous les coachs: ${senderName}` : `Message: ${senderName}`,
+        body: preview,
+        data,
+      });
+    });
+    return;
+  }
 
   if (thread.kind === "direct") {
     if (senderKind === "member" && thread.coachId) {

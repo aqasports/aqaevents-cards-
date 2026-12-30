@@ -1,672 +1,391 @@
-import React from "react";
-import {
-  ActivityIndicator,
-  Image,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import React, { useRef, useState } from "react";
+import { Image, ImageBackground, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import { AqaErrorBanner, AqaIslandButton, Txt } from "../../src/components/AqaUi";
+import { GroupFinder, useGroups } from "../../src/components/GroupFinder";
+import { QrModal } from "../../src/components/QrModal";
+import { SwimmerScreen } from "../../src/components/SwimmerScreen";
+import { MemberApiError, memberApiClient, newMutationId } from "../../src/api/client";
 import {
-  AqaAmbientBackground,
-  AqaChevronStripe,
-  AqaDoubleBezelCard,
-  AqaEmptyState,
-  AqaErrorBanner,
-  AqaIslandButton,
-  AqaScreenTitle,
-  AqaSectionHeader,
-  AqaStatStrip,
-  AqaStatTile,
-  AqaStrokeBar200,
-} from "../../src/components/AqaUi";
-import {
+  AQA_IMAGES,
   AQA_OFFICIAL_BADGES,
-  AQA_PEDAGOGICAL_STAGES,
   getBadgeImageSource,
   getBadgeLabel,
   getBadgeTint,
-  getStageDescription,
-  getStageLabel,
 } from "../../src/assets/badges";
-import { MEMBER_STROKE_BAR_KEYS, type MemberProgressResponse } from "../../src/contract";
-import { resolveMediaUrl } from "../../src/api/client";
-import { formatClock, formatDate, formatGroupSlots } from "../../src/i18n/format";
+import { swimCardArt, tierName } from "../../src/assets/cards";
+import type { MemberProgressResponse, MemberSession } from "../../src/contract";
+import { formatLongDate } from "../../src/i18n/format";
+import { useFeed } from "../../src/social";
 import { useMemberStore } from "../../src/state/MemberStore";
-import { AqaTokens, aqaColors, aqaFonts } from "../../src/theme/tokens";
+import { absenceKey, daysUntil, nextSession } from "../../src/state/sessions";
+import { aqaColors } from "../../src/theme/tokens";
 
-type Translate = (key: string, params?: Record<string, string | number>) => string;
-
-function trimDecimal(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
-}
-
-/** 52.4 -> "52.4 s", 95 -> "1:35". */
-function formatSeconds(t: Translate, seconds: number): string {
-  if (seconds < 60) return t("unit.seconds", { value: trimDecimal(seconds) });
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds - minutes * 60;
-  const restText = Number.isInteger(rest) ? String(rest).padStart(2, "0") : rest.toFixed(1).padStart(4, "0");
-  return `${minutes}:${restText}`;
-}
-
-function formatMeters(t: Translate, meters: number): string {
-  return t("unit.meters", { value: Math.round(meters) });
-}
-
-/**
- * Scoreboard header band: full width, black, with the diagonal cyan cut echoing the logo.
- * Swimmer identity and groups on the start side, current pedagogical stage on the end side.
- */
-function HeaderBand({ progress }: { progress: MemberProgressResponse }) {
-  const { t, locale } = useMemberStore();
-  const router = useRouter();
-  const stage =
-    AQA_PEDAGOGICAL_STAGES.find((s) => s.key === progress.stageKey) ?? AQA_PEDAGOGICAL_STAGES[0];
-  const stageLabel = getStageLabel(stage, locale);
-
+function Chevron() {
+  const { isRtl } = useMemberStore();
   return (
-    <View style={styles.band}>
-      <AqaChevronStripe width={30} offset={-6} />
-      <AqaChevronStripe width={6} offset={34} opacity={0.5} />
-      <View style={styles.bandRow}>
-        <View style={{ flex: 1 }}>
-          {progress.swimmer.photoUrl ? (
-            <Image
-              source={{ uri: resolveMediaUrl(progress.swimmer.photoUrl) }}
-              style={styles.photo}
-              accessibilityIgnoresInvertColors
-            />
-          ) : null}
-          <Text style={styles.swimmerName} accessibilityRole="header" numberOfLines={2}>
-            {progress.swimmer.fullName}
-          </Text>
-          <Text style={styles.swimId}>{progress.swimmer.swimId}</Text>
-          {progress.groups.length === 0 ? (
-            <Text style={[styles.muted, styles.spacedTop]}>{t("progress.no_group")}</Text>
-          ) : (
-            progress.groups.map((group) => (
-              <View key={group.id} style={styles.groupRow}>
-                <Ionicons name="people-outline" size={AqaTokens.icon.sm} color={aqaColors.accent} accessible={false} />
-                <Text style={styles.groupText}>
-                  {group.name}
-                  {group.slots.length > 0 ? ` - ${formatGroupSlots(t, group.slots)}` : ""}
-                </Text>
-              </View>
-            ))
-          )}
-        </View>
-        <View style={styles.stageBox} accessible accessibilityLabel={`${t("progress.stage")}: ${stageLabel}`}>
-          <View style={styles.stageImageFrame}>
-            <Image source={getBadgeImageSource(stage.asset)} style={[styles.stageImage, getBadgeTint(stage.asset)]} resizeMode="contain" />
-          </View>
-          <Text style={styles.eyebrow} numberOfLines={2}>
-            {t("progress.stage")}
-          </Text>
-          <Text style={styles.stageName} numberOfLines={2}>
-            {stageLabel}
-          </Text>
-        </View>
-      </View>
-      <Text style={[styles.bandBody, styles.spacedTop]}>{getStageDescription(stage, locale)}</Text>
-      <AqaIslandButton
-        label={t("groups.open_button")}
-        icon="swap-horizontal-outline"
-        secondary
-        compact
-        onPress={() => router.push("/groups")}
-        style={styles.groupButton}
-      />
-    </View>
-  );
-}
-
-/** Three headline numbers under the band: attendance rate, badges unlocked, coach reviews. */
-function KeyStats({ progress }: { progress: MemberProgressResponse }) {
-  const { t } = useMemberStore();
-  const rate = progress.attendance.rate;
-  return (
-    <AqaStatStrip
-      items={[
-        {
-          key: "rate",
-          label: t("progress.stat_attendance"),
-          value: rate === null ? "-" : String(rate),
-          suffix: rate === null ? undefined : "%",
-        },
-        {
-          key: "badges",
-          label: t("progress.stat_badges"),
-          value: String(progress.unlockedBadgeKeys.length),
-          suffix: `/${AQA_OFFICIAL_BADGES.length}`,
-        },
-        { key: "reviews", label: t("progress.stat_reviews"), value: String(progress.reviewCount) },
-      ]}
+    <Ionicons
+      name={isRtl ? "chevron-back" : "chevron-forward"}
+      size={20}
+      color={aqaColors.textMuted}
+      accessible={false}
     />
   );
 }
 
-function BarsSection({ progress }: { progress: MemberProgressResponse }) {
-  const { t } = useMemberStore();
+/** Tells the coach, by a chat message, that the swimmer will miss this session (or will come after all). */
+function AbsenceButton({
+  progress,
+  session,
+  coachId,
+  onError,
+}: {
+  progress: MemberProgressResponse;
+  session: MemberSession;
+  coachId: string;
+  onError: (message: string | null) => void;
+}) {
+  const { t, locale, absences, setAbsence } = useMemberStore();
+  const [sending, setSending] = useState(false);
+  // Kept only while a send has failed, so trying again never posts the message twice.
+  const retryRef = useRef<{ body: string; id: string } | null>(null);
+  const swimmerId = progress.swimmer.id;
+  const key = absenceKey(swimmerId, session);
+  const absent = absences.includes(key);
+
+  const send = async () => {
+    const day = formatLongDate(t, session.date, "weekday");
+    const body = t(absent ? "home.coming_message" : "home.absent_message", {
+      name: progress.swimmer.fullName,
+      date: locale === "fr" ? day.toLowerCase() : day,
+      time: session.time,
+      group: session.groupName,
+    });
+    const id = retryRef.current?.body === body ? retryRef.current.id : newMutationId();
+    retryRef.current = { body, id };
+    setSending(true);
+    onError(null);
+    try {
+      const threadId = await memberApiClient.openChatThread({ swimmerId, coachId });
+      await memberApiClient.sendChatMessage(threadId, { body, clientMutationId: id });
+      retryRef.current = null;
+      setAbsence(key, !absent);
+    } catch (err) {
+      onError(t(`errors.${err instanceof MemberApiError ? err.code : "SERVER_ERROR"}`));
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
-    <View style={styles.section}>
-      <AqaSectionHeader
-        title={t("progress.section_bars")}
-        subtitle={
-          progress.lastReviewAt
-            ? t("progress.reviews_count", {
-                count: progress.reviewCount,
-                date: formatDate(progress.lastReviewAt),
-              })
-            : undefined
-        }
-      />
-      <View>
-        {MEMBER_STROKE_BAR_KEYS.map((key) => (
-          <AqaStrokeBar200
-            key={key}
-            barKey={key}
-            value={progress.bars[key]}
-            isLastTouched={progress.lastTouchedBar === key}
-          />
-        ))}
-      </View>
-    </View>
+    <AqaIslandButton
+      label={t(absent ? "home.coming" : "home.absent")}
+      secondary
+      loading={sending}
+      onPress={() => void send()}
+      style={{ flex: 1, paddingHorizontal: 10 }}
+    />
   );
 }
 
-function BadgesSection({ progress }: { progress: MemberProgressResponse }) {
-  const { t, locale } = useMemberStore();
-  const unlocked = new Set(progress.unlockedBadgeKeys);
-  const ordered = [...AQA_OFFICIAL_BADGES].sort((a, b) => a.order - b.order);
-  const next = ordered.find((b) => !unlocked.has(b.key));
+function NextSession({ progress, onShowCard }: { progress: MemberProgressResponse; onShowCard: () => void }) {
+  const { t, isRtl, absences } = useMemberStore();
+  const [error, setError] = useState<string | null>(null);
+  const now = new Date();
+  const session = nextSession(progress.upcoming, now);
 
-  return (
-    <View style={styles.section}>
-      <AqaSectionHeader
-        title={t("progress.section_badges")}
-        subtitle={t("progress.badges_count", { count: unlocked.size, total: ordered.length })}
-      />
-      <Text style={[styles.body, styles.spacedTop]}>
-        {next ? t("progress.next_badge", { name: getBadgeLabel(next, locale) }) : t("progress.all_badges")}
-      </Text>
-      <View style={styles.badgeGrid}>
-        {ordered.map((badge) => {
-          const isUnlocked = unlocked.has(badge.key);
-          const isCurrent = badge.key === progress.badgeKey;
-          const name = getBadgeLabel(badge, locale);
-          return (
-            <View
-              key={badge.key}
-              style={[styles.badgeCell, isCurrent && styles.badgeCellCurrent]}
-              accessible
-              accessibilityLabel={
-                isCurrent
-                  ? `${t("progress.current_badge")}: ${name}`
-                  : t(isUnlocked ? "progress.badge_unlocked" : "progress.badge_locked", { name })
-              }
-            >
-              <Image
-                source={getBadgeImageSource(badge.asset)}
-                style={[styles.badgeImage, getBadgeTint(badge.asset), !isUnlocked && styles.badgeImageLocked]}
-                resizeMode="contain"
-              />
-              <Text style={[styles.badgeName, !isUnlocked && { color: aqaColors.textLight }]} numberOfLines={2}>
-                {name}
-              </Text>
-              {!isUnlocked ? (
-                <View style={styles.badgeLock}>
-                  <Ionicons name="lock-closed" size={12} color={aqaColors.textLight} />
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
-    </View>
-  );
-}
-
-function AttendanceSection({ progress }: { progress: MemberProgressResponse }) {
-  const { t } = useMemberStore();
-  const { attendance } = progress;
-  return (
-    <View style={styles.section}>
-      <AqaSectionHeader title={t("progress.section_attendance")} />
-      <View style={styles.tileRow}>
-        <AqaStatTile
-          label={t("progress.sessions_present")}
-          value={String(attendance.present)}
-          icon="checkmark-circle-outline"
-          accentColor={aqaColors.success}
-        />
-        <AqaStatTile
-          label={t("progress.sessions_absent")}
-          value={String(attendance.absent)}
-          icon="close-circle-outline"
-          accentColor={aqaColors.dangerText}
-        />
-      </View>
-
-      <Text style={[styles.subheading, styles.spacedTopLarge]}>{t("progress.recent_sessions")}</Text>
-      {attendance.recent.length === 0 ? (
-        <Text style={styles.muted}>{t("progress.no_sessions")}</Text>
-      ) : (
-        attendance.recent.map((row, idx) => {
-          const present = row.status === "present";
-          const statusText = present ? t("progress.present") : t("progress.absent");
-          const statusColor = present ? aqaColors.success : aqaColors.dangerText;
-          return (
-            <View
-              key={`${row.date}-${row.time}-${idx}`}
-              style={styles.sessionRow}
-              accessible
-              accessibilityLabel={`${formatDate(row.date)} ${row.time}${row.groupName ? `, ${row.groupName}` : ""}, ${statusText}`}
-            >
-              <View style={[styles.sessionMarker, { backgroundColor: statusColor }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sessionDate}>
-                  {formatDate(row.date)} {row.time}
-                </Text>
-                {row.groupName ? <Text style={styles.muted}>{row.groupName}</Text> : null}
-              </View>
-              <View style={[styles.statusPill, present ? styles.statusPresent : styles.statusAbsent]}>
-                <Ionicons name={present ? "checkmark" : "close"} size={AqaTokens.icon.sm} color={statusColor} />
-                <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
-              </View>
-            </View>
-          );
-        })
-      )}
-    </View>
-  );
-}
-
-/** Personal bests as a scoreboard table: event on the start side, time or distance on the end side. */
-function RecordsSection({ progress }: { progress: MemberProgressResponse }) {
-  const { t } = useMemberStore();
-  const r = progress.records;
-  const rows: Array<{ key: string; label: string; value: string }> = [];
-  if (r.chrono25mSec !== null) rows.push({ key: "25", label: t("progress.record_25m"), value: formatSeconds(t, r.chrono25mSec) });
-  if (r.chrono50mSec !== null) rows.push({ key: "50", label: t("progress.record_50m"), value: formatSeconds(t, r.chrono50mSec) });
-  if (r.maxDistanceMeters !== null) rows.push({ key: "dist", label: t("progress.record_distance"), value: formatMeters(t, r.maxDistanceMeters) });
-  if (r.totalDistanceMeters > 0) rows.push({ key: "total", label: t("progress.record_total"), value: formatMeters(t, r.totalDistanceMeters) });
-  if (r.apneaStaticSec !== null) rows.push({ key: "static", label: t("progress.record_static"), value: formatSeconds(t, r.apneaStaticSec) });
-  if (r.apneaDynamicMeters !== null) rows.push({ key: "dynamic", label: t("progress.record_dynamic"), value: formatMeters(t, r.apneaDynamicMeters) });
-
-  return (
-    <View style={styles.section}>
-      <AqaSectionHeader title={t("progress.section_records")} />
-      {rows.length === 0 ? (
-        <Text style={[styles.muted, styles.spacedTop]}>{t("progress.no_records")}</Text>
-      ) : (
-        rows.map((row) => (
-          <View key={row.key} style={styles.recordRow} accessible accessibilityLabel={`${row.label}: ${row.value}`}>
-            <Ionicons name="trophy-outline" size={AqaTokens.icon.sm} color={aqaColors.warning} />
-            <Text style={styles.recordLabel} numberOfLines={2}>
-              {row.label}
-            </Text>
-            <Text style={styles.recordValue}>{row.value}</Text>
-          </View>
-        ))
-      )}
-    </View>
-  );
-}
-
-/** Read-only progress of the swimmer chosen in Profile. */
-export default function ProgressScreen() {
-  const { t, activeSwimmer, progress, isLoadingProgress, progressError, refreshAll } = useMemberStore();
-
-  if (!activeSwimmer) {
+  if (!session) {
     return (
-      <AqaAmbientBackground>
-        <ScrollView contentContainerStyle={styles.padded}>
-          <AqaScreenTitle title={t("progress.title")} />
-          <AqaDoubleBezelCard style={styles.card}>
-            <AqaEmptyState icon="person-outline" title={t("progress.title")} body={t("progress.no_swimmer")} />
-          </AqaDoubleBezelCard>
-        </ScrollView>
-      </AqaAmbientBackground>
+      <View style={[styles.block, { padding: 16, gap: 12 }]}>
+        <Txt>{t("home.no_session")}</Txt>
+        <AqaIslandButton label={t("home.show_card")} icon="qr-code-outline" onPress={onShowCard} />
+      </View>
     );
   }
 
-  const refreshControl = (
-    <RefreshControl
-      refreshing={isLoadingProgress && Boolean(progress)}
-      onRefresh={() => void refreshAll()}
-      tintColor={aqaColors.accent}
-      colors={[aqaColors.primary]}
-      progressBackgroundColor={aqaColors.surface}
-    />
-  );
+  const days = daysUntil(session.date, now);
+  const when =
+    days <= 0
+      ? t("home.today")
+      : days === 1
+        ? t("home.tomorrow")
+        : days === 2
+          ? t("home.in_two_days")
+          : t(days <= 10 ? "home.in_days" : "home.in_many_days", { count: days });
+  const place = [
+    session.groupName,
+    session.location,
+    session.coachName ? t("home.coach", { name: session.coachName }) : "",
+  ]
+    .filter(Boolean)
+    .join(isRtl ? "، " : ", ");
 
   return (
-    <AqaAmbientBackground>
-      <ScrollView contentContainerStyle={styles.content} refreshControl={refreshControl}>
-        {progress && progressError ? (
-          <View style={styles.paddedX}>
-            <AqaErrorBanner
-              message={progressError === "NETWORK_ERROR" ? t("progress.offline") : t(`errors.${progressError}`)}
-            />
-          </View>
+    <View style={styles.block}>
+      <ImageBackground source={AQA_IMAGES.oceanBg} style={styles.ocean} resizeMode="cover">
+        <View style={styles.chips}>
+          <Txt v="label" style={styles.chip}>
+            {t("home.next")}
+          </Txt>
+          <Txt v="label" color={aqaColors.onPrimary} style={[styles.chip, { backgroundColor: aqaColors.primary }]}>
+            {when}
+          </Txt>
+        </View>
+        <View style={{ gap: 6 }}>
+          <Txt v="hero">{session.time}</Txt>
+          <Txt v="heading">{formatLongDate(t, session.date, "weekday")}</Txt>
+          <Txt v="meta" color="#C9D3DF">
+            {place}
+          </Txt>
+        </View>
+      </ImageBackground>
+      <View style={styles.buttons}>
+        <AqaIslandButton label={t("home.show_card")} onPress={onShowCard} style={{ flex: 1.25, paddingHorizontal: 10 }} />
+        {session.coachId ? (
+          <AbsenceButton
+            key={absenceKey(progress.swimmer.id, session)}
+            progress={progress}
+            session={session}
+            coachId={session.coachId}
+            onError={setError}
+          />
         ) : null}
-
-        {!progress ? (
-          <View style={styles.padded}>
-            <AqaScreenTitle title={t("progress.title")} />
-            {isLoadingProgress || !progressError ? (
-              <View style={styles.loading} accessible accessibilityLabel={t("common.loading")}>
-                <ActivityIndicator size="large" color={aqaColors.primary} />
-              </View>
-            ) : (
-              <AqaDoubleBezelCard style={styles.card}>
-                <AqaErrorBanner message={t(`errors.${progressError}`)} />
-                <AqaIslandButton
-                  label={t("common.retry")}
-                  icon="refresh"
-                  secondary
-                  onPress={() => void refreshAll()}
-                  style={styles.spacedTop}
-                />
-              </AqaDoubleBezelCard>
-            )}
-          </View>
-        ) : (
-          <>
-            <HeaderBand progress={progress} />
-            <KeyStats progress={progress} />
-            <View style={styles.paddedX}>
-              {progress.reviewCount === 0 ? (
-                <AqaDoubleBezelCard style={styles.card}>
-                  <AqaEmptyState
-                    icon="clipboard-outline"
-                    title={t("progress.no_review_title")}
-                    body={t("progress.no_review_body")}
-                  />
-                </AqaDoubleBezelCard>
-              ) : (
-                <>
-                  <BarsSection progress={progress} />
-                  <BadgesSection progress={progress} />
-                </>
-              )}
-              <AttendanceSection progress={progress} />
-              <RecordsSection progress={progress} />
-              <Text style={[styles.muted, styles.updated]}>
-                {t("progress.updated", {
-                  date: formatDate(progress.generatedAt),
-                  time: formatClock(progress.generatedAt),
-                })}
-              </Text>
-            </View>
-          </>
-        )}
-      </ScrollView>
-    </AqaAmbientBackground>
+      </View>
+      {error ? (
+        <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
+          <AqaErrorBanner message={error} />
+        </View>
+      ) : absences.includes(absenceKey(progress.swimmer.id, session)) ? (
+        <Txt v="meta" color={aqaColors.warning} accessibilityLiveRegion="polite" style={styles.absentNote}>
+          {t("home.absent_sent")}
+        </Txt>
+      ) : null}
+    </View>
   );
 }
 
-const F = aqaFonts;
+function PlanRow({ progress }: { progress: MemberProgressResponse }) {
+  const { t } = useMemberStore();
+  const router = useRouter();
+  const card = progress.card;
+  if (!card) return null;
+  const tier = tierName(card.tier);
+  const left = card.validUntil ? daysUntil(card.validUntil, new Date()) : null;
+  const expired = left !== null && left < 0;
+  return (
+    <Pressable onPress={() => router.navigate("/cards")} accessibilityRole="button" style={styles.row}>
+      <Image source={swimCardArt(card.tier).front} style={styles.cardThumb} accessible={false} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt v="name">{tier ? t("home.plan", { name: tier }) : t("cards.no_plan")}</Txt>
+        {card.validUntil ? (
+          <Txt v="meta" color={expired ? aqaColors.warning : aqaColors.textMuted}>
+            {t(expired ? "home.expired" : "home.until", { date: formatLongDate(t, card.validUntil, "year") })}
+          </Txt>
+        ) : null}
+      </View>
+      {left !== null && !expired ? (
+        <View style={{ alignItems: "center" }}>
+          <Txt v="stat">{left}</Txt>
+          <Txt v="label" color={aqaColors.textMuted}>
+            {t(left === 1 ? "home.day_left" : left <= 10 ? "home.days_left_few" : "home.days_left")}
+          </Txt>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function BadgeRow({ progress }: { progress: MemberProgressResponse }) {
+  const { t, locale } = useMemberStore();
+  const router = useRouter();
+  const badge = AQA_OFFICIAL_BADGES.find((b) => b.key === progress.badgeKey) ?? AQA_OFFICIAL_BADGES[0];
+  const rate = progress.attendance.rate;
+  return (
+    <Pressable onPress={() => router.navigate("/suivi")} accessibilityRole="button" style={styles.row}>
+      <Image
+        source={getBadgeImageSource(badge.asset)}
+        style={[styles.badge, getBadgeTint(badge.asset)]}
+        resizeMode="contain"
+        accessible={false}
+      />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt v="name">
+          {progress.reviewCount === 0
+            ? t("progress.no_review_title")
+            : t("home.badge", { name: getBadgeLabel(badge, locale) })}
+        </Txt>
+        <Txt v="meta" color={aqaColors.textMuted}>
+          {rate === null ? t("home.no_rate") : t("home.rate", { rate })}
+        </Txt>
+      </View>
+      <Chevron />
+    </Pressable>
+  );
+}
+
+function LatestPost() {
+  const { t, locale, latestPost } = useMemberStore();
+  const { posts, lists } = useFeed();
+  const router = useRouter();
+  // Offline at launch: the newest post saved on the phone.
+  const saved = (lists.all.ids ?? []).flatMap((id) => posts[id] ?? []).sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : -1))[0];
+  const post = latestPost ?? saved;
+  if (!post) return null;
+  const words = (locale === "ar" && post.titleAr) || post.title || (saved?.id === post.id ? saved.text : "");
+  return (
+    <Pressable onPress={() => router.push(`/news/${post.id}`)} accessibilityRole="button" style={styles.postRow}>
+      <Ionicons name="images-outline" size={24} color={aqaColors.textMuted} accessible={false} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt v="name" numberOfLines={2}>
+          {words || t("news.title")}
+        </Txt>
+        <Txt v="meta" color={aqaColors.textMuted}>
+          {formatLongDate(t, post.publishedAt, "year")}
+        </Txt>
+      </View>
+      <Chevron />
+    </Pressable>
+  );
+}
+
+function SeaRow() {
+  const { t } = useMemberStore();
+  const router = useRouter();
+  return (
+    <Pressable onPress={() => router.push("/activities")} accessibilityRole="button" style={styles.postRow}>
+      <Ionicons name="boat-outline" size={24} color={aqaColors.textMuted} accessible={false} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt v="name">{t("activities.title")}</Txt>
+        <Txt v="meta" color={aqaColors.textMuted}>
+          {t("activities.row_hint")}
+        </Txt>
+      </View>
+      <Chevron />
+    </Pressable>
+  );
+}
+
+/** Next session, card, badge and latest news of the swimmer; or the group finder without a group. */
+export default function HomeScreen() {
+  const { t, activeSwimmer, progress } = useMemberStore();
+  const router = useRouter();
+  const [showQr, setShowQr] = useState(false);
+
+  // A server without `groupStatus` yet: having a group is enough.
+  const status = progress ? progress.groupStatus ?? (progress.groups.length > 0 ? "accepted" : "none") : null;
+  const needsGroup = status === "none" || status === "rejected";
+  const groups = useGroups(needsGroup && activeSwimmer ? activeSwimmer.id : null);
+
+  const ask = (toGroupId: string) => {
+    const current = groups.data?.current ?? [];
+    // Several groups: the family has to say which one it leaves.
+    if (current.length > 1) router.push("/groups");
+    else if (current.length === 1) void groups.ask({ kind: "move", fromGroupId: current[0].id, toGroupId });
+    else void groups.ask({ kind: "add", toGroupId });
+  };
+
+  return (
+    <SwimmerScreen onRefresh={() => void groups.load()}>
+      {(p) => {
+        const qr = p.card?.qrDataUrl;
+        return (
+          <>
+            {status === "proposed" ? (
+              <View style={styles.proposed}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Txt v="name">{t("groups.proposed_title")}</Txt>
+                  <Txt v="meta">{p.groups.map((g) => g.name).join(", ")}</Txt>
+                </View>
+                <AqaIslandButton label={t("home.answer")} onPress={() => router.push("/groups")} style={{ paddingHorizontal: 14 }} />
+              </View>
+            ) : null}
+
+            {needsGroup ? (
+              <View style={{ gap: 14 }}>
+                <ImageBackground source={AQA_IMAGES.oceanBg} style={styles.findHero} imageStyle={{ borderRadius: 8 }}>
+                  <Txt v="screen" accessibilityRole="header">
+                    {t("groups.find_title")}
+                  </Txt>
+                  <Txt color="#DDE6EC">{t("groups.find_body")}</Txt>
+                </ImageBackground>
+                {groups.error ? <AqaErrorBanner message={groups.error} /> : null}
+                {groups.data ? (
+                  <GroupFinder
+                    data={groups.data}
+                    busyId={groups.busyId}
+                    onAsk={ask}
+                    onCancel={(id) => void groups.cancel(id)}
+                  />
+                ) : groups.error ? (
+                  <AqaIslandButton label={t("common.retry")} icon="refresh" secondary onPress={() => void groups.load()} />
+                ) : (
+                  <Txt color={aqaColors.textMuted}>{t("common.loading")}</Txt>
+                )}
+              </View>
+            ) : (
+              <>
+                <NextSession progress={p} onShowCard={() => (qr ? setShowQr(true) : router.navigate("/cards"))} />
+                <PlanRow progress={p} />
+                <BadgeRow progress={p} />
+              </>
+            )}
+
+            <LatestPost />
+            <SeaRow />
+
+            {qr ? (
+              <QrModal
+                visible={showQr}
+                onClose={() => setShowQr(false)}
+                name={p.swimmer.fullName}
+                code={p.swimmer.swimId}
+                qrDataUrl={qr}
+                hint={t("cards.hint_coach")}
+              />
+            ) : null}
+          </>
+        );
+      }}
+    </SwimmerScreen>
+  );
+}
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: AqaTokens.spacing.xl,
-  },
-  padded: {
-    padding: AqaTokens.spacing.md,
-    paddingBottom: AqaTokens.spacing.xl,
-  },
-  paddedX: {
-    paddingHorizontal: AqaTokens.spacing.md,
-  },
-  card: {
-    marginTop: AqaTokens.spacing.md,
-  },
-  section: {
-    marginTop: AqaTokens.spacing.xl,
-  },
-  loading: {
-    paddingVertical: AqaTokens.spacing.xl,
-    alignItems: "center",
-  },
-  band: {
-    backgroundColor: aqaColors.background,
-    paddingHorizontal: AqaTokens.spacing.md,
-    paddingTop: AqaTokens.spacing.lg,
-    paddingBottom: AqaTokens.spacing.md,
-    overflow: "hidden",
-  },
-  bandRow: {
+  block: { borderRadius: 8, overflow: "hidden", backgroundColor: aqaColors.surface },
+  ocean: { minHeight: 236, padding: 16, justifyContent: "space-between", gap: 16 },
+  chips: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
+  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, overflow: "hidden", backgroundColor: "#000000" },
+  buttons: { flexDirection: "row", gap: 8, padding: 12 },
+  absentNote: { paddingHorizontal: 16, paddingBottom: 14 },
+  row: {
     flexDirection: "row",
-    gap: AqaTokens.spacing.sm,
-  },
-  photo: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    marginBottom: 8,
+    alignItems: "center",
+    gap: 14,
+    padding: 12,
+    borderRadius: 8,
     backgroundColor: aqaColors.surface,
   },
-  swimmerName: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: AqaTokens.fontSize.hero,
-    lineHeight: AqaTokens.fontSize.hero + 2,
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  swimId: {
-    color: aqaColors.textMuted,
-    fontFamily: F.displaySemi,
-    fontSize: AqaTokens.fontSize.body,
-    letterSpacing: AqaTokens.letterSpacing.label,
-    marginTop: 4,
-  },
-  groupRow: {
+  cardThumb: { width: 104, height: 61, borderRadius: 5 },
+  badge: { width: 64, height: 64 },
+  postRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginTop: AqaTokens.spacing.xs,
+    gap: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: aqaColors.border,
   },
-  groupText: {
-    flex: 1,
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.body,
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
-  },
-  stageBox: {
-    width: 104,
+  proposed: {
+    flexDirection: "row",
     alignItems: "center",
-  },
-  stageImageFrame: {
-    width: 76,
-    height: 76,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: aqaColors.surface,
+    gap: 12,
+    padding: 14,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: aqaColors.borderAccent,
-    borderRadius: AqaTokens.radii.sm,
+    borderColor: aqaColors.warning,
+    backgroundColor: aqaColors.statusWarningSoft,
   },
-  stageImage: {
-    width: 60,
-    height: 60,
-  },
-  eyebrow: {
-    color: aqaColors.accent,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.caption,
-    letterSpacing: AqaTokens.letterSpacing.label,
-    textTransform: "uppercase",
-    textAlign: "center",
-    marginTop: 8,
-  },
-  stageName: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.displayHeavy,
-    fontSize: AqaTokens.fontSize.title,
-    letterSpacing: AqaTokens.letterSpacing.title,
-    textTransform: "uppercase",
-    textAlign: "center",
-  },
-  bandBody: {
-    color: aqaColors.textMuted,
-    fontFamily: F.body,
-    fontSize: AqaTokens.fontSize.label + 1,
-    lineHeight: 20,
-    maxWidth: "78%",
-  },
-  groupButton: {
-    alignSelf: "flex-start",
-    marginTop: AqaTokens.spacing.sm,
-  },
-  muted: {
-    color: aqaColors.textMuted,
-    fontFamily: F.body,
-    fontSize: AqaTokens.fontSize.label,
-    lineHeight: 19,
-  },
-  body: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.body,
-    fontSize: AqaTokens.fontSize.body,
-    lineHeight: 22,
-  },
-  spacedTop: {
-    marginTop: AqaTokens.spacing.xs,
-  },
-  spacedTopLarge: {
-    marginTop: AqaTokens.spacing.lg,
-  },
-  badgeGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: AqaTokens.spacing.sm,
-  },
-  badgeCell: {
-    width: "23.6%",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: AqaTokens.spacing.xs,
-    paddingHorizontal: 1,
-    borderRadius: AqaTokens.radii.sm,
-    borderWidth: 1,
-    borderColor: aqaColors.borderSubtle,
-    backgroundColor: aqaColors.surface,
-  },
-  badgeCellCurrent: {
-    borderColor: aqaColors.accent,
-    backgroundColor: aqaColors.surfaceSelected,
-  },
-  badgeImage: {
-    width: 44,
-    height: 44,
-  },
-  badgeImageLocked: {
-    opacity: 0.28,
-  },
-  badgeName: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.caption,
-    // No tracking: "BREASTSTROKER" must fit a quarter-width cell on one line.
-    letterSpacing: 0,
-    textTransform: "uppercase",
-    textAlign: "center",
-  },
-  badgeLock: {
-    position: "absolute",
-    top: 4,
-    end: 4,
-  },
-  tileRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: AqaTokens.spacing.xs,
-    marginTop: AqaTokens.spacing.sm,
-  },
-  subheading: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.bodyLarge,
-    letterSpacing: AqaTokens.letterSpacing.title,
-    textTransform: "uppercase",
-    marginBottom: AqaTokens.spacing.xxs,
-  },
-  sessionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: AqaTokens.spacing.sm,
-    minHeight: AqaTokens.touch.min,
-    paddingVertical: AqaTokens.spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: aqaColors.borderSubtle,
-  },
-  sessionMarker: {
-    width: 3,
-    alignSelf: "stretch",
-  },
-  sessionDate: {
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.bodyLarge,
-    letterSpacing: 0.4,
-    fontVariant: ["tabular-nums"],
-  },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: AqaTokens.radii.sm,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  statusPresent: {
-    borderColor: aqaColors.success,
-    backgroundColor: aqaColors.statusSuccessSoft,
-  },
-  statusAbsent: {
-    borderColor: aqaColors.danger,
-    backgroundColor: aqaColors.statusDangerSoft,
-  },
-  statusText: {
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.label,
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
-  },
-  recordRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: AqaTokens.spacing.sm,
-    minHeight: 56,
-    borderBottomWidth: 1,
-    borderBottomColor: aqaColors.borderSubtle,
-  },
-  recordLabel: {
-    flex: 1,
-    color: aqaColors.textPrimary,
-    fontFamily: F.display,
-    fontSize: AqaTokens.fontSize.bodyLarge,
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
-  },
-  recordValue: {
-    color: aqaColors.warning,
-    fontFamily: F.displayHeavy,
-    fontSize: AqaTokens.fontSize.display,
-    fontVariant: ["tabular-nums"],
-  },
-  updated: {
-    marginTop: AqaTokens.spacing.lg,
-    textAlign: "center",
-  },
+  findHero: { minHeight: 160, padding: 16, justifyContent: "flex-end", gap: 4 },
 });

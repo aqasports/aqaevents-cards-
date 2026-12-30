@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { coachApiClient } from "../../src/api/client";
+import { coachApiClient, errorText } from "../../src/api/client";
 import {
   AqaBottomBar,
   AqaButton,
@@ -14,6 +14,7 @@ import {
   Txt,
 } from "../../src/components/AqaUi";
 import { localToday } from "../../src/i18n/format";
+import { tell } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
@@ -96,10 +97,7 @@ export default function RequestAbsenceScreen() {
       await refreshWorkspace();
       router.back();
     } catch (err) {
-      Alert.alert(
-        t("common.error"),
-        err instanceof Error ? err.message : t("common.error")
-      );
+      void tell(t("common.error"), errorText(err, t));
     } finally {
       setSubmitting(false);
     }

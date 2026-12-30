@@ -1,24 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { coachApiClient } from "../../src/api/client";
+import { coachApiClient, errorText } from "../../src/api/client";
 import {
   AqaButton,
   AqaChips,
   AqaEmpty,
   AqaIconButton,
   AqaRow,
-  AqaScopeLine,
   AqaScreen,
   AqaSection,
-  AqaTabHeader,
   AqaTag,
   Icon,
   Txt,
 } from "../../src/components/AqaUi";
+import { AqaScopeLine, AqaTabHeader } from "../../src/components/TabHeader";
 import type { SwimSessionSummary } from "../../src/contract";
 import { findCurrentSession } from "../../src/contract/rules";
 import { formatDay, formatTimeRange, localToday } from "../../src/i18n/format";
+import { tell } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
 
@@ -81,7 +81,7 @@ export default function TodaySessionsScreen() {
       await coachApiClient.respondReplacement(id, accept);
       await refreshWorkspace();
     } catch (err) {
-      Alert.alert(t("common.error"), err instanceof Error ? err.message : t("common.error"));
+      void tell(t("common.error"), errorText(err, t));
     } finally {
       setRespondingId(null);
     }

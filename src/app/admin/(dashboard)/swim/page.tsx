@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { PageHeader, StatCard, Card, Badge, Button, Input } from "@/components/admin/ui";
+import { Alert, PageHeader, StatCard, Card, Badge, Button, Input } from "@/components/admin/ui";
 import dynamic from "next/dynamic";
 import { CallsErrorBoundary } from "@/components/admin/swim/calls/CallsErrorBoundary";
 import { FRENCH_DAYS, SWIM_TIME_SLOTS, getSwimLevelLabel, parseScheduleSlots, isMemberPoolPaid, getMemberPaymentSituation, combinedGroup, resolveMemberGroups } from "@/lib/swim-groups";
@@ -345,6 +345,7 @@ function SwimOverviewPageInner() {
   const [promoteIssueCard, setPromoteIssueCard] = useState(true);
   const [promoteCardCode, setPromoteCardCode] = useState("");
   const [submittingPromote, setSubmittingPromote] = useState(false);
+  const [promoteError, setPromoteError] = useState<{ leadId: string; text: string } | null>(null);
 
   // Quick Add Lead Modal
   const [showAddLeadModal, setShowAddLeadModal] = useState(false);
@@ -820,6 +821,7 @@ function SwimOverviewPageInner() {
     e.preventDefault();
     if (!promotingLead) return;
     setSubmittingPromote(true);
+    setPromoteError(null);
 
     try {
       const res = await fetch("/api/admin/swim/leads/promote", {
@@ -842,11 +844,12 @@ function SwimOverviewPageInner() {
         loadAllData();
       } else {
         const data = await res.json().catch(() => null);
-        window.alert(data?.error || "The request could not be confirmed.");
+        setPromoteError({ leadId: promotingLead.id, text: data?.error || "The request could not be confirmed." });
         loadAllData();
       }
     } catch (err) {
       console.error(err);
+      setPromoteError({ leadId: promotingLead.id, text: "No answer from the server. Check the member list before trying again." });
     } finally {
       setSubmittingPromote(false);
     }
@@ -1415,7 +1418,7 @@ function SwimOverviewPageInner() {
                   : "text-[var(--muted)] hover:text-white hover:bg-slate-800"
               }`}
             >
-              Actualites
+              AQA feed
             </button>
 
             <button
@@ -3265,6 +3268,8 @@ function SwimOverviewPageInner() {
                   </span>
                 </label>
               </div>
+
+              {promoteError?.leadId === promotingLead.id && <Alert tone="danger">{promoteError.text}</Alert>}
 
               <div className="flex gap-2 pt-2">
                 <Button

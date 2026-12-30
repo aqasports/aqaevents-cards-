@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Textarea } from "@/components/admin/ui";
+import { Button, ModalShell, Textarea } from "@/components/admin/ui";
 
 interface ThreadRow {
   id: string;
@@ -66,6 +66,8 @@ export function ChatModerationDesk() {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hidingId, setHidingId] = useState<string | null>(null);
+  const [hideReason, setHideReason] = useState("");
 
   const call = useCallback(async (url: string, init?: RequestInit) => {
     const res = await fetch(url, init);
@@ -138,9 +140,13 @@ export function ChatModerationDesk() {
       await loadDetail(selectedId);
     });
 
-  const setHidden = (messageId: string, hidden: boolean) =>
+  const askHide = (messageId: string) => {
+    setHideReason("");
+    setHidingId(messageId);
+  };
+
+  const setHidden = (messageId: string, hidden: boolean, reason = "") =>
     run(async () => {
-      const reason = hidden ? window.prompt("Reason (optional, kept for staff):") ?? undefined : undefined;
       await call(`/api/admin/swim/chat/messages/${encodeURIComponent(messageId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -175,7 +181,7 @@ export function ChatModerationDesk() {
         <div>
           <h2 className="text-base font-bold text-white">Messages (members app)</h2>
           <p className="text-xs text-slate-400 mt-1">
-            Team threads per group and family-coach threads. Hidden messages stay visible here only.
+            Group and family conversations. Between coaches, only reported messages are shown. Hidden messages stay visible here only.
           </p>
         </div>
         <div className="flex gap-2">
@@ -240,7 +246,7 @@ export function ChatModerationDesk() {
                     Open conversation
                   </Button>
                   {!r.message.hidden && (
-                    <Button variant="danger" size="sm" disabled={busy} onClick={() => void setHidden(r.message.id, true)}>
+                    <Button variant="danger" size="sm" disabled={busy} onClick={() => askHide(r.message.id)}>
                       Hide message
                     </Button>
                   )}
@@ -311,7 +317,7 @@ export function ChatModerationDesk() {
                           type="button"
                           disabled={busy}
                           className="text-[11px] underline text-slate-300"
-                          onClick={() => void setHidden(m.id, !m.hidden)}
+                          onClick={() => (m.hidden ? void setHidden(m.id, false) : askHide(m.id))}
                         >
                           {m.hidden ? "Show again" : "Hide"}
                         </button>
@@ -321,6 +327,8 @@ export function ChatModerationDesk() {
                 )}
               </ul>
 
+              {/* Staff do not write in conversations between coaches: they only see what was reported. */}
+              {(detail.thread.kind === "group" || detail.thread.kind === "direct") && (
               <div className="space-y-2 pt-2 border-t border-white/10">
                 <Textarea
                   label="Reply as AQA"
@@ -333,10 +341,44 @@ export function ChatModerationDesk() {
                   Send as AQA
                 </Button>
               </div>
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {hidingId && (
+        <ModalShell
+          title="Hide this message?"
+          closeLabel="Close"
+          onClose={() => setHidingId(null)}
+          footer={
+            <div className="flex gap-3">
+              <Button variant="secondary" className="flex-1" onClick={() => setHidingId(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                className="flex-1"
+                onClick={() => {
+                  void setHidden(hidingId, true, hideReason.trim());
+                  setHidingId(null);
+                }}
+              >
+                Hide message
+              </Button>
+            </div>
+          }
+        >
+          <Textarea
+            label="Reason (optional)"
+            hint="Kept for staff. Families and coaches only see that the message was hidden."
+            value={hideReason}
+            maxLength={300}
+            onChange={(e) => setHideReason(e.target.value)}
+          />
+        </ModalShell>
+      )}
     </div>
   );
 }
