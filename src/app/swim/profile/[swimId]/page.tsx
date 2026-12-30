@@ -58,6 +58,7 @@ interface SwimMemberData {
   coachMessage: string | null;
   paymentStatus: "unpaid" | "paid" | "partial" | string;
   groupStatus: "proposed" | "accepted" | "rejected" | string;
+  groupId: string | null;
   rejectionReason: string | null;
   isOldMember?: boolean;
   isSolid?: boolean;
@@ -379,6 +380,8 @@ export default function SwimmerProfilePage({
 
   const isConfirmed = member.groupStatus === "accepted";
   const isRejected = member.groupStatus === "rejected";
+  // Many swimmers are "proposed" before staff has placed them in any group.
+  const canAnswerGroup = Boolean(member.groupId) && member.groupStatus === "proposed";
 
   const displayGroups: SwimGroupData[] = (member.groups && member.groups.length > 0)
     ? member.groups
@@ -993,7 +996,7 @@ export default function SwimmerProfilePage({
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
                   <span className="text-xs font-bold uppercase tracking-wider font-display">
-                    {t("statusProposed")}
+                    {t(member.groupId ? "statusProposed" : "statusNoGroup")}
                   </span>
                 </div>
                 <span className="font-mono text-xs text-cyan-300 font-bold px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30">
@@ -1001,7 +1004,7 @@ export default function SwimmerProfilePage({
                 </span>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                {t("statusProposedDesc")}
+                {t(member.groupId ? "statusProposedDesc" : "statusNoGroupDesc")}
               </p>
               <div className="flex items-center justify-between text-xs pt-2 border-t border-white/10">
                 <span className="text-slate-300 font-medium">
@@ -1287,48 +1290,52 @@ export default function SwimmerProfilePage({
             </section>
 
             {/* 3. ACCEPTANCE BUTTONS */}
-            <section className="p-4 rounded-2xl bg-slate-900/90 border border-white/10 backdrop-blur-xl shadow-xl space-y-2.5">
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() => handleDecision("accept")}
-                  disabled={submitting}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-teal-400 to-cyan-500 hover:from-teal-300 hover:to-cyan-400 text-slate-950 font-extrabold text-xs tracking-wider uppercase transition-all shadow-[0_0_20px_rgba(0,242,255,0.3)] active:scale-[0.99] flex items-center justify-center gap-2"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="w-4 h-4">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                  <span>{submitting ? t("accepting") : t("acceptBtn")}</span>
-                </button>
+            {(canAnswerGroup || isRejected) && (
+              <section className="p-4 rounded-2xl bg-slate-900/90 border border-white/10 backdrop-blur-xl shadow-xl space-y-2.5">
+                {canAnswerGroup && (
+                  <div className="flex flex-col gap-2">
+                    <button
+                      onClick={() => handleDecision("accept")}
+                      disabled={submitting}
+                      className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-teal-400 to-cyan-500 hover:from-teal-300 hover:to-cyan-400 text-slate-950 font-extrabold text-xs tracking-wider uppercase transition-all shadow-[0_0_20px_rgba(0,242,255,0.3)] active:scale-[0.99] flex items-center justify-center gap-2"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="w-4 h-4">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      <span>{submitting ? t("accepting") : t("acceptBtn")}</span>
+                    </button>
 
-                {member.groupStatus === "proposed" && (
-                  <button
-                    onClick={() => setShowRejectModal(true)}
-                    disabled={submitting}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 hover:text-rose-200 border border-rose-500/30 font-semibold text-xs transition-all active:scale-[0.99] flex items-center justify-center gap-2"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                      <circle cx="12" cy="12" r="10" />
-                      <line x1="12" y1="8" x2="12" y2="12" />
-                      <line x1="12" y1="16" x2="12.01" y2="16" />
-                    </svg>
-                    <span>{t("rejectBtn")}</span>
-                  </button>
+                    <button
+                      onClick={() => setShowRejectModal(true)}
+                      disabled={submitting}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 hover:text-rose-200 border border-rose-500/30 font-semibold text-xs transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
+                      </svg>
+                      <span>{t("rejectBtn")}</span>
+                    </button>
+                  </div>
                 )}
-              </div>
 
-              {isRejected && (
-                <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
-                  <span>{t("statusRejectedDesc")}</span>
-                  <button
-                    onClick={() => handleDecision("accept")}
-                    disabled={submitting}
-                    className="font-bold underline hover:text-white"
-                  >
-                    {t("reAcceptBtn")}
-                  </button>
-                </div>
-              )}
-            </section>
+                {isRejected && (
+                  <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
+                    <span>{t("statusRejectedDesc")}</span>
+                    {member.groupId && (
+                      <button
+                        onClick={() => handleDecision("accept")}
+                        disabled={submitting}
+                        className="font-bold underline hover:text-white"
+                      >
+                        {t("reAcceptBtn")}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* 3. TARIFS LINK */}
             <section className="p-4 rounded-2xl bg-slate-900/90 border border-white/10 backdrop-blur-xl shadow-xl space-y-3">

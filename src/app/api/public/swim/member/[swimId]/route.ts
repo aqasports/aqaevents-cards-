@@ -489,6 +489,17 @@ export async function POST(
       );
     }
 
+    // Many swimmers are "proposed" before staff has placed them in any group.
+    if (
+      (action === "accept" || action === "reject") &&
+      decodeMemberGroupIds(member.notes, member.groupId).length === 0
+    ) {
+      return NextResponse.json(
+        { error: "There is no group to answer. Please contact the club" },
+        { status: 409, headers: corsHeaders }
+      );
+    }
+
     if (action === "accept") {
       const updated = await prisma.swimMember.update({
         where: { id: member.id },

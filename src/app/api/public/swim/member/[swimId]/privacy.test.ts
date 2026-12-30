@@ -52,6 +52,7 @@ const params = { params: Promise.resolve({ swimId: "SWM-000001" }) };
 
 describe("public swimmer profile", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(member as any);
     vi.mocked(prisma.swimMember.findMany).mockResolvedValue([]);
     vi.mocked(prisma.swimGroup.findMany).mockResolvedValue([group] as any);
@@ -77,5 +78,27 @@ describe("public swimmer profile", () => {
     );
     expect(res.status).toBe(409);
     expect(prisma.swimMember.update).not.toHaveBeenCalled();
+  });
+
+  const answer = (action: string) =>
+    POST(new NextRequest("http://localhost/x", { method: "POST", body: JSON.stringify({ action }) }), params);
+
+  it.each(["accept", "reject"])("refuses %s for a swimmer with no group", async (action) => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue({ ...member, groupId: null, groupStatus: "proposed" } as any);
+    expect((await answer(action)).status).toBe(409);
+    expect(prisma.swimMember.update).not.toHaveBeenCalled();
+    expect(prisma.swimLead.create).not.toHaveBeenCalled();
+  });
+
+  // The last row is the "Re-confirm This Group" link shown after a refusal.
+  it.each([
+    ["accept", "proposed", "accepted"],
+    ["reject", "proposed", "rejected"],
+    ["accept", "rejected", "accepted"],
+  ])("saves %s on a %s group", async (action, before, after) => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue({ ...member, groupStatus: before } as any);
+    vi.mocked(prisma.swimMember.update).mockResolvedValue({ ...member, groupStatus: after } as any);
+    expect((await answer(action)).status).toBe(200);
+    expect(vi.mocked(prisma.swimMember.update).mock.calls[0][0].data).toMatchObject({ groupStatus: after });
   });
 });
