@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, StyleSheet, Vibration, View, useAnimatedValue } from "react-native";
+import { AccessibilityInfo, Animated, AppState, StyleSheet, Vibration, View, useAnimatedValue } from "react-native";
 import { usePathname } from "expo-router";
 import { Txt } from "./AqaUi";
 import { CountUp } from "./motion";
@@ -9,33 +9,47 @@ import { useMemberStore } from "../state/MemberStore";
 import { moneyState } from "../state/money";
 
 const RED = "#FF2438";
-// Once per opening of the app.
-let played = false;
+const GLOW = "rgba(255, 20, 45, 0.5) 0px, rgba(255, 20, 45, 0) 22px";
 
 const to = (value: Animated.Value, toValue: number, duration: number) =>
   Animated.timing(value, { toValue, duration, useNativeDriver: true });
 
 /**
  * The hit of a video game, for a swimmer who owes for a month already started: red edges, a shake, a vibration and
- * the amount counting up. Only from amounts the server just sent, never from saved ones, and never while
- * staff checks a payment. Two soft pulses: children use this app, and more than 3 flashes a second is unsafe.
+ * the amount counting up, at each return to the app; then a still red contour stays on Home. Only from amounts
+ * the server sent, never from saved ones or after a failed refresh, and never while staff checks a payment.
+ * Two soft pulses: children use this app, and more than 3 flashes a second is unsafe.
  */
 export function HitEffect({ children }: { children: React.ReactNode }) {
-  const { progress, progressIsFresh, t } = useMemberStore();
+  const { progress, progressIsFresh, progressError, isLoadingProgress, t } = useMemberStore();
   const onHome = usePathname() === "/";
   const [hit, setHit] = useState<MemberMoney | null>(null);
+  const [returns, setReturns] = useState(0);
+  const playedFor = useRef(-1);
   const edges = useAnimatedValue(0);
   const shake = useAnimatedValue(0);
   const panel = useAnimatedValue(0);
   const running = useRef<Animated.CompositeAnimation | null>(null);
 
-  const due = progress && progressIsFresh && moneyState(progress) === "due" && progress.money?.startedDue ? progress.money : null;
+  const due =
+    progress && progressIsFresh && !progressError && moneyState(progress) === "due" && progress.money?.startedDue
+      ? progress.money
+      : null;
 
   useEffect(() => {
-    if (!due || !onHome || played) return;
-    played = true;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") setReturns((n) => n + 1);
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    // Coming back can refresh the amounts: wait for the answer, the swimmer may have paid meanwhile.
+    if (!due || !onHome || isLoadingProgress || playedFor.current === returns) return;
+    playedFor.current = returns;
     void AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      // The red card on Home already says it.
+      running.current?.stop();
+      // The contour and the red card on Home already say it.
       if (reduce) return;
       setHit(due);
       Vibration.vibrate([0, 80, 110, 180]);
@@ -53,7 +67,7 @@ export function HitEffect({ children }: { children: React.ReactNode }) {
       ]);
       running.current.start(() => setHit(null));
     });
-  }, [due, onHome, edges, shake, panel]);
+  }, [due, onHome, isLoadingProgress, returns, edges, shake, panel]);
 
   useEffect(
     () => () => {
@@ -66,8 +80,9 @@ export function HitEffect({ children }: { children: React.ReactNode }) {
   return (
     <View style={styles.root}>
       <Animated.View style={[styles.root, { transform: [{ translateX: shake }] }]}>{children}</Animated.View>
+      {/* Touches go through: the app stays usable. Screen readers get the red card instead. */}
+      {due && onHome ? <View style={[StyleSheet.absoluteFill, styles.contour]} pointerEvents="none" /> : null}
       {hit ? (
-        // Touches go through: the app stays usable. Screen readers get the red card instead.
         <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
           <Animated.View style={[StyleSheet.absoluteFill, styles.edges, { opacity: edges }]} />
           <View style={styles.center}>
@@ -95,6 +110,12 @@ export function HitEffect({ children }: { children: React.ReactNode }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  // Stays on Home until the swimmer has paid. Thin, so that text and buttons keep their colors.
+  contour: {
+    borderWidth: 2,
+    borderColor: RED,
+    experimental_backgroundImage: ["right", "left", "bottom", "top"].map((side) => `linear-gradient(to ${side}, ${GLOW})`).join(", "),
+  },
   edges: {
     borderWidth: 3,
     borderColor: RED,
