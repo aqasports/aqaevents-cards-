@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
             body: c.body,
             author: c.coachId
               ? `Coach ${coachName.get(c.coachId) ?? ""}`.trim()
-              : `${extractFirstName(swimmer?.fullName) || "Family"}${swimmer ? ` (${swimmer.swimId})` : ""}`,
+              : `${extractFirstName(swimmer?.fullName) || "Swimmer"}${swimmer ? ` (${swimmer.swimId})` : ""}`,
             hidden: Boolean(c.hiddenAt),
             createdAt: c.createdAt,
             postTitle: c.post.title,

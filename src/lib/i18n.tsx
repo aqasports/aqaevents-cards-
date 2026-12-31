@@ -23,7 +23,7 @@ const dictionaries = {
       action: "Create Club",
     },
     membersApp: {
-      intro: "Follow your progress, your groups and club news from your phone. For families and swimmers of the club, on Android.",
+      intro: "Follow your progress, your groups and club news from your phone. For the swimmers of the club, on Android.",
       download: "Download for Android",
       version: "Version {version}",
       stepsTitle: "How to install",
@@ -2535,7 +2535,7 @@ const dictionaries = {
       action: "Créer un club",
     },
     membersApp: {
-      intro: "Suivez vos progrès, vos groupes et les actualités du club depuis votre téléphone. Pour les familles et les nageurs du club, sur Android.",
+      intro: "Suivez vos progrès, vos groupes et les actualités du club depuis votre téléphone. Pour les nageurs du club, sur Android.",
       download: "Télécharger pour Android",
       version: "Version {version}",
       stepsTitle: "Comment installer",
@@ -5046,7 +5046,7 @@ const dictionaries = {
       action: "إنشاء نادٍ",
     },
     membersApp: {
-      intro: "تابع التقدم والأفواج وأخبار النادي من هاتفك. للعائلات وسباحي النادي، على أندرويد.",
+      intro: "تابع التقدم والأفواج وأخبار النادي من هاتفك. لسباحي النادي، على أندرويد.",
       download: "تحميل لأندرويد",
       version: "الإصدار {version}",
       stepsTitle: "طريقة التثبيت",

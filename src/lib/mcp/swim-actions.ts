@@ -144,7 +144,7 @@ const newsText = staffPostTextSchema.extend({ body: z.string().trim().min(1).max
 const newsName = (post: { title: string | null; body: string }) => post.title ?? postHeadline(post.body, []).title;
 
 async function audienceOf(post: { audience: string; audienceValue?: string | null }) {
-  if (post.audience === "all") return "every family and coach";
+  if (post.audience === "all") return "every group and coach";
   return post.audience === "group" ? `the group ${(await findGroup(post.audienceValue ?? "")).name}` : `the category ${post.audienceValue}`;
 }
 
@@ -439,9 +439,9 @@ export const SWIM_ACTIONS = {
     },
   }),
   decide_group_request: action({
-    about: "Answer a family's request to move group or add one. Approving also changes the swimmer's groups.",
-    warning: "The family gets a notification with the answer and the note. Approving sets the price to the official tariff.",
-    input: z.strictObject({ requestId: id, decision, note: text(500).optional().describe("Shown to the family.") }),
+    about: "Answer a swimmer's request to move group or add one. Approving also changes the swimmer's groups.",
+    warning: "The swimmer gets a notification with the answer and the note. Approving sets the price to the official tariff.",
+    input: z.strictObject({ requestId: id, decision, note: text(500).optional().describe("Shown to the swimmer.") }),
     describe: async ({ requestId, decision: answer, note }) => {
       const request = (await prisma.swimGroupChangeRequest.findUnique({ where: { id: requestId } })) ?? stop("No request has this id.");
       if (request.status !== "pending") stop(`This request is already ${request.status}.`);
@@ -527,7 +527,7 @@ export const SWIM_ACTIONS = {
   // ── Children's physical follow-up ─────────────────────────────────────────
   add_kids_assessment: action({
     about: "Record a new physical assessment of a child, from results the user gave. Never fill in one that was not given: ask.",
-    warning: "Health results of a child. publishedToPortal true shows them to the family.",
+    warning: "Health results of a child. publishedToPortal true shows them on the swimmer's profile.",
     input: z.strictObject({ memberId: id, assessment }),
     describe: async ({ memberId, assessment }) => {
       const [member, profile] = await Promise.all([findSwimmer(memberId), getKidsPhysicalProfile(memberId)]);
@@ -535,20 +535,20 @@ export const SWIM_ACTIONS = {
       if (profile.assessments.some((a) => a.assessedAt === assessment.assessedAt)) stop(`${member.who} already has an assessment on ${assessment.assessedAt}. Staff can edit it.`);
       return {
         key: memberId,
-        summary: `Record a physical assessment of ${member.who} on ${assessment.assessedAt} by ${assessment.evaluatorName}, ${assessment.publishedToPortal ? "VISIBLE to the family" : "hidden from the family"}.`,
+        summary: `Record a physical assessment of ${member.who} on ${assessment.assessedAt} by ${assessment.evaluatorName}, ${assessment.publishedToPortal ? "VISIBLE on the swimmer's profile" : "hidden from the swimmer's profile"}.`,
         before: null,
         args: { memberId, assessment },
       };
     },
   }),
   publish_kids_assessment: action({
-    about: "Show a child's physical assessment to the family, or hide it. open_person lists the assessments.",
+    about: "Show a child's physical assessment on the swimmer's profile, or hide it. open_person lists the assessments.",
     input: z.strictObject({ memberId: id, assessmentId: id, published: z.boolean() }),
     describe: async ({ memberId, assessmentId, published }) => {
       const [member, profile] = await Promise.all([findSwimmer(memberId), getKidsPhysicalProfile(memberId)]);
       const assessment = profile.assessments.find((a) => a.id === assessmentId) ?? stop(`${member.who} has no assessment with this id. Use open_person.`);
       if (assessment.publishedToPortal === published) stop(`This assessment is already ${published ? "visible" : "hidden"}.`);
-      return { key: assessmentId, summary: `Assessment of ${member.who} on ${assessment.assessedAt}: ${published ? "SHOW it to" : "hide it from"} the family.`, before: { published: assessment.publishedToPortal }, args: { memberId, assessmentId, published } };
+      return { key: assessmentId, summary: `Assessment of ${member.who} on ${assessment.assessedAt}: ${published ? "SHOW it on" : "hide it from"} the swimmer's profile.`, before: { published: assessment.publishedToPortal }, args: { memberId, assessmentId, published } };
     },
   }),
 
@@ -621,13 +621,13 @@ export const SWIM_ACTIONS = {
 
   // ── News in the members app ───────────────────────────────────────────────
   save_news_draft: action({
-    about: "Write a text post for the AQA feed, as a draft. Every family and every coach sees the feed. Photos and videos are added in the ERP.",
+    about: "Write a text post for the AQA feed, as a draft. Every group and every coach sees the feed. Photos and videos are added in the ERP.",
     input: z.strictObject({ post: newsText }),
-    describe: async ({ post }) => ({ key: newsName(post).toLowerCase(), summary: `Save the feed draft "${newsName(post)}" for every family and coach. Nobody sees it yet.`, before: null, args: { post } }),
+    describe: async ({ post }) => ({ key: newsName(post).toLowerCase(), summary: `Save the feed draft "${newsName(post)}" for every group and coach. Nobody sees it yet.`, before: null, args: { post } }),
   }),
   edit_news: action({
     about: "Replace the text of a post. Give the whole text. Its photos and videos stay.",
-    warning: "A post already published changes at once for the families and coaches.",
+    warning: "A post already published changes at once for the groups and coaches.",
     input: z.strictObject({ postId: id, post: newsText }),
     describe: async ({ postId, post }) => {
       const stored = await findNews(postId);
@@ -636,7 +636,7 @@ export const SWIM_ACTIONS = {
   }),
   publish_news: action({
     about: "Publish a news post as it is saved. notify true also sends a notification, once.",
-    warning: "Families see it at once. A notification cannot be taken back.",
+    warning: "Groups see it at once. A notification cannot be taken back.",
     input: z.strictObject({ postId: id, notify: z.boolean() }),
     describe: async ({ postId, notify }) => {
       const stored = await findNews(postId);

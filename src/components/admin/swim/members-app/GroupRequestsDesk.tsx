@@ -156,7 +156,7 @@ export function GroupRequestsDesk() {
               </div>
 
               {r.note && (
-                <p className="text-xs text-slate-200 bg-slate-800/60 rounded-lg p-2">Family note: {r.note}</p>
+                <p className="text-xs text-slate-200 bg-slate-800/60 rounded-lg p-2">Swimmer note: {r.note}</p>
               )}
               {r.decisionNote && (
                 <p className="text-xs text-slate-300">Answer sent: {r.decisionNote}</p>
@@ -166,7 +166,7 @@ export function GroupRequestsDesk() {
                 (rejectingId === r.id ? (
                   <div className="space-y-2">
                     <label className="block text-xs text-slate-300">
-                      Message for the family (optional)
+                      Message for the swimmer (optional)
                       <textarea
                         value={rejectNote}
                         onChange={(e) => setRejectNote(e.target.value.slice(0, 500))}

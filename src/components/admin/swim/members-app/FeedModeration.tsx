@@ -25,7 +25,7 @@ interface YellRow {
   createdAt: string;
 }
 
-const AUDIENCE: Record<YellAudience, string> = { all: "Everyone", coaches: "All coaches", families: "All families" };
+const AUDIENCE: Record<YellAudience, string> = { all: "Everyone", coaches: "All coaches", families: "All groups" };
 
 /** Comments of the feed (reported ones, or all) and the YELLs of the last 3 days: hide or show again. */
 export function FeedModeration({ view }: { view: "reported" | "all" | "yells" }) {

@@ -181,7 +181,7 @@ export function ChatModerationDesk() {
         <div>
           <h2 className="text-base font-bold text-white">Messages (members app)</h2>
           <p className="text-xs text-slate-400 mt-1">
-            Group and family conversations. Between coaches, only reported messages are shown. Hidden messages stay visible here only.
+            Group and swimmer conversations. Between coaches, only reported messages are shown. Hidden messages stay visible here only.
           </p>
         </div>
         <div className="flex gap-2">
@@ -220,7 +220,7 @@ export function ChatModerationDesk() {
                 >
                   <p className="text-sm font-semibold text-white truncate">{t.title}</p>
                   <p className="text-[11px] text-slate-400">
-                    {t.kind === "group" ? "Team thread" : "Family-coach"}
+                    {t.kind === "group" ? "Team thread" : "Swimmer-coach"}
                     {t.isLocked ? " - locked" : ""} - {formatDate(t.lastMessageAt)}
                     {t.reportedMessages > 0 ? (
                       <span className="ml-1 text-rose-300">- {t.reportedMessages} reported</span>
@@ -237,7 +237,7 @@ export function ChatModerationDesk() {
             reports.map((r) => (
               <div key={r.id} className="p-3 rounded-xl bg-slate-900/70 border border-rose-500/30 space-y-2">
                 <p className="text-[11px] text-slate-400">
-                  {r.thread.title} - reported by a {r.by} - {formatDate(r.createdAt)}
+                  {r.thread.title} - reported by a {r.by === "coach" ? "coach" : "swimmer"} - {formatDate(r.createdAt)}
                 </p>
                 <p className="text-xs text-white whitespace-pre-wrap">{r.message.body}</p>
                 {r.reason && <p className="text-xs text-rose-200">Reason: {r.reason}</p>}
@@ -268,7 +268,7 @@ export function ChatModerationDesk() {
                 <h3 className="text-sm font-semibold text-white">{detail.thread.title}</h3>
                 {detail.thread.kind === "group" && (
                   <Button variant="secondary" size="sm" disabled={busy} onClick={() => void setLocked(!detail.thread.isLocked)}>
-                    {detail.thread.isLocked ? "Unlock for families" : "Lock (read-only for families)"}
+                    {detail.thread.isLocked ? "Unlock for swimmers" : "Lock (read-only for swimmers)"}
                   </Button>
                 )}
               </div>
@@ -296,7 +296,7 @@ export function ChatModerationDesk() {
                         <div className="mt-1 space-y-1">
                           {m.reports.map((r) => (
                             <p key={r.id} className={r.status === "open" ? "text-rose-300" : "text-slate-500"}>
-                              Reported by a {r.by}
+                              Reported by a {r.by === "coach" ? "coach" : "swimmer"}
                               {r.reason ? `: ${r.reason}` : ""} ({r.status})
                               {r.status === "open" && (
                                 <button
@@ -372,7 +372,7 @@ export function ChatModerationDesk() {
         >
           <Textarea
             label="Reason (optional)"
-            hint="Kept for staff. Families and coaches only see that the message was hidden."
+            hint="Kept for staff. Swimmers and coaches only see that the message was hidden."
             value={hideReason}
             maxLength={300}
             onChange={(e) => setHideReason(e.target.value)}

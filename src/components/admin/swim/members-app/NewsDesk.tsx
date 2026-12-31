@@ -152,7 +152,7 @@ export function NewsDesk() {
       setNotice(
         action === "publish"
           ? form.notify && !editingPost?.notifiedAt
-            ? "Published. Families and coaches are being notified."
+            ? "Published. Groups and coaches are being notified."
             : "Published."
           : "Saved."
       );
@@ -206,7 +206,7 @@ export function NewsDesk() {
         <div>
           <h2 className="text-base font-bold text-white">AQA feed (both apps)</h2>
           <p className="text-xs text-slate-400 mt-1">
-            Every published post is seen by all families and all coaches.
+            Every published post is seen by all groups and all coaches.
           </p>
         </div>
         {view === "posts" && (
@@ -279,7 +279,7 @@ export function NewsDesk() {
               Pin at the top of the feed
             </label>
             {editingPost?.notifiedAt ? (
-              <p className="text-xs text-slate-400">Families and coaches were notified on {formatDate(editingPost.notifiedAt)}. Edits are not notified again.</p>
+              <p className="text-xs text-slate-400">Groups and coaches were notified on {formatDate(editingPost.notifiedAt)}. Edits are not notified again.</p>
             ) : (
               <label className="flex items-center gap-2 text-xs text-slate-300">
                 <input
@@ -288,7 +288,7 @@ export function NewsDesk() {
                   onChange={(e) => setForm({ ...form, notify: e.target.checked })}
                   className="h-4 w-4 accent-cyan-500"
                 />
-                Notify families and coaches when publishing
+                Notify groups and coaches when publishing
               </label>
             )}
 

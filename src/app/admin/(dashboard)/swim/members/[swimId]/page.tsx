@@ -873,7 +873,7 @@ export default function AdminSwimmerProfilePage({
         const decided = await decideRes.json().catch(() => ({}));
         setAppRequestNotice(
           decideRes.ok
-            ? "Members app request approved. The family is notified."
+            ? "Members app request approved. The swimmer is notified."
             : decided.error || "Groups saved, but the request could not be marked approved."
         );
         if (decideRes.ok) setAppRequest(null);
@@ -1384,7 +1384,7 @@ export default function AdminSwimmerProfilePage({
                       <p className="font-semibold">
                         Members app request: {appRequest.kind === "move" ? "move to" : "add"} {appRequest.toGroupName}
                       </p>
-                      {appRequest.note && <p>Family note: {appRequest.note}</p>}
+                      {appRequest.note && <p>Swimmer note: {appRequest.note}</p>}
                       <p className="text-cyan-200/80">
                         The groups below are filled in from the request. Check price and schedule, then save:
                         the request is marked approved after a successful save.
