@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calculateSwimPrice, getCardTier, resolveMultiGroupFormula } from "./swim-pricing";
+import { calculateSwimPrice, formatFormulaForDuration, getCardTier, resolveMultiGroupFormula } from "./swim-pricing";
 
 describe("Swim Pricing Utilities (from tarifs.astro)", () => {
   describe("Adult pricing (Homme/Femme)", () => {
@@ -38,6 +38,20 @@ describe("Swim Pricing Utilities (from tarifs.astro)", () => {
       expect(calculateSwimPrice({ category: "enfants", duration: "3m" })).toBe(28700);
       expect(calculateSwimPrice({ category: "enfants", duration: "6m" })).toBe(46500);
       expect(calculateSwimPrice({ category: "enfants", duration: "9m" })).toBe(65800);
+      // Explicit duration wins over legacy formula text when switching tiers on renewal
+      expect(calculateSwimPrice({ category: "enfants", groupType: "Economique (9m)", duration: "3m" })).toBe(28700);
+      expect(calculateSwimPrice({ category: "enfants", groupType: "Economique (9m)", duration: "6m" })).toBe(46500);
+      expect(calculateSwimPrice({ category: "enfants", groupType: "Recommande (6m)", duration: "3m" })).toBe(28700);
+    });
+
+    it("formats canonical formulas for adults and kids across durations", () => {
+      expect(formatFormulaForDuration({ category: "homme", levels: ["G10"], duration: "1m" })).toBe("G10");
+      expect(formatFormulaForDuration({ category: "homme", levels: ["G10"], duration: "3m" })).toBe("G10 Silver (3m)");
+      expect(formatFormulaForDuration({ category: "homme", levels: ["G10", "MAX5"], duration: "6m" })).toBe("G10 + MAX5 Gold (6m)");
+      expect(formatFormulaForDuration({ category: "femme", levels: ["G10", "G10"], duration: "9m" })).toBe("2x G10 Diamond (9m)");
+      expect(formatFormulaForDuration({ category: "enfants", levels: ["G10"], duration: "3m" })).toBe("Decouverte (3m)");
+      expect(formatFormulaForDuration({ category: "enfants", levels: ["G10"], duration: "6m" })).toBe("Recommande (6m)");
+      expect(formatFormulaForDuration({ category: "enfants", levels: ["G10"], duration: "9m" })).toBe("Economique (9m)");
     });
 
     it("calculates apnea prices accurately", () => {

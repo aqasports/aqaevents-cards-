@@ -16,7 +16,7 @@ import {
 } from "./swim-finance-cash";
 import { FRENCH_MONTHS, isMemberAssignedToGroup, normalizeMonth } from "./swim-groups";
 import type { PoolBordereau } from "./swim-pool-dispatch";
-import { mapTermMarkers, parseTermMarkers } from "./swim-billing";
+import { mapTermMarkers, parseTermMarkers, termPaid } from "./swim-billing";
 import {
   getEffectiveSubscriptionStart,
   getStarterBillingCycles,
@@ -42,9 +42,9 @@ export function formulaMonths(duration?: string | null, formula?: string | null)
   const code = /^([369])m$/.exec((duration || "").trim().toLowerCase());
   if (code) return Number(code[1]);
   const name = (formula || "").toLowerCase();
-  if (name.includes("diamond")) return 9;
-  if (name.includes("gold")) return 6;
-  if (name.includes("silver")) return 3;
+  if (name.includes("diamond") || name.includes("diamant") || name.includes("econom") || name.includes("économ")) return 9;
+  if (name.includes("gold") || name.includes("recommand")) return 6;
+  if (name.includes("silver") || name.includes("decouvert") || name.includes("découvert")) return 3;
   return null;
 }
 
@@ -88,16 +88,43 @@ function subscriptionPeriods(member: FinanceMemberInput, months: number, price: 
   return periods;
 }
 
+function spreadTerm(
+  startKey: string,
+  months: number,
+  price: number,
+  received: number,
+  countWaiting: boolean
+): MemberShare[] {
+  const base = Math.floor(price / months);
+  const clampedReceived = Math.min(price, Math.max(0, received));
+  const shares: MemberShare[] = [];
+  let spread = 0;
+  for (let i = 0; i < months; i += 1) {
+    const last = i === months - 1;
+    const share = last ? price - base * (months - 1) : base;
+    const receivedDA =
+      price > 0
+        ? last
+          ? clampedReceived - spread
+          : Math.round((share * clampedReceived) / price)
+        : 0;
+    spread += receivedDA;
+    shares.push({
+      monthKey: addMonths(startKey, i),
+      receivedDA,
+      waitingDA: countWaiting ? Math.max(0, share - receivedDA) : 0,
+    });
+  }
+  return shares;
+}
+
 /** What one swimmer brings to each month. Waited money counts only while they are in a group. */
 export function memberShares(
   member: FinanceMemberInput,
   now: Date
 ): { shares: MemberShare[]; issue: MemberIssue | null } {
-  // A renewal or upgrade moves the start date; the accounts keep reading from the first one.
-  const firstStart = parseTermMarkers(member.notes)[0]?.previousStart;
-  if (firstStart) {
-    member = { ...member, subscriptionStart: firstStart, notes: mapTermMarkers(member.notes, () => null) };
-  }
+  const markers = parseTermMarkers(member.notes);
+  const hasEnrichedTerms = markers.some((m) => Boolean(m.previousDuration));
   const assigned = isMemberAssignedToGroup(member);
   const payments = member.payments ?? [];
   if (!assigned && payments.length === 0) return { shares: [], issue: null };
@@ -108,6 +135,101 @@ export function memberShares(
   if (price <= 0) return { shares: [], issue: "MEMBER_NO_PRICE" };
   let issue: MemberIssue | null =
     member.paymentStatus === "paid" && payments.length === 0 ? "MEMBER_PAID_NO_RECORD" : null;
+
+  // Enriched [TERM:...] history: reconstruct every historical term with its real duration, price & money.
+  if (hasEnrichedTerms) {
+    const currentKey = cashMonthKey(now) as string;
+    const byMonth = new Map<string, MemberShare>();
+    const merge = (list: MemberShare[]) => {
+      for (const item of list) {
+        const prev = byMonth.get(item.monthKey);
+        if (prev) {
+          prev.receivedDA += item.receivedDA;
+          prev.waitingDA += item.waitingDA;
+        } else {
+          byMonth.set(item.monthKey, { ...item });
+        }
+      }
+    };
+
+    let prevPrior = 0;
+    for (const m of markers) {
+      const paidInClosed = Math.max(0, m.priorDA - prevPrior);
+      const isInPlaceUpgrade =
+        m.kind === "upgrade" && m.start === m.previousStart && paidInClosed === 0;
+      prevPrior = m.priorDA;
+      if (isInPlaceUpgrade || paidInClosed <= 0) continue;
+
+      const histStartKey = m.previousStart.slice(0, 7);
+      const histMonths = formulaMonths(m.previousDuration) ?? 3;
+      const histPrice = m.previousPriceDA && m.previousPriceDA > 0 ? m.previousPriceDA : paidInClosed;
+
+      if (histMonths === 1) {
+        // Closed Starter months running from previousStart up to the month before m.start
+        const nextStartKey = m.start.slice(0, 7);
+        let cursor = histStartKey;
+        let remaining = paidInClosed;
+        let guard = 0;
+        while (remaining > 0 && guard < 36) {
+          const take = cursor < nextStartKey ? Math.min(histPrice, remaining) : remaining;
+          merge([{ monthKey: cursor, receivedDA: take, waitingDA: 0 }]);
+          remaining -= take;
+          cursor = addMonths(cursor, 1);
+          guard += 1;
+          if (cursor >= nextStartKey && remaining > 0) {
+            merge([{ monthKey: addMonths(cursor, -1), receivedDA: remaining, waitingDA: 0 }]);
+            remaining = 0;
+          }
+        }
+      } else {
+        merge(spreadTerm(histStartKey, histMonths, Math.max(histPrice, paidInClosed), paidInClosed, false));
+      }
+    }
+
+    const lastMarker = markers.at(-1)!;
+    const currentStartKey = lastMarker.start.slice(0, 7);
+    const currentReceived = termPaid(payments, member.notes);
+
+    if (months === 1) {
+      const { cycles } = getStarterBillingCycles({ ...member, paymentStatus: "unpaid" }, now);
+      merge(
+        cycles
+          .map((c) => ({
+            monthKey: c.monthKey,
+            receivedDA: c.paidAmount,
+            waitingDA: assigned && c.monthKey <= currentKey ? c.debtDA : 0,
+          }))
+          .filter((s) => s.receivedDA > 0 || s.waitingDA > 0)
+      );
+    } else {
+      let rem = currentReceived;
+      let termCursor = currentStartKey;
+      let periodsCount = 0;
+      do {
+        const taken = Math.min(price, rem);
+        merge(spreadTerm(termCursor, months, price, taken, assigned));
+        rem -= taken;
+        periodsCount += 1;
+        if (rem > 0) {
+          termCursor = addMonths(termCursor, months);
+        }
+      } while (rem > 0 && periodsCount < 12);
+
+      const lastKey = addMonths(termCursor, months - 1);
+      if (!issue && assigned && lastKey < currentKey) issue = "MEMBER_RENEWAL_UNPAID";
+    }
+
+    const shares = Array.from(byMonth.values())
+      .filter((s) => s.receivedDA > 0 || s.waitingDA > 0)
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    return { shares, issue };
+  }
+
+  // Legacy 4-field [TERM] fallback: keep reading from the first start date.
+  const firstStart = markers[0]?.previousStart;
+  if (firstStart) {
+    member = { ...member, subscriptionStart: firstStart, notes: mapTermMarkers(member.notes, () => null) };
+  }
 
   if (months === 1) {
     const currentKey = cashMonthKey(now) as string;
@@ -128,21 +250,9 @@ export function memberShares(
   const lastKey = addMonths(periods[periods.length - 1].startKey, months - 1);
   if (!issue && assigned && lastKey < (cashMonthKey(now) as string)) issue = "MEMBER_RENEWAL_UNPAID";
 
-  const base = Math.floor(price / months);
   const shares: MemberShare[] = [];
   for (const period of periods) {
-    let spread = 0;
-    for (let i = 0; i < months; i += 1) {
-      const last = i === months - 1;
-      const share = last ? price - base * (months - 1) : base;
-      const receivedDA = last ? period.received - spread : Math.round((share * period.received) / price);
-      spread += receivedDA;
-      shares.push({
-        monthKey: addMonths(period.startKey, i),
-        receivedDA,
-        waitingDA: assigned ? share - receivedDA : 0,
-      });
-    }
+    shares.push(...spreadTerm(period.startKey, months, price, period.received, assigned));
   }
   return { shares, issue };
 }

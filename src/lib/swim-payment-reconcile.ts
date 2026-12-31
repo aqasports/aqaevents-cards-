@@ -1,13 +1,15 @@
-import { calculateSwimPrice, resolveMultiGroupFormula } from "./swim-pricing";
+import { calculateSwimPrice, formatFormulaForDuration, resolveMultiGroupFormula } from "./swim-pricing";
 import { parseDebtFromNotes } from "./swim-groups";
 import {
   currentTerm,
   mapTermMarkers,
   paidMonthKey,
+  swimPriceFor,
   tariffCredit,
   termPaid,
 } from "./swim-billing";
 import {
+  computeSubscriptionEnd,
   encodeLinkedEventCard,
   encodeNextMonthPaidTag,
   encodeSidePocketBalance,
@@ -24,6 +26,7 @@ export type PaymentCycleMode = "keep" | "none" | "month" | "next_month";
 export interface ParsedPaymentTags {
   monthTag: { type: "MONTH" | "NEXT_MONTH"; monthKey: string } | null;
   upgradeDuration: "3m" | "6m" | "9m" | null;
+  renewalDuration: "1m" | "3m" | "6m" | "9m" | null;
   sidePocketDeposit: number | null;
   usedSidePocket: number | null;
   eventCardCode: string | null;
@@ -32,6 +35,7 @@ export interface ParsedPaymentTags {
 
 const MONTH_TAG_RE = /\[(NEXT_MONTH|MONTH):([0-9]{4}-[0-9]{2})\]/;
 const UPGRADE_TAG_RE = /\[UPGRADE:(3m|6m|9m)\]/i;
+const RENEWAL_TAG_RE = /\[RENEWAL:(1m|3m|6m|9m)\]/i;
 const SIDE_POCKET_DEPOSIT_RE = /\[SIDE_POCKET_DEPOSIT:([0-9]+)\]/;
 const USED_SIDE_POCKET_RE = /\[USED_SIDE_POCKET:([0-9]+)\]/;
 const EVENT_CARD_RE = /\[AQA_EVENT_CARD:([A-Za-z0-9_-]+)\]/;
@@ -53,6 +57,11 @@ export function parsePaymentTags(notes?: string | null): ParsedPaymentTags {
   const upgradeDuration =
     upgRaw === "3m" || upgRaw === "6m" || upgRaw === "9m" ? upgRaw : null;
 
+  const renMatch = raw.match(RENEWAL_TAG_RE);
+  const renRaw = renMatch?.[1]?.toLowerCase();
+  const renewalDuration =
+    renRaw === "1m" || renRaw === "3m" || renRaw === "6m" || renRaw === "9m" ? renRaw : null;
+
   const depMatch = raw.match(SIDE_POCKET_DEPOSIT_RE);
   const sidePocketDeposit = depMatch?.[1] ? parseInt(depMatch[1], 10) : null;
 
@@ -67,6 +76,7 @@ export function parsePaymentTags(notes?: string | null): ParsedPaymentTags {
   return {
     monthTag,
     upgradeDuration,
+    renewalDuration,
     sidePocketDeposit: sidePocketDeposit !== null && !isNaN(sidePocketDeposit) ? sidePocketDeposit : null,
     usedSidePocket: usedSidePocket !== null && !isNaN(usedSidePocket) ? usedSidePocket : null,
     eventCardCode,
@@ -82,6 +92,7 @@ export function stripPaymentSystemTags(notes?: string | null): string {
   return notes
     .replace(/\[(?:NEXT_MONTH|MONTH):[0-9]{4}-[0-9]{2}\]\s*/g, "")
     .replace(/\[UPGRADE:(?:3m|6m|9m)\]\s*/gi, "")
+    .replace(/\[RENEWAL:(?:1m|3m|6m|9m)\]\s*/gi, "")
     .replace(/\[SIDE_POCKET_DEPOSIT:[0-9]+\]\s*/g, "")
     .replace(/\[USED_SIDE_POCKET:[0-9]+\]\s*/g, "")
     .replace(/\[AQA_EVENT_CARD:[A-Za-z0-9_-]+\]\s*/g, "")
@@ -119,6 +130,10 @@ export function rebuildPaymentNotesOnEdit(params: RebuildPaymentNotesParams): st
 
   if (oldTags.upgradeDuration) {
     tags.push(`[UPGRADE:${oldTags.upgradeDuration}]`);
+  }
+
+  if (oldTags.renewalDuration) {
+    tags.push(`[RENEWAL:${oldTags.renewalDuration}]`);
   }
 
   if (oldTags.sidePocketDeposit !== null) {
@@ -216,6 +231,7 @@ export interface ReconciledMemberPatch {
   /** Set only when the start date has to move back. */
   subscriptionStart?: Date;
   upgradeReverted: boolean;
+  renewalReverted: boolean;
 }
 
 /**
@@ -246,19 +262,86 @@ export function reconcileMemberAfterPaymentChange(
   let formula = member.formula;
   let priceDA = member.priceDA;
   let upgradeReverted = false;
+  let renewalReverted = false;
+  let restoredEnd: Date | null = null;
 
-  // 0. Terms. Deleting the upgrade that opened the current term closes it again.
+  // 0. Terms. Deleting the upgrade or renewal payment that opened the current term closes it again.
   const createdAt = oldPayment.createdAt ? new Date(oldPayment.createdAt).getTime() : null;
   let subscriptionStart: Date | undefined;
   const term = currentTerm(notes);
-  const lastUpgrade =
-    !updatedPayment &&
-    oldTags.upgradeDuration !== null &&
-    !otherPayments.some((p) => parsePaymentTags(p.notes).upgradeDuration !== null);
-  if (lastUpgrade && revertUpgrade && term && term.recordedAt === createdAt) {
-    notes = mapTermMarkers(notes, (m) => (m.recordedAt === term.recordedAt ? null : m));
-    subscriptionStart = new Date(`${term.previousStart}T00:00:00.000Z`);
+  const matchedCurrentTerm = Boolean(term && createdAt !== null && term.recordedAt === createdAt);
+
+  const restoreFromTerm = (targetDuration: string, targetPriceDA?: number, targetEnd?: string) => {
+    duration = targetDuration;
+    const strippedFormula =
+      (formula || "G10")
+        .replace(/\s+(?:Silver|Gold|Diamond)\s*\((?:3m|6m|9m)\)$/i, "")
+        .replace(/\s*\((?:1m|3m|6m|9m)\)$/i, "")
+        .trim() || "G10";
+
+    if (assignedGroupLevels.length > 0) {
+      formula = formatFormulaForDuration({
+        category: member.category || "homme",
+        levels: assignedGroupLevels,
+        duration: targetDuration,
+        currentFormula: strippedFormula,
+      });
+      priceDA =
+        targetPriceDA !== undefined
+          ? targetPriceDA
+          : swimPriceFor({
+              category: member.category || "homme",
+              levels: assignedGroupLevels,
+              duration: targetDuration,
+              formula,
+            });
+    } else {
+      formula =
+        targetDuration === "1m"
+          ? strippedFormula
+          : formatFormulaForDuration({
+              category: member.category || "homme",
+              levels: [strippedFormula],
+              duration: targetDuration,
+              currentFormula: strippedFormula,
+            });
+      priceDA =
+        targetPriceDA !== undefined
+          ? targetPriceDA
+          : calculateSwimPrice({
+              category: member.category || "homme",
+              groupType: strippedFormula,
+              duration: targetDuration,
+            });
+    }
+
+    if (targetEnd && /^\d{4}-\d{2}-\d{2}$/.test(targetEnd)) {
+      restoredEnd = new Date(`${targetEnd}T00:00:00.000Z`);
+    }
+  };
+
+  if (!updatedPayment && revertUpgrade && matchedCurrentTerm && term) {
+    if (oldTags.renewalDuration && term.kind === "renewal") {
+      notes = mapTermMarkers(notes, (m) => (m.recordedAt === term.recordedAt ? null : m));
+      subscriptionStart = new Date(`${term.previousStart}T00:00:00.000Z`);
+      restoreFromTerm(
+        term.previousDuration ?? member.duration ?? "3m",
+        term.previousPriceDA,
+        term.previousEnd
+      );
+      renewalReverted = true;
+    } else if (oldTags.upgradeDuration) {
+      notes = mapTermMarkers(notes, (m) => (m.recordedAt === term.recordedAt ? null : m));
+      subscriptionStart = new Date(`${term.previousStart}T00:00:00.000Z`);
+      restoreFromTerm(
+        term.previousDuration ?? "1m",
+        term.previousPriceDA,
+        term.previousEnd
+      );
+      upgradeReverted = true;
+    }
   }
+
   // A payment made before a term opened belongs to the earlier one.
   const creditChange = (updatedPayment ? tariffCredit(updatedPayment) : 0) - tariffCredit(oldPayment);
   if (creditChange !== 0 && createdAt !== null) {
@@ -301,8 +384,8 @@ export function reconcileMemberAfterPaymentChange(
     }
   }
 
-  // 3. Reconcile Formula Upgrade reversal if an [UPGRADE:3m|6m|9m] payment is erased
-  if (!updatedPayment && oldTags.upgradeDuration && revertUpgrade) {
+  // 3. Legacy fallback: revert upgrade back to Starter 1m when no matching [TERM] marker existed
+  if (!updatedPayment && oldTags.upgradeDuration && revertUpgrade && !upgradeReverted) {
     const hasAnotherUpgrade = remainingPayments.some(
       (p) => parsePaymentTags(p.notes).upgradeDuration !== null
     );
@@ -420,6 +503,12 @@ export function reconcileMemberAfterPaymentChange(
       }
     }
   } else {
+    if (restoredEnd) {
+      subscriptionEnd = restoredEnd;
+    } else if (upgradeReverted || renewalReverted) {
+      subscriptionEnd = computeSubscriptionEnd(subStart, duration, undefined, formula);
+    }
+
     const targetDue = priceDA > 0 ? priceDA : ancientDebt;
     if (totalPaid <= 0) {
       paymentStatus = "unpaid";
@@ -441,5 +530,6 @@ export function reconcileMemberAfterPaymentChange(
     subscriptionEnd,
     ...(subscriptionStart ? { subscriptionStart } : {}),
     upgradeReverted,
+    renewalReverted,
   };
 }

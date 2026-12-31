@@ -6,23 +6,32 @@ import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import {
   isStarterFormula,
-  getNextMonthDate,
   getLastDayOfSameMonth,
   formatMonthKey,
   formatMonthLabel,
   encodeNextMonthPaidTag,
   getEffectiveMemberPaymentStatus,
+  getEffectiveSubscriptionEnd,
   getStarterBillingCycles,
+  getSuggestedRenewalStart,
   parseSidePocketBalance,
   encodeSidePocketBalance,
   encodeLinkedEventCard,
   computeSubscriptionEnd,
   getEffectiveSubscriptionStart,
+  planRenewal,
   upgradeCredit,
   upgradeLevels,
 } from "@/lib/swim-subscription";
-import { appendTermMarker, swimPriceFor, termPaid, usedSidePocket } from "@/lib/swim-billing";
-import { resolveMultiGroupFormula } from "@/lib/swim-pricing";
+import {
+  appendTermMarker,
+  normalizeDurationCode,
+  resolveDurationMonths,
+  swimPriceFor,
+  termPaid,
+  usedSidePocket,
+} from "@/lib/swim-billing";
+import { formatFormulaForDuration } from "@/lib/swim-pricing";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
 
 export const dynamic = "force-dynamic";
@@ -39,11 +48,15 @@ const recordSwimPaymentSchema = z.object({
     "settle",
     "cover_month",
     "upgrade_formula",
+    "renew_subscription",
     "side_pocket",
     "use_side_pocket",
     "link_event_card",
   ]).optional().default("settle"),
   targetDuration: z.enum(["1m", "3m", "6m", "9m"]).optional(),
+  renewalStartDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  renewalEndDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  overridePriceDA: z.coerce.number().int().min(0).max(10_000_000).optional(),
   sidePocketAmount: z.coerce.number().int().min(0).max(10_000_000).optional(),
   eventCardCode: z.string().trim().max(100).optional(),
 });
@@ -72,6 +85,9 @@ export async function POST(request: NextRequest) {
       extendSubscription,
       action = "settle",
       targetDuration,
+      renewalStartDate,
+      renewalEndDate,
+      overridePriceDA,
       sidePocketAmount,
       eventCardCode,
     } = parsed.data;
@@ -118,7 +134,10 @@ export async function POST(request: NextRequest) {
       }
 
       // Pocket money is not cash: its payment line carries the tag and an amount of 0.
-      const pocketUse = action === "use_side_pocket" ? sidePocketAmount ?? 0 : 0;
+      const pocketUse =
+        action === "use_side_pocket" || (action === "renew_subscription" && (sidePocketAmount ?? 0) > 0)
+          ? sidePocketAmount ?? 0
+          : 0;
       const cashAmount = action === "use_side_pocket" ? 0 : paymentAmount;
       const now = new Date();
 
@@ -131,15 +150,16 @@ export async function POST(request: NextRequest) {
           new Date(p.paidAt) >= fiveSecondsAgo &&
           usedSidePocket(p.notes) === pocketUse &&
           /\[SIDE_POCKET_DEPOSIT:/.test(p.notes || "") === (action === "side_pocket") &&
-          /\[UPGRADE:/.test(p.notes || "") === (action === "upgrade_formula")
+          /\[UPGRADE:/.test(p.notes || "") === (action === "upgrade_formula") &&
+          /\[RENEWAL:/.test(p.notes || "") === (action === "renew_subscription")
       );
       if (duplicate) {
         return { payment: duplicate, member, deduplicated: true };
       }
 
       const isStarter = isStarterFormula(member.duration, member.formula);
-      const billing = isStarter ? getStarterBillingCycles(member, new Date()) : null;
-      const effStatus = getEffectiveMemberPaymentStatus(member);
+      const billing = isStarter ? getStarterBillingCycles(member, now) : null;
+      const effStatus = getEffectiveMemberPaymentStatus(member, now);
 
       let finalPaymentNotes = notes?.trim() || "";
       let newSubscriptionEnd: Date | undefined = undefined;
@@ -151,7 +171,27 @@ export async function POST(request: NextRequest) {
       let newSubscriptionStart: Date | undefined = undefined;
 
       // Handle Smart Actions
-      if (action === "upgrade_formula" && targetDuration && targetDuration !== "1m") {
+      if (action === "upgrade_formula") {
+        if (!targetDuration || targetDuration === "1m") {
+          return { badRequest: "Target duration (3m, 6m, or 9m) is required for formula upgrade" };
+        }
+
+        const currentMonths = resolveDurationMonths(member.duration, member.formula);
+        const targetMonths = resolveDurationMonths(targetDuration);
+        if (targetMonths <= currentMonths) {
+          return {
+            badRequest: "Target formula must be strictly longer than the current formula. Use Renew / Resubscribe for a new term.",
+          };
+        }
+
+        const currentEnd = getEffectiveSubscriptionEnd(member);
+        const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        if (!isStarter && currentEnd.getTime() < todayUTC.getTime()) {
+          return {
+            refused: "Current subscription has already expired. Use Renew / Resubscribe to open a new term.",
+          };
+        }
+
         const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
         const groups = groupIds.length
           ? await tx.swimGroup.findMany({
@@ -166,35 +206,112 @@ export async function POST(request: NextRequest) {
           return { refused: `Settle ${months} before upgrading, or move the subscription start date` };
         }
 
-        const tier = { "3m": "Silver", "6m": "Gold", "9m": "Diamond" }[targetDuration];
-        const base = /^(enfants|apnea|apnee)$/i.test(member.category)
-          ? member.formula.replace(/starter|silver|gold|diamond|\([^)]*\)/gi, "").trim() || "G10"
-          : resolveMultiGroupFormula(levels).formula;
+        const previousStartISO = getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart)
+          .toISOString()
+          .slice(0, 10);
+        const previousEndISO = currentEnd.toISOString().slice(0, 10);
+        const previousDuration = normalizeDurationCode(member.duration, member.formula);
+
         updatedDuration = targetDuration;
-        updatedFormula = `${base} ${tier} (${targetDuration})`;
+        updatedFormula = formatFormulaForDuration({
+          category: member.category,
+          levels,
+          duration: targetDuration,
+          currentFormula: member.formula,
+        });
         updatedPriceDA = swimPriceFor({
           category: member.category,
           levels,
           duration: targetDuration,
-          formula: member.formula,
+          formula: updatedFormula,
         });
         newSubscriptionEnd = computeSubscriptionEnd(plan.start, targetDuration, undefined, updatedFormula);
-
-        // A monthly swimmer opens a new term: earlier months keep their own money.
         if (isStarter) {
           newSubscriptionStart = plan.start;
-          updatedMemberNotes = appendTermMarker(updatedMemberNotes, {
-            start: plan.start.toISOString().slice(0, 10),
-            priorDA: plan.priorDA,
-            previousStart: getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart)
-              .toISOString()
-              .slice(0, 10),
-            recordedAt: now.getTime(),
-          });
         }
+
+        // Record enriched [TERM] marker for both Starter -> multi-month and 3m/6m -> longer upgrades
+        // so term history, monthly accounting, and payment deletion rollback remain exact.
+        updatedMemberNotes = appendTermMarker(updatedMemberNotes, {
+          start: plan.start.toISOString().slice(0, 10),
+          priorDA: plan.priorDA,
+          previousStart: previousStartISO,
+          recordedAt: now.getTime(),
+          previousDuration,
+          previousPriceDA: member.priceDA,
+          previousEnd: previousEndISO,
+          kind: "upgrade",
+        });
 
         const upgradeTag = `[UPGRADE:${targetDuration}]`;
         finalPaymentNotes = `${upgradeTag} ${finalPaymentNotes}`.trim();
+      } else if (action === "renew_subscription") {
+        const groupIds = decodeMemberGroupIds(member.notes, member.groupId);
+        const groups = groupIds.length
+          ? await tx.swimGroup.findMany({
+              where: { id: { in: groupIds } },
+              select: { level: true, active: true },
+            })
+          : [];
+        const levels = upgradeLevels({ formula: member.formula, groups });
+        const currentDuration = normalizeDurationCode(member.duration, member.formula);
+        const nextDuration = targetDuration || currentDuration;
+        const nextFormula = formatFormulaForDuration({
+          category: member.category,
+          levels,
+          duration: nextDuration,
+          currentFormula: member.formula,
+        });
+
+        const currentEnd = getEffectiveSubscriptionEnd(member);
+        const chosenStart = renewalStartDate
+          ? getEffectiveSubscriptionStart(new Date(`${renewalStartDate}T00:00:00.000Z`))
+          : getSuggestedRenewalStart(currentEnd, now);
+
+        const plan = planRenewal(
+          member,
+          { start: chosenStart, duration: nextDuration, formula: nextFormula },
+          now
+        );
+        if ("error" in plan) {
+          return { refused: plan.error };
+        }
+
+        const computedEnd = renewalEndDate
+          ? new Date(`${renewalEndDate}T00:00:00.000Z`)
+          : computeSubscriptionEnd(plan.subscriptionStart, nextDuration, undefined, nextFormula);
+
+        if (isNaN(computedEnd.getTime()) || computedEnd.getTime() < plan.subscriptionStart.getTime()) {
+          return { badRequest: "Renewal end date must be on or after the renewal start date" };
+        }
+
+        updatedDuration = nextDuration;
+        updatedFormula = nextFormula;
+        if (overridePriceDA !== undefined) {
+          updatedPriceDA = overridePriceDA;
+        } else if (nextDuration === currentDuration && member.priceDA > 0) {
+          updatedPriceDA = member.priceDA;
+        } else {
+          updatedPriceDA = swimPriceFor({
+            category: member.category,
+            levels,
+            duration: nextDuration,
+            formula: nextFormula,
+          });
+        }
+
+        newSubscriptionStart = plan.subscriptionStart;
+        newSubscriptionEnd = computedEnd;
+        updatedMemberNotes = plan.notes;
+
+        const renewTag = `[RENEWAL:${nextDuration}]`;
+        if (nextDuration === "1m") {
+          const monthKey = formatMonthKey(plan.subscriptionStart);
+          targetMonthKey = monthKey;
+          finalPaymentNotes = `${renewTag} [MONTH:${monthKey}] ${finalPaymentNotes}`.trim();
+        } else {
+          finalPaymentNotes = `${renewTag} ${finalPaymentNotes}`.trim();
+        }
       } else if (action === "side_pocket") {
         const deposit = sidePocketAmount ?? paymentAmount;
         const currentPocket = parseSidePocketBalance(member.notes);
@@ -204,6 +321,13 @@ export async function POST(request: NextRequest) {
         updatedMemberNotes = encodeLinkedEventCard(updatedMemberNotes, eventCardCode, paymentAmount);
         finalPaymentNotes = `[AQA_EVENT_CARD:${eventCardCode}] ${finalPaymentNotes}`.trim();
       } else if (action === "cover_month" || isNextMonth || (!action && Boolean(targetMonth))) {
+        if (!isStarter) {
+          return {
+            badRequest:
+              "Advance month coverage is only for Starter (1m) subscriptions. Use Settle or Renew Subscription for 3m, 6m, or 9m formulas.",
+          };
+        }
+
         const resolvedTargetMonth =
           targetMonth || billing?.nextUpcomingMonthKey || effStatus.nextMonthKey;
         const targetDate = new Date(`${resolvedTargetMonth}-01T00:00:00.000Z`);
@@ -264,17 +388,17 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Handle Side Pocket deduction if specified
-      if (action === "use_side_pocket" && sidePocketAmount && sidePocketAmount > 0) {
-        const currentPocket = parseSidePocketBalance(member.notes);
-        if (sidePocketAmount > currentPocket) {
-          throw new Error(`INSUFFICIENT_SIDE_POCKET:${currentPocket}:${sidePocketAmount}`);
+      // Handle Side Pocket deduction if specified (standalone or applied to a renewal)
+      if (pocketUse > 0) {
+        const currentPocket = parseSidePocketBalance(updatedMemberNotes);
+        if (pocketUse > currentPocket) {
+          throw new Error(`INSUFFICIENT_SIDE_POCKET:${currentPocket}:${pocketUse}`);
         }
         updatedMemberNotes = encodeSidePocketBalance(
           updatedMemberNotes,
-          currentPocket - sidePocketAmount
+          currentPocket - pocketUse
         );
-        finalPaymentNotes = `[USED_SIDE_POCKET:${sidePocketAmount}] ${finalPaymentNotes}`.trim();
+        finalPaymentNotes = `[USED_SIDE_POCKET:${pocketUse}] ${finalPaymentNotes}`.trim();
       }
 
       // A line is saved whenever money moves, cash or pocket. Other actions only change the swimmer.
@@ -289,12 +413,37 @@ export async function POST(request: NextRequest) {
       const moved = cashAmount > 0 || pocketUse > 0;
       const payment = moved ? await tx.swimPayment.create({ data: line }) : { id: `adj_${now.getTime()}`, ...line };
 
-      const paidForTerm = termPaid([...member.payments, payment], updatedMemberNotes);
+      const allPayments = moved ? [...member.payments, payment] : [...member.payments];
+      const paidForTerm = termPaid(allPayments, updatedMemberNotes);
       const targetTariff = updatedPriceDA ?? member.priceDA;
+      const nextIsStarter = isStarterFormula(updatedDuration ?? member.duration, updatedFormula ?? member.formula);
 
       let newStatus = member.paymentStatus;
-      if (action === "upgrade_formula") {
-        newStatus = paidForTerm >= targetTariff ? "paid" : "partial";
+      if (action === "upgrade_formula" || action === "renew_subscription") {
+        if (nextIsStarter) {
+          const updatedBilling = getStarterBillingCycles(
+            {
+              ...member,
+              duration: updatedDuration ?? member.duration,
+              formula: updatedFormula ?? member.formula,
+              priceDA: targetTariff,
+              paymentStatus: "unpaid",
+              notes: updatedMemberNotes,
+              subscriptionStart: newSubscriptionStart ?? member.subscriptionStart,
+              subscriptionEnd: newSubscriptionEnd ?? member.subscriptionEnd,
+              payments: allPayments,
+            },
+            now
+          );
+          newStatus = paidForTerm <= 0 ? "unpaid" : updatedBilling.effectiveStatus;
+        } else {
+          newStatus =
+            paidForTerm <= 0
+              ? "unpaid"
+              : targetTariff > 0 && paidForTerm >= targetTariff
+              ? "paid"
+              : "partial";
+        }
       } else if (action === "side_pocket" || action === "link_event_card") {
         newStatus = member.paymentStatus;
       } else if (isStarter) {
@@ -303,9 +452,9 @@ export async function POST(request: NextRequest) {
             ...member,
             priceDA: targetTariff,
             notes: updatedMemberNotes,
-            payments: [...member.payments, payment],
+            payments: allPayments,
           },
-          new Date()
+          now
         );
         newStatus = updatedBilling.effectiveStatus;
         for (const c of updatedBilling.cycles) {
@@ -317,10 +466,12 @@ export async function POST(request: NextRequest) {
             }
           }
         }
-      } else if (action === "cover_month" || isNextMonth || paidForTerm >= targetTariff) {
+      } else if (targetTariff > 0 && paidForTerm >= targetTariff) {
         newStatus = "paid";
       } else if (paidForTerm > 0) {
         newStatus = "partial";
+      } else {
+        newStatus = "unpaid";
       }
 
       const updatedMember = await tx.swimMember.update({
@@ -342,6 +493,7 @@ export async function POST(request: NextRequest) {
         member: updatedMember,
         deduplicated: false,
         targetMonthKey,
+        newSubscriptionStart,
         newSubscriptionEnd,
       };
     });
@@ -349,17 +501,23 @@ export async function POST(request: NextRequest) {
     if (!result) {
       return NextResponse.json({ error: "Swimmer not found" }, { status: 404 });
     }
+    if ("badRequest" in result) {
+      return NextResponse.json({ error: result.badRequest }, { status: 400 });
+    }
     if ("refused" in result) {
       return NextResponse.json({ error: result.refused }, { status: 409 });
     }
 
     if (!result.deduplicated) {
-      const detailSuffix = result.targetMonthKey
-        ? ` (Advance payment for next month ${result.targetMonthKey}. Extended end: ${result.newSubscriptionEnd ? result.newSubscriptionEnd.toISOString().split("T")[0] : "unchanged"})`
-        : "";
+      const detailSuffix =
+        action === "renew_subscription"
+          ? ` (Renewal ${result.member.formula} ${result.member.duration || ""}: ${result.newSubscriptionStart ? result.newSubscriptionStart.toISOString().split("T")[0] : "?"} -> ${result.newSubscriptionEnd ? result.newSubscriptionEnd.toISOString().split("T")[0] : "?"})`
+          : result.targetMonthKey
+          ? ` (Advance payment for next month ${result.targetMonthKey}. Extended end: ${result.newSubscriptionEnd ? result.newSubscriptionEnd.toISOString().split("T")[0] : "unchanged"})`
+          : "";
       await logAdminAction(
         session.user.id,
-        "RECORD_SWIM_PAYMENT",
+        action === "renew_subscription" ? "RENEW_SWIM_SUBSCRIPTION" : "RECORD_SWIM_PAYMENT",
         `Swimmer ${result.member.swimId}`,
         `Recorded ${paymentAmount} DA (${method || "cash"}) for ${result.member.fullName}.${detailSuffix} Status: ${result.member.paymentStatus}.`
       ).catch((e) => logger.error("Audit log failed on swim payment:", e));

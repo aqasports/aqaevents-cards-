@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
             select: {
               id: true,
               name: true,
+              level: true,
               coachName: true,
               schedule: true,
               category: true,
@@ -89,11 +90,18 @@ export async function GET(request: NextRequest) {
       Boolean(m.groupId && m.notes && m.notes.includes("[GROUPS:"))
     );
 
-    // Member enrichment: calculate effectiveGroup, effectivelyUnassigned, and paymentSituation
+    const groupById = new Map(rawGroups.map((g) => [g.id, g]));
+
+    // Member enrichment: calculate effectiveGroup, effectivelyUnassigned, groups, and paymentSituation
     const now = new Date();
     const members = (await withGroupNames(rawMembers)).map((m) => {
       const effectivelyUnassigned = Boolean(m.groupId && m.group && !m.group.active);
       const effectiveGroup = effectivelyUnassigned ? null : m.group;
+      const memberGroupIds = decodeMemberGroupIds(m.notes, m.groupId);
+      const memberGroups = memberGroupIds
+        .map((gid) => groupById.get(gid))
+        .filter((g): g is NonNullable<typeof g> => Boolean(g))
+        .map((g) => ({ id: g.id, name: g.name, level: g.level, active: g.active }));
       const effectiveSubEnd = getEffectiveSubscriptionEnd(m);
       const paymentSituation = getMemberPaymentSituation(
         {
@@ -101,6 +109,7 @@ export async function GET(request: NextRequest) {
           subscriptionEnd: effectiveSubEnd,
           effectiveGroup,
           effectivelyUnassigned,
+          groups: memberGroups,
         },
         now
       );
@@ -115,6 +124,7 @@ export async function GET(request: NextRequest) {
         isAfterCutoff: paymentSituation.isAfterCutoff,
         isNextMonthPaid: paymentSituation.isNextMonthPaid,
         subscriptionEnd: effectiveSubEnd,
+        groups: memberGroups,
         effectiveGroup,
         effectivelyUnassigned,
         paymentSituation,

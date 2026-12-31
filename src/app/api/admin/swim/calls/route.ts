@@ -3,11 +3,11 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import {
-  calculateSubscriptionExpiration,
   getCallUrgency,
   SwimCallRecord,
   SwimCallStatus,
 } from "@/lib/swim-calls";
+import { getEffectiveSubscriptionEnd } from "@/lib/swim-subscription";
 import {
   getStoredCallRecords,
   logCallForEntity,
@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
           formula: true,
           duration: true,
           dateOfStart: true,
+          subscriptionStart: true,
+          subscriptionEnd: true,
           groupId: true,
           notes: true,
           createdAt: true,
@@ -63,10 +65,12 @@ export async function GET(request: NextRequest) {
     for (const m of await withGroupNames(members)) {
       try {
         const stored = storedRecords[m.id];
-        const expirationDate = calculateSubscriptionExpiration(m.dateOfStart, m.duration).toISOString();
+        const expirationDate = getEffectiveSubscriptionEnd(m).toISOString();
         const status: SwimCallStatus = stored?.status || "to_call";
-        const urgency = getCallUrgency(stored?.expirationDate || expirationDate, stored?.callbackDate);
-        const dateOfStartStr = m.dateOfStart ? m.dateOfStart.toISOString() : new Date().toISOString();
+        const urgency = getCallUrgency(expirationDate, stored?.callbackDate);
+        const dateOfStartStr = (m.subscriptionStart || m.dateOfStart)
+          ? new Date(m.subscriptionStart || m.dateOfStart).toISOString()
+          : new Date().toISOString();
         const createdAtStr = m.createdAt ? m.createdAt.toISOString() : new Date().toISOString();
         const updatedAtStr = m.updatedAt ? m.updatedAt.toISOString() : new Date().toISOString();
 
@@ -83,7 +87,7 @@ export async function GET(request: NextRequest) {
           formula: m.formula,
           duration: m.duration || "3m",
           dateOfStart: dateOfStartStr,
-          expirationDate: stored?.expirationDate || expirationDate,
+          expirationDate,
           groupId: m.groupId,
           groupName: m.groupNames,
           coachName: m.group?.coachName || null,

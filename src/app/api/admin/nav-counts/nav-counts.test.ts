@@ -26,6 +26,12 @@ vi.mock("@/lib/prisma", () => ({
     swimLead: {
       count: vi.fn(),
     },
+    swimMemberRequest: {
+      count: vi.fn(),
+    },
+    swimGroupChangeRequest: {
+      count: vi.fn(),
+    },
   },
 }));
 
@@ -39,6 +45,8 @@ describe("GET /api/admin/nav-counts", () => {
     // Without the shop settings, whatever this PC's own settings are.
     vi.stubEnv("STORE_API_URL", "");
     vi.stubEnv("STORE_API_KEY", "");
+    vi.mocked(prisma.swimMemberRequest.count).mockResolvedValue(0);
+    vi.mocked(prisma.swimGroupChangeRequest.count).mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -57,7 +65,7 @@ describe("GET /api/admin/nav-counts", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns consolidated counts for all 5 navigation badges in a single call", async () => {
+  it("returns consolidated counts for all navigation badges in a single call", async () => {
     vi.mocked(prisma.invoice.findMany).mockResolvedValue([
       { notes: JSON.stringify({ type: "package" }) },
       { notes: JSON.stringify({ type: "custom" }) },
@@ -67,7 +75,11 @@ describe("GET /api/admin/nav-counts", () => {
     vi.mocked(prisma.cardDemand.count).mockResolvedValue(4);
     vi.mocked(prisma.activityProposal.count).mockResolvedValue(2);
     vi.mocked(prisma.checkIn.count).mockResolvedValue(7);
-    vi.mocked(prisma.swimLead.count).mockResolvedValue(5);
+    // 5 pending registrations, 2 of them for a formation.
+    vi.mocked(prisma.swimLead.count).mockImplementation(((args: any) =>
+      Promise.resolve(args.where.category === "formation" ? 2 : 5)) as any);
+    vi.mocked(prisma.swimMemberRequest.count).mockResolvedValue(3);
+    vi.mocked(prisma.swimGroupChangeRequest.count).mockResolvedValue(1);
 
     const since = "2026-09-27T00:00:00.000Z";
     const req = new NextRequest(
@@ -83,6 +95,8 @@ describe("GET /api/admin/nav-counts", () => {
       proposals: 2,
       checkIns: 7,
       swim: 5,
+      swimFormations: 2,
+      appRequests: 4,
       store: 0,
     });
     expect(prisma.checkIn.count).toHaveBeenCalledWith({
@@ -114,6 +128,8 @@ describe("GET /api/admin/nav-counts", () => {
       proposals: 0,
       checkIns: 0,
       swim: 1,
+      swimFormations: 1,
+      appRequests: 0,
       store: 0,
     });
     expect(prisma.checkIn.count).not.toHaveBeenCalled();

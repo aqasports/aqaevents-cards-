@@ -3,8 +3,8 @@ import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import {
-  calculateSubscriptionExpiration,
-  SwimCallEntry, SwimCallRecord,
+  SwimCallEntry,
+  SwimCallRecord,
 } from "@/lib/swim-calls";
 import {
   updateCallRecords,
@@ -14,7 +14,6 @@ import { encodeMemberGroupIds, decodeMemberGroupIds } from "@/lib/swim-groups";
 import { formulaToLevels, swimPriceFor } from "@/lib/swim-billing";
 import {
   computeSubscriptionEnd,
-  getEffectiveSubscriptionStart,
   paymentStatusFor,
   planRenewal,
   upgradeLevels,
@@ -77,9 +76,13 @@ export async function POST(request: NextRequest) {
         newDuration === (member.duration || "3m") &&
         targetGroupIds.join() === currentIds.join();
       let newPrice = member.priceDA;
-      if (priceDA !== undefined) {
-        newPrice = parseInt(priceDA, 10);
-      } else if (!unchanged) {
+      const parsedPriceOverride =
+        priceDA !== undefined && priceDA !== null && String(priceDA).trim() !== ""
+          ? parseInt(String(priceDA), 10)
+          : NaN;
+      if (!isNaN(parsedPriceOverride) && parsedPriceOverride >= 0) {
+        newPrice = parsedPriceOverride;
+      } else if (!unchanged || newPrice <= 0) {
         const groups = targetGroupIds.length
           ? await tx.swimGroup.findMany({
               where: { id: { in: targetGroupIds } },
@@ -104,17 +107,18 @@ export async function POST(request: NextRequest) {
       const stays =
         member.groupStatus === "accepted" && targetGroupIds.some((id) => currentIds.includes(id));
 
+      const computedSubEnd = computeSubscriptionEnd(
+        term.subscriptionStart,
+        newDuration,
+        undefined,
+        newFormula
+      );
+
       const updatedMember = await tx.swimMember.update({
         where: { id: memberId },
         data: {
-          dateOfStart: newStart,
           subscriptionStart: term.subscriptionStart,
-          subscriptionEnd: computeSubscriptionEnd(
-            getEffectiveSubscriptionStart(newStart),
-            newDuration,
-            undefined,
-            newFormula
-          ),
+          subscriptionEnd: computedSubEnd,
           formula: newFormula,
           duration: newDuration,
           priceDA: newPrice,
@@ -135,13 +139,13 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return { member, updatedMember, newStart, newFormula, newDuration, newPrice };
+      return { member, updatedMember, newStart: term.subscriptionStart, newEnd: computedSubEnd, newFormula, newDuration, newPrice };
     });
 
     if ("error" in outcome) {
       return NextResponse.json({ error: outcome.error }, { status: outcome.status });
     }
-    const { member, updatedMember, newStart, newFormula, newDuration, newPrice } = outcome;
+    const { member, updatedMember, newStart, newEnd, newFormula, newDuration, newPrice } = outcome;
 
     // The renewal is already saved: a problem with the call log must not report it as failed.
     let record: SwimCallRecord | undefined;
@@ -170,7 +174,7 @@ export async function POST(request: NextRequest) {
           formula: newFormula,
           duration: newDuration,
           dateOfStart: newStart.toISOString(),
-          expirationDate: calculateSubscriptionExpiration(newStart, newDuration).toISOString(),
+          expirationDate: newEnd.toISOString(),
           status: "reinscribed",
           reinscriptionIntent: "high",
           callHistory: [],
@@ -182,7 +186,7 @@ export async function POST(request: NextRequest) {
         current.formula = newFormula;
         current.duration = newDuration;
         current.dateOfStart = newStart.toISOString();
-        current.expirationDate = calculateSubscriptionExpiration(newStart, newDuration).toISOString();
+        current.expirationDate = newEnd.toISOString();
         current.lastOutcome = "answered_reinscribed";
         current.lastObservation = `Reinscription confirmed for formula ${newFormula} (${newDuration}).`;
         current.callbackDate = null;

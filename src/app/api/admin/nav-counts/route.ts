@@ -28,6 +28,9 @@ export async function GET(request: NextRequest) {
       proposalsCount,
       checkInsCount,
       swimCount,
+      swimFormationsCount,
+      memberRequestsCount,
+      groupRequestsCount,
       storeCount,
     ] = await Promise.all([
       prisma.invoice.findMany({
@@ -61,6 +64,15 @@ export async function GET(request: NextRequest) {
       prisma.swimLead.count({
         where: { status: "pending" },
       }),
+      prisma.swimLead.count({
+        where: { status: "pending", category: "formation" },
+      }),
+      prisma.swimMemberRequest.count({
+        where: { status: "pending" },
+      }),
+      prisma.swimGroupChangeRequest.count({
+        where: { status: "pending" },
+      }),
       // New online orders. 0 when the shop is not connected, off or slow: the menu must not wait for it.
       storeFetch<{ count: number }>("/admin/aqa/orders/new-count", { signal: AbortSignal.timeout(2000) })
         .then(({ count }) => Number(count) || 0)
@@ -87,6 +99,8 @@ export async function GET(request: NextRequest) {
       proposals: proposalsCount,
       checkIns: checkInsCount,
       swim: swimCount,
+      swimFormations: swimFormationsCount,
+      appRequests: memberRequestsCount + groupRequestsCount,
       store: storeCount,
     });
   } catch (err: unknown) {

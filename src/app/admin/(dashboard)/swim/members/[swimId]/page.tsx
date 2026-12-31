@@ -4,7 +4,7 @@ import { useEffect, useState, use, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Alert, PageHeader, Badge, Button, Input, Card } from "@/components/admin/ui";
-import { calculateSwimPrice, resolveMultiGroupFormula } from "@/lib/swim-pricing";
+import { calculateSwimPrice, formatFormulaForDuration, resolveMultiGroupFormula } from "@/lib/swim-pricing";
 import {
   isMemberPoolPaid,
   parseDebtFromNotes,
@@ -13,9 +13,12 @@ import {
 } from "@/lib/swim-groups";
 import { SwimFlipCard } from "@/components/swim/SwimFlipCard";
 import { useLocale, useTranslations } from "@/lib/i18n";
+import { fillLabel, SWIMMERS_LABELS, type SwimmersLabel } from "@/components/admin/swim/members/swimmers-labels";
+import { PROFILE_LABELS } from "@/components/admin/swim/members/profile-labels";
+import { noteFormSummary, noteText, withNoteText } from "@/lib/swim-note-tags";
 import QRCode from "qrcode";
 import { SwimPvcPrintDialog } from "@/components/swim/SwimPvcPrintDialog";
-import { SmartSwimPaymentModal } from "@/components/admin/swim/payments/SmartSwimPaymentModal";
+import { SmartSwimPaymentModal, type SmartAction } from "@/components/admin/swim/payments/SmartSwimPaymentModal";
 import { MemberAppAccessDialog } from "@/components/admin/swim/members-app/MemberAppAccessDialog";
 import {
   getEffectiveSubscriptionStart,
@@ -28,6 +31,8 @@ import {
   getStarterNominalDays,
   getMemberNextMonthInfo,
   getStarterBillingCycles,
+  getMemberTermLedger,
+  getFormulaBadgeInfo,
   parseSidePocketBalance,
   parseLinkedEventCard,
   type SwimmerNextMonthInfo,
@@ -36,7 +41,7 @@ import {
   parsePaymentTags,
   type PaymentCycleMode,
 } from "@/lib/swim-payment-reconcile";
-import { usedSidePocket } from "@/lib/swim-billing";
+import { currentTerm, usedSidePocket } from "@/lib/swim-billing";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,6 +51,7 @@ interface SwimPaymentItem {
   method: string;
   notes: string | null;
   paidAt: string;
+  createdAt?: string;
 }
 
 interface SwimGroupRef {
@@ -104,15 +110,12 @@ interface SwimMemberDetail {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getLevelLabel(level: string): string {
-  const map: Record<string, string> = {
-    new_aqa: "New AQA Member",
-    old_aqa: "Old AQA Member",
-    beginner: "New AQA Member",
-    intermediate: "Old AQA Member",
-    advanced: "Old AQA Member",
-  };
-  return map[level] ?? level;
+type ListLabels = (typeof SWIMMERS_LABELS)["en"];
+
+function getLevelLabel(level: string, list: ListLabels): string {
+  if (level === "new_aqa" || level === "beginner") return list.level_new_aqa;
+  if (level === "old_aqa" || level === "intermediate" || level === "advanced") return list.level_old_aqa;
+  return level;
 }
 
 function getWhatsAppUrl(phone: string, name: string): string | null {
@@ -123,14 +126,8 @@ function getWhatsAppUrl(phone: string, name: string): string | null {
   return `https://wa.me/${formatted}?text=${text}`;
 }
 
-function categoryLabel(cat: string): string {
-  const map: Record<string, string> = {
-    homme: "Homme",
-    femme: "Femme",
-    enfants: "Enfants",
-    apnea: "Apnee",
-  };
-  return map[cat] ?? cat;
+function categoryLabel(cat: string, list: ListLabels): string {
+  return list[`cat_${cat}` as SwimmersLabel] ?? cat;
 }
 
 function paymentMethodLabel(method: string): string {
@@ -152,7 +149,9 @@ export default function AdminSwimmerProfilePage({
 }) {
   const { swimId } = use(params);
   const router = useRouter();
-  const { t, locale } = useLocale();
+  const { t, locale, dir } = useLocale();
+  const labels = PROFILE_LABELS[locale];
+  const listLabels = SWIMMERS_LABELS[locale];
   const { t: tPortal } = useTranslations("swimPublic");
 
   const [member, setMember] = useState<SwimMemberDetail | null>(null);
@@ -202,6 +201,7 @@ export default function AdminSwimmerProfilePage({
   const [editLevel, setEditLevel] = useState("");
   const [editDateOfStart, setEditDateOfStart] = useState("");
   const [editNotes, setEditNotes] = useState("");
+  const [dropDebt, setDropDebt] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -223,6 +223,7 @@ export default function AdminSwimmerProfilePage({
   const [isPaymentForNextMonth, setIsPaymentForNextMonth] = useState(false);
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const [showSmartPaymentModal, setShowSmartPaymentModal] = useState(false);
+  const [smartPaymentInitialAction, setSmartPaymentInitialAction] = useState<SmartAction | null>(null);
 
   // Edit & Erase existing payment state
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
@@ -301,11 +302,11 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Failed to delete swimmer profile");
+        throw new Error(data.error || labels.saveFailed);
       }
       router.push("/admin/swim");
     } catch (err: unknown) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete swimmer profile");
+      setDeleteError(err instanceof Error ? err.message : labels.saveFailed);
       setDeleting(false);
     }
   }
@@ -316,7 +317,7 @@ export default function AdminSwimmerProfilePage({
     try {
       const res = await fetch(`/api/admin/swim/members/${encodeURIComponent(swimId)}`);
       if (!res.ok) {
-        setError("Swimmer profile not found.");
+        setError("notFound");
         return;
       }
       const data = await res.json();
@@ -385,11 +386,12 @@ export default function AdminSwimmerProfilePage({
       setEditSubEnd(endStr);
       setIsSubEndManual(false);
 
-      setEditNotes(data.notes || "");
+      setEditNotes(noteText(data.notes));
+      setDropDebt(false);
       setCoachMsgText(data.coachMessage || "");
       setNewPriceInput(String(effectivePrice));
     } catch {
-      setError("Failed to load profile.");
+      setError("loadFailed");
     } finally {
       setLoading(false);
     }
@@ -412,7 +414,7 @@ export default function AdminSwimmerProfilePage({
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         if (data.memberId !== loadedMemberId || data.status !== "pending") {
-          setAppRequestNotice("This members app request is no longer pending.");
+          setAppRequestNotice(labels.requestClosed);
           return;
         }
         setAppRequest({
@@ -426,10 +428,10 @@ export default function AdminSwimmerProfilePage({
         setAssignFrequency(Math.min(3, Math.max(1, data.proposedGroupIds.length)));
         setShowChangeGroup(true);
       } catch (err) {
-        setAppRequestNotice(err instanceof Error ? err.message : "Failed to load the members app request.");
+        setAppRequestNotice(err instanceof Error ? err.message : labels.loadFailed);
       }
     })();
-  }, [loadedMemberId]);
+  }, [loadedMemberId, labels]);
 
   useEffect(() => {
     async function loadGroups() {
@@ -521,12 +523,12 @@ export default function AdminSwimmerProfilePage({
           dateOfStart: editDateOfStart,
           subscriptionStart: editSubStart,
           subscriptionEnd: editSubEnd,
-          notes: editNotes,
+          notes: withNoteText(member.notes, editNotes, dropDebt),
         }),
       });
       if (!res.ok) {
         const d = await res.json();
-        setEditError(d.error || "Failed to save changes.");
+        setEditError(d.error || labels.saveFailed);
         return;
       }
       setShowEditPanel(false);
@@ -587,8 +589,12 @@ export default function AdminSwimmerProfilePage({
       let calculatedPrice = 0;
 
       if (tariffFrequency === assignedLevels.length && assignedLevels.length > 1) {
-        const resolved = resolveMultiGroupFormula(assignedLevels);
-        formulaStr = resolved.formula;
+        formulaStr = formatFormulaForDuration({
+          category: member.category,
+          levels: assignedLevels,
+          duration: tariffDuration,
+          currentFormula: member.formula,
+        });
         calculatedPrice = calculateSwimPrice({
           category: member.category,
           groupTypes: assignedLevels,
@@ -596,7 +602,13 @@ export default function AdminSwimmerProfilePage({
         });
       } else {
         const primaryLevel = assignedLevels[0] || "G10";
-        formulaStr = tariffFrequency > 1 ? `${tariffFrequency}x ${primaryLevel}` : primaryLevel;
+        const levelsForFreq = Array<string>(Math.max(1, tariffFrequency)).fill(primaryLevel);
+        formulaStr = formatFormulaForDuration({
+          category: member.category,
+          levels: levelsForFreq,
+          duration: tariffDuration,
+          currentFormula: member.formula,
+        });
         calculatedPrice = calculateSwimPrice({
           category: member.category,
           groupType: primaryLevel,
@@ -854,7 +866,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json();
-        setGroupError(d.error || "Failed to change group.");
+        setGroupError(d.error || labels.saveFailed);
         return;
       }
       setShowChangeGroup(false);
@@ -873,8 +885,8 @@ export default function AdminSwimmerProfilePage({
         const decided = await decideRes.json().catch(() => ({}));
         setAppRequestNotice(
           decideRes.ok
-            ? "Members app request approved. The swimmer is notified."
-            : decided.error || "Groups saved, but the request could not be marked approved."
+            ? labels.appApproved
+            : decided.error || labels.requestNotApproved
         );
         if (decideRes.ok) setAppRequest(null);
       }
@@ -925,7 +937,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setGroupError(d.error || "Failed to remove group.");
+        setGroupError(d.error || labels.saveFailed);
       }
       await loadMember();
     } finally {
@@ -964,7 +976,7 @@ export default function AdminSwimmerProfilePage({
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setGroupError(d.error || "Failed to remove group.");
+        setGroupError(d.error || labels.saveFailed);
       }
       await loadMember();
     } finally {
@@ -1005,6 +1017,9 @@ export default function AdminSwimmerProfilePage({
   const isStarter = isStarterFormula(member?.duration, member?.formula);
   const starterBillingSituation =
     member && isStarter ? getStarterBillingCycles(member, new Date(), locale) : null;
+  const termLedger =
+    member && !isStarter ? getMemberTermLedger(member, new Date()) : null;
+  const activeTermMarker = member ? currentTerm(member.notes) : null;
   const activeCycleTargetDA =
     debt > priceDA
       ? starterBillingSituation
@@ -1037,7 +1052,7 @@ export default function AdminSwimmerProfilePage({
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-sm text-[var(--muted)] animate-pulse">Loading swimmer profile...</div>
+        <div className="text-sm text-[var(--muted)] animate-pulse">{labels.loading}</div>
       </div>
     );
   }
@@ -1046,9 +1061,9 @@ export default function AdminSwimmerProfilePage({
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="text-center space-y-4">
-          <p className="text-[var(--muted)] text-sm">{error ?? "Swimmer not found."}</p>
+          <p className="text-[var(--muted)] text-sm">{error === "loadFailed" ? labels.loadFailed : labels.notFound}</p>
           <Button variant="secondary" onClick={() => router.push("/admin/swim")}>
-            Back to Swim Manager
+            {labels.backToList}
           </Button>
         </div>
       </div>
@@ -1096,36 +1111,23 @@ export default function AdminSwimmerProfilePage({
     : "-";
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-        <Link href="/admin/swim" className="hover:text-white transition-colors">
-          AQA Swim
-        </Link>
-        <span>/</span>
-        <Link href="/admin/swim" className="hover:text-white transition-colors">
-          Confirmed Swimmers
-        </Link>
-        <span>/</span>
-        <span className="text-white font-semibold">{member.fullName}</span>
-      </div>
-
+    <div className="space-y-6 pb-12" dir={dir}>
       {/* Header */}
       <PageHeader
         title={member.fullName}
         description={
           <div className="flex flex-wrap items-center gap-2 mt-1">
             <Badge tone="info">{member.swimId}</Badge>
-            <Badge tone="info">{categoryLabel(member.category)}</Badge>
+            <Badge tone="info">{categoryLabel(member.category, listLabels)}</Badge>
             <Badge tone={effectivePaymentStatus === "paid" ? "success" : effectivePaymentStatus === "partial" ? "warning" : "danger"}>
-              {effectivePaymentStatus === "paid" ? "Paid" : effectivePaymentStatus === "partial" ? "Partial" : "Unpaid"}
+              {listLabels[effectivePaymentStatus === "paid" ? "pay_paid" : effectivePaymentStatus === "partial" ? "pay_partial" : "pay_unpaid"]}
             </Badge>
             {isMemberPoolPaid(member.notes) && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-cyan-950/90 text-cyan-300 border border-cyan-400/50 shadow-[0_0_10px_rgba(0,242,255,0.2)]">
-                poolpaid
+                {labels.poolPaid}
               </span>
             )}
-            <span className="text-xs text-[var(--muted)]">{getLevelLabel(member.level)}</span>
+            <span className="text-xs text-[var(--muted)]">{getLevelLabel(member.level, listLabels)}</span>
           </div>
         }
         action={
@@ -1141,7 +1143,7 @@ export default function AdminSwimmerProfilePage({
                 }
               }}
             >
-              Back
+              {labels.back}
             </Button>
             {waUrl && (
               <a
@@ -1154,7 +1156,7 @@ export default function AdminSwimmerProfilePage({
               </a>
             )}
             <Button variant="secondary" size="sm" onClick={() => setShowAppAccess(true)}>
-              App access
+              {labels.appAccess}
             </Button>
             <Button
               variant="secondary"
@@ -1165,25 +1167,15 @@ export default function AdminSwimmerProfilePage({
                 setTimeout(() => setCopied(false), 2000);
               }}
             >
-              {copied ? "Copied!" : "Copy Portal URL"}
+              {copied ? labels.copied : labels.copyLink}
             </Button>
             <Link
               href={portalUrl}
               target="_blank"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs border border-white/10 transition-colors"
             >
-              Open Public Profile
+              {labels.openPublic}
             </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setShowDeleteModal(true);
-                setDeleteError(null);
-              }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-950/60 hover:bg-rose-900 text-rose-300 font-semibold text-xs border border-rose-500/40 transition-colors"
-            >
-              Delete Profile
-            </button>
           </div>
         }
       />
@@ -1191,15 +1183,15 @@ export default function AdminSwimmerProfilePage({
       {/* Stats Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
-          <div className="text-[10px] text-[var(--muted)] uppercase font-semibold mb-1">Category</div>
-          <div className="text-sm font-bold text-white capitalize">{categoryLabel(member.category)}</div>
+          <div className="text-[10px] text-[var(--muted)] font-semibold mb-1">{labels.category}</div>
+          <div className="text-sm font-bold text-white capitalize">{categoryLabel(member.category, listLabels)}</div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
-          <div className="text-[10px] text-[var(--muted)] uppercase font-semibold mb-1">Level</div>
-          <div className="text-sm font-bold text-white">{getLevelLabel(member.level)}</div>
+          <div className="text-[10px] text-[var(--muted)] font-semibold mb-1">{labels.level}</div>
+          <div className="text-sm font-bold text-white">{getLevelLabel(member.level, listLabels)}</div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
-          <div className="text-[10px] text-[var(--muted)] uppercase font-semibold mb-1">Formula & Period</div>
+          <div className="text-[10px] text-[var(--muted)] font-semibold mb-1">{labels.planPeriod}</div>
           <div className="text-sm font-bold text-cyan-300 truncate">
             {!isAssigned ? (
               <span className="text-slate-400 italic font-normal">{t("unassignedNoFormula")}</span>
@@ -1209,14 +1201,14 @@ export default function AdminSwimmerProfilePage({
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
-          <div className="text-[10px] text-[var(--muted)] uppercase font-semibold mb-1">Ledger Balance</div>
+          <div className="text-[10px] text-[var(--muted)] font-semibold mb-1">{labels.balance}</div>
           <div className={`text-sm font-bold ${hasDebt ? "text-rose-400" : isFullyPaid ? "text-emerald-400" : "text-slate-300"}`}>
             {!isAssigned && !hasDebt
-              ? "0 DA (Unassigned)"
+              ? labels.nothingDue
               : hasDebt
-              ? `Debt: ${debt.toLocaleString("fr-DZ")} DA`
+              ? fillLabel(labels.owes, { n: debt.toLocaleString("fr-DZ") })
               : isFullyPaid
-              ? "Paid in Full"
+              ? labels.paidInFull
               : `${priceDA.toLocaleString("fr-DZ")} DA`}
           </div>
         </div>
@@ -1231,11 +1223,11 @@ export default function AdminSwimmerProfilePage({
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-xs font-bold text-white uppercase tracking-wider">
-                    Assigned Groups ({assignedGroupsList.length})
+                    {fillLabel(labels.assignedGroups, { n: assignedGroupsList.length })}
                   </span>
                   {assignedGroupsList.length > 0 && (
                     <div className="text-[11px] text-cyan-300 font-medium mt-0.5">
-                      {member.formula || `${assignedGroupsList.length}x / week`}
+                      {member.formula || fillLabel(labels.perWeek, { n: assignedGroupsList.length })}
                     </div>
                   )}
                 </div>
@@ -1247,23 +1239,23 @@ export default function AdminSwimmerProfilePage({
                       onClick={() => handleConfirmGroup("accepted")}
                       disabled={confirmingGroup}
                     >
-                      {confirmingGroup ? "Confirming..." : "Confirm Groups"}
+                      {confirmingGroup ? labels.confirming : labels.confirmGroups}
                     </Button>
                   )}
                   {hasAssignedGroups && (
                     <Button size="sm" variant="danger" onClick={handleRemoveGroup} disabled={savingGroup}>
-                      Remove All
+                      {labels.removeAll}
                     </Button>
                   )}
                   <Button size="sm" variant="secondary" onClick={() => setShowChangeGroup(!showChangeGroup)}>
-                    {showChangeGroup ? "Cancel" : hasAssignedGroups ? "Change / Assign Groups" : "Assign Group"}
+                    {showChangeGroup ? labels.cancel : hasAssignedGroups ? labels.changeGroups : labels.assignGroup}
                   </Button>
                 </div>
               </div>
 
               {archivedGroupWarning && (
                 <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-xs text-amber-300">
-                  Warning: One or more assigned groups have been archived. This swimmer is currently considered unassigned.
+                  {labels.archivedWarning}
                 </div>
               )}
 
@@ -1281,12 +1273,12 @@ export default function AdminSwimmerProfilePage({
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-500/30">
-                              Slot {idx + 1} ({assignedGroupsList.length}x / week)
+                              {fillLabel(labels.slot, { n: idx + 1 })}
                             </span>
                             <Link
                               href={`/admin/swim/groups?groupId=${grp.id}`}
                               className="font-bold text-white hover:text-cyan-300 transition-colors hover:underline"
-                              title="Voir le groupe dans le gestionnaire de groupes"
+                              title={labels.openGroup}
                             >
                               {grp.name}
                             </Link>
@@ -1301,24 +1293,24 @@ export default function AdminSwimmerProfilePage({
                               disabled={savingGroup}
                               className="text-[11px] text-rose-400 hover:text-rose-300 underline font-medium transition-colors"
                             >
-                              Remove Slot
+                              {labels.removeSlot}
                             </button>
                           </div>
                         </div>
                         {grp.coachName && (
                           <div className="flex justify-between">
-                            <span className="text-[var(--muted)]">Coach:</span>
+                            <span className="text-[var(--muted)]">{labels.coach}</span>
                             <span className="font-semibold text-cyan-300">{grp.coachName}</span>
                           </div>
                         )}
                         <div className="flex justify-between">
-                          <span className="text-[var(--muted)]">Schedule:</span>
+                          <span className="text-[var(--muted)]">{labels.schedule}</span>
                           <span className="text-slate-200">{grp.schedule}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[var(--muted)]">Capacity:</span>
+                          <span className="text-[var(--muted)]">{labels.places}</span>
                           <span className="text-slate-300">
-                            {grp._count?.swimmers ?? "-"}/{grp.capacity} enrolled
+                            {fillLabel(labels.enrolled, { n: grp._count?.swimmers ?? "-", max: grp.capacity })}
                           </span>
                         </div>
                       </div>
@@ -1330,13 +1322,13 @@ export default function AdminSwimmerProfilePage({
                     <div className="flex items-center gap-2">
                       <Badge tone="info">{member.formula || "Standard"}</Badge>
                       {member.groupStatus === "accepted" && (
-                        <Badge tone="success">Confirmed (No prompt)</Badge>
+                        <Badge tone="success">{labels.gsAccepted}</Badge>
                       )}
                       {member.groupStatus === "proposed" && (
-                        <Badge tone="warning">Pending client confirmation</Badge>
+                        <Badge tone="warning">{labels.gsProposed}</Badge>
                       )}
                       {member.groupStatus === "rejected" && (
-                        <Badge tone="danger">Rejected by client</Badge>
+                        <Badge tone="danger">{labels.gsRejected}</Badge>
                       )}
                     </div>
                     {member.groupStatus !== "accepted" ? (
@@ -1346,7 +1338,7 @@ export default function AdminSwimmerProfilePage({
                         onClick={() => handleConfirmGroup("accepted")}
                         disabled={confirmingGroup}
                       >
-                        {confirmingGroup ? "Confirming..." : "Confirm All Groups"}
+                        {confirmingGroup ? labels.confirming : labels.confirmGroups}
                       </Button>
                     ) : (
                       <button
@@ -1355,13 +1347,13 @@ export default function AdminSwimmerProfilePage({
                         disabled={confirmingGroup}
                         className="text-[11px] text-slate-400 hover:text-amber-300 transition-colors"
                       >
-                        Reset to Pending
+                        {labels.resetPending}
                       </button>
                     )}
                   </div>
                 </div>
               ) : !archivedGroupWarning ? (
-                <p className="text-xs italic text-[var(--muted)]">No active training groups assigned yet.</p>
+                <p className="text-xs italic text-[var(--muted)]">{labels.noGroups}</p>
               ) : null}
 
               {groupError && !showChangeGroup && (
@@ -1382,18 +1374,17 @@ export default function AdminSwimmerProfilePage({
                   {appRequest && (
                     <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-xs text-cyan-100 space-y-1">
                       <p className="font-semibold">
-                        Members app request: {appRequest.kind === "move" ? "move to" : "add"} {appRequest.toGroupName}
+                        {fillLabel(appRequest.kind === "move" ? labels.appMove : labels.appAdd, { name: appRequest.toGroupName })}
                       </p>
-                      {appRequest.note && <p>Swimmer note: {appRequest.note}</p>}
+                      {appRequest.note && <p>{fillLabel(labels.swimmerNote, { text: appRequest.note })}</p>}
                       <p className="text-cyan-200/80">
-                        The groups below are filled in from the request. Check price and schedule, then save:
-                        the request is marked approved after a successful save.
+                        {labels.appHelp}
                       </p>
                     </div>
                   )}
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-300">
-                      Select Training Groups ({selectedGroupIds.length}/{assignFrequency} Selected)
+                      {fillLabel(labels.selectGroups, { n: selectedGroupIds.length, max: assignFrequency })}
                     </span>
                     <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
                       <input
@@ -1402,14 +1393,14 @@ export default function AdminSwimmerProfilePage({
                         onChange={(e) => setGroupSolidFilter(e.target.checked)}
                         className="h-3.5 w-3.5 accent-cyan-500 rounded"
                       />
-                      Solid Groups Only
+                      {labels.solidOnly}
                     </label>
                   </div>
 
                   {/* Frequency & Duration selection */}
                   <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-900/80 border border-white/5">
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Weekly Frequency</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.weekly}</label>
                       <select
                         value={assignFrequency}
                         onChange={(e) => {
@@ -1421,22 +1412,22 @@ export default function AdminSwimmerProfilePage({
                         }}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value={1}>1x / week (1 group slot)</option>
-                        <option value={2}>2x / week (2 group slots)</option>
-                        {member.category === "homme" && <option value={3}>3x / week (3 group slots)</option>}
+                        <option value={1}>{fillLabel(labels.perWeek, { n: 1 })}</option>
+                        <option value={2}>{fillLabel(labels.perWeek, { n: 2 })}</option>
+                        {member.category === "homme" && <option value={3}>{fillLabel(labels.perWeek, { n: 3 })}</option>}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Duration</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.duration}</label>
                       <select
                         value={assignDuration}
                         onChange={(e) => setAssignDuration(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value="1m">1 Month (Starter)</option>
-                        <option value="3m">3 Months (Trimestre)</option>
-                        <option value="6m">6 Months (Semestre)</option>
-                        <option value="9m">9 Months (Annual)</option>
+                        <option value="1m">{labels.du1}</option>
+                        <option value="3m">{labels.du3}</option>
+                        <option value="6m">{labels.du6}</option>
+                        <option value="9m">{labels.du9}</option>
                       </select>
                     </div>
                   </div>
@@ -1444,7 +1435,7 @@ export default function AdminSwimmerProfilePage({
                   {/* Visual slot indicator */}
                   <div className="p-2.5 rounded-xl bg-slate-950/60 border border-white/5 space-y-1.5">
                     <div className="text-[11px] text-[var(--muted)] font-semibold uppercase tracking-wider">
-                      Assignment Slots ({selectedGroupIds.length}/{assignFrequency}):
+                      {fillLabel(labels.slots, { n: selectedGroupIds.length, max: assignFrequency })}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {Array.from({ length: assignFrequency }).map((_, slotIdx) => {
@@ -1460,11 +1451,11 @@ export default function AdminSwimmerProfilePage({
                             }`}
                           >
                             <div className="truncate pr-2">
-                              <span className="font-bold mr-1.5 text-white">Slot {slotIdx + 1}:</span>
+                              <span className="font-bold mr-1.5 text-white">{fillLabel(labels.slot, { n: slotIdx + 1 })}</span>
                               {slotGroup ? (
                                 <span>{slotGroup.name} ({slotGroup.level})</span>
                               ) : (
-                                <span className="italic text-slate-500">Click a group below</span>
+                                <span className="italic text-slate-500">{labels.clickGroup}</span>
                               )}
                             </div>
                             {slotGroup && (
@@ -1472,9 +1463,8 @@ export default function AdminSwimmerProfilePage({
                                 type="button"
                                 onClick={() => toggleGroupSelection(slotGroup.id)}
                                 className="text-slate-400 hover:text-rose-300 font-bold px-1 text-xs"
-                                title="Remove from selection"
-                              >
-                                Clear
+                                                              >
+                                {labels.clear}
                               </button>
                             )}
                           </div>
@@ -1522,7 +1512,7 @@ export default function AdminSwimmerProfilePage({
                                 <div className="flex items-center gap-1.5">
                                   {isSelected && (
                                     <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-400/40">
-                                      Slot {slotIndex + 1} Selected
+                                      {fillLabel(labels.slot, { n: slotIndex + 1 })}
                                     </span>
                                   )}
                                   <span className="text-[10px] font-mono text-cyan-300 font-semibold">{g.level}</span>
@@ -1532,12 +1522,12 @@ export default function AdminSwimmerProfilePage({
                                 {g.coachName ? `Coach: ${g.coachName} · ` : ""}{g.schedule}
                               </div>
                               <div className={isFull ? "text-rose-400 font-semibold" : "text-[var(--muted)]"}>
-                                {effectiveEnrolled}/{g.capacity} enrolled {isFull ? "- FULL" : ""}
+                                {fillLabel(labels.enrolled, { n: effectiveEnrolled, max: g.capacity })} {isFull && `(${labels.full})`}
                               </div>
                             </div>
                             {g.isSolid && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-400 border border-emerald-800/50 font-bold">
-                                Solid
+                                {labels.solid}
                               </span>
                             )}
                           </div>
@@ -1550,7 +1540,7 @@ export default function AdminSwimmerProfilePage({
                   {selectedGroupIds.length > 0 && (
                     <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-500/30 flex items-center justify-between text-xs">
                       <div>
-                        <span className="text-[var(--muted)]">Calculated Tariff (AQA Official):</span>
+                        <span className="text-[var(--muted)]">{labels.officialPrice}</span>
                         <div className="font-bold text-cyan-300 text-sm mt-0.5">
                           {(() => {
                             const selectedObjs = selectedGroupIds
@@ -1592,8 +1582,9 @@ export default function AdminSwimmerProfilePage({
                       onClick={handleChangeGroup}
                     >
                       {savingGroup
-                        ? "Saving & Calculating..."
-                        : `Confirm Assignment & Set Tariff (${(() => {
+                        ? labels.saving
+                        : fillLabel(labels.saveGroups, {
+                            n: (() => {
                             const selectedObjs = selectedGroupIds
                               .map((id) => groups.find((g) => g.id === id))
                               .filter(Boolean) as SwimGroupRef[];
@@ -1604,10 +1595,11 @@ export default function AdminSwimmerProfilePage({
                               duration: assignDuration,
                               frequency: selectedGroupIds.length,
                             }).toLocaleString("fr-DZ");
-                          })()} DA)`}
+                          })(),
+                          })}
                     </Button>
                     <Button variant="secondary" size="sm" onClick={() => setShowChangeGroup(false)}>
-                      Cancel
+                      {labels.cancel}
                     </Button>
                   </div>
                 </div>
@@ -1619,13 +1611,13 @@ export default function AdminSwimmerProfilePage({
           <Card>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-sky-400 uppercase tracking-wider">Word From Your Coach</span>
+                <span className="text-xs font-bold text-sky-400 uppercase tracking-wider">{labels.coachNote}</span>
                 {!editingCoachMsg && (
                   <button
                     onClick={() => { setEditingCoachMsg(true); setCoachMsgText(member.coachMessage || ""); }}
                     className="text-[11px] text-cyan-400 hover:underline"
                   >
-                    Edit
+                    {labels.edit}
                   </button>
                 )}
               </div>
@@ -1635,19 +1627,20 @@ export default function AdminSwimmerProfilePage({
                     value={coachMsgText}
                     onChange={(e) => setCoachMsgText(e.target.value)}
                     rows={3}
-                    placeholder="Personal note for the swimmer's portal..."
+                    aria-label={labels.coachNote}
+                    placeholder={labels.coachNoteHint}
                     className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                   />
                   <div className="flex gap-2">
-                    <Button type="button" variant="secondary" size="sm" onClick={() => setEditingCoachMsg(false)}>Cancel</Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => setEditingCoachMsg(false)}>{labels.cancel}</Button>
                     <Button type="button" variant="primary" size="sm" disabled={savingCoachMsg} onClick={handleSaveCoachMsg}>
-                      {savingCoachMsg ? "Saving..." : "Save"}
+                      {savingCoachMsg ? labels.saving : labels.save}
                     </Button>
                   </div>
                 </div>
               ) : (
                 <p className="text-xs italic text-slate-200 leading-relaxed">
-                  {member.coachMessage ? `"${member.coachMessage}"` : "No coach note added yet."}
+                  {member.coachMessage ? `"${member.coachMessage}"` : labels.noCoachNote}
                 </p>
               )}
             </div>
@@ -1657,10 +1650,10 @@ export default function AdminSwimmerProfilePage({
           <Card>
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white uppercase tracking-wider">PVC Pass Card</span>
+                <span className="text-xs font-bold text-white uppercase tracking-wider">{labels.card}</span>
                 {member.card && (
                   <Badge tone={member.card.status === "active" ? "success" : "danger"}>
-                    {member.card.status}
+                    {member.card.status === "active" ? labels.cardActive : member.card.status}
                   </Badge>
                 )}
               </div>
@@ -1671,12 +1664,12 @@ export default function AdminSwimmerProfilePage({
               {/* Card Actions & Print */}
               <div className="space-y-1.5 pt-2 border-t border-white/5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-[var(--muted)]">Member ID:</span>
+                  <span className="text-[var(--muted)]">{labels.swimmerId}</span>
                   <span className="font-mono font-bold text-white select-all">{member.swimId}</span>
                 </div>
                 {member.card && (
                   <div className="flex justify-between">
-                    <span className="text-[var(--muted)]">Card Code:</span>
+                    <span className="text-[var(--muted)]">{labels.cardCode}</span>
                     <span className="font-mono font-bold text-cyan-300 select-all">{member.card.cardCode}</span>
                   </div>
                 )}
@@ -1698,7 +1691,7 @@ export default function AdminSwimmerProfilePage({
                       target="_blank"
                       className="inline-flex items-center justify-center py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 text-xs font-semibold border border-white/10 transition-colors text-center truncate"
                     >
-                      Open Public Pass
+                      {labels.openPass}
                     </Link>
                   ) : (
                     <Link
@@ -1706,7 +1699,7 @@ export default function AdminSwimmerProfilePage({
                       target="_blank"
                       className="inline-flex items-center justify-center py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-white/10 transition-colors text-center truncate"
                     >
-                      Open Profile
+                      {labels.openProfile}
                     </Link>
                   )}
                 </div>
@@ -1755,7 +1748,7 @@ export default function AdminSwimmerProfilePage({
                   <div className="grid grid-cols-2 gap-2">
                     <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5 text-center">
                       <span className="text-[9px] text-slate-400 uppercase font-semibold block mb-0.5">
-                        {tPortal("subscriptionStartLabel")}
+                        {labels.planStart}
                       </span>
                       <span className="font-mono font-bold text-white text-xs">
                         {formattedSubStart}
@@ -1763,7 +1756,7 @@ export default function AdminSwimmerProfilePage({
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5 text-center">
                       <span className="text-[9px] text-slate-400 uppercase font-semibold block mb-0.5">
-                        {tPortal("subscriptionEndLabel")}
+                        {labels.planEnd}
                       </span>
                       <span
                         className={`font-mono font-bold text-xs ${
@@ -1830,7 +1823,7 @@ export default function AdminSwimmerProfilePage({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] text-slate-300 font-semibold mb-1">
-                        {tPortal("subscriptionStartInput")}
+                        {labels.planStart}
                       </label>
                       <Input
                         type="date"
@@ -1844,7 +1837,7 @@ export default function AdminSwimmerProfilePage({
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="block text-[11px] text-slate-300 font-semibold">
-                          {tPortal("subscriptionEndInput")}
+                          {labels.planEnd}
                         </label>
                         <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
                           isSubEndManual
@@ -1900,45 +1893,52 @@ export default function AdminSwimmerProfilePage({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-xs font-bold text-white uppercase tracking-wider">Financial Ledger</span>
+                  <span className="text-xs font-bold text-white uppercase tracking-wider">{labels.ledger}</span>
                   <div className="text-[11px] text-[var(--muted)] mt-0.5">
-                    Tariff: {priceDA.toLocaleString("fr-DZ")} DA · Paid: {totalPaid.toLocaleString("fr-DZ")} DA · {hasDebt ? `Debt: ${debt.toLocaleString("fr-DZ")} DA` : `Balance: 0 DA`}
+                    {fillLabel(labels.ledgerLine, {
+                      price: priceDA.toLocaleString("fr-DZ"),
+                      paid: totalPaid.toLocaleString("fr-DZ"),
+                      debt: (hasDebt ? debt : 0).toLocaleString("fr-DZ"),
+                    })}
                   </div>
                   {isMemberPoolPaid(member.notes) && (
                     <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-cyan-950/70 border border-cyan-500/40 text-cyan-300">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-                      <span>Pool Status: poolpaid</span>
+                      <span>{labels.poolPaid}</span>
                     </div>
                   )}
                   {sidePocketCredit > 0 && (
                     <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 ml-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                      <span>Avoir Club : {sidePocketCredit.toLocaleString("fr-DZ")} DA</span>
+                      <span>{fillLabel(labels.clubCredit, { n: sidePocketCredit.toLocaleString("fr-DZ") })}</span>
                     </div>
                   )}
                   {linkedEventCardInfo && (
                     <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 ml-1.5">
-                      <span>Carte Event : {linkedEventCardInfo.cardCode}</span>
+                      <span>{fillLabel(labels.eventCard, { code: linkedEventCardInfo.cardCode })}</span>
                     </div>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setShowAddDebt(true)}>
-                    + Dette
+                    {labels.addDebt}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setShowTariffConfig(!showTariffConfig)}>
-                    {showTariffConfig ? "Cancel" : "Tariff Plan"}
+                    {showTariffConfig ? labels.cancel : labels.officialPriceBtn}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setShowSetPrice(!showSetPrice)}>
-                    Manual Price
+                    {labels.manualPrice}
                   </Button>
                   <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => setShowSmartPaymentModal(true)}
+                    onClick={() => {
+                      setSmartPaymentInitialAction(null);
+                      setShowSmartPaymentModal(true);
+                    }}
                     className="font-bold bg-sky-600 hover:bg-sky-500 shadow-sm"
                   >
-                    + Encaisser / Options
+                    {labels.collect}
                   </Button>
                 </div>
               </div>
@@ -1987,11 +1987,166 @@ export default function AdminSwimmerProfilePage({
                   <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => setShowSmartPaymentModal(true)}
+                    onClick={() => {
+                      setSmartPaymentInitialAction("cover_month");
+                      setShowSmartPaymentModal(true);
+                    }}
                     className="bg-sky-600 hover:bg-sky-500 shrink-0 text-white font-semibold"
                   >
                     {t("payNextMonthBtn")}
                   </Button>
+                </div>
+              )}
+
+              {/* High-Formula (3m/6m/9m) Renewal Prompt when expiring soon or expired */}
+              {!isStarter && isAssigned && termLedger && (subStatus === "expired" || subStatus === "expiring_soon") && (
+                <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-500/40 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-white">
+                      {tPortal("renewFormulaPromptTitle")}
+                    </span>
+                    <p className="text-[11px] text-amber-200/80 mt-0.5">
+                      {tPortal("renewFormulaPromptDesc", {
+                        duration: member.duration || "3m",
+                        end: formattedSubEnd,
+                      })}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      setSmartPaymentInitialAction("renew_subscription");
+                      setShowSmartPaymentModal(true);
+                    }}
+                    className="bg-sky-600 hover:bg-sky-500 shrink-0 text-white font-semibold"
+                  >
+                    {tPortal("renewFormulaBtn")}
+                  </Button>
+                </div>
+              )}
+
+              {/* High-Formula (3m/6m/9m) Subscription Terms & Renewal Ledger */}
+              {!isStarter && isAssigned && termLedger && (
+                <div className="p-3.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white uppercase tracking-wider">
+                        {tPortal("termLedgerTitle")}
+                      </span>
+                      <div className="text-[10px] text-slate-400">
+                        {tPortal("termLedgerSubtitle")}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setSmartPaymentInitialAction("renew_subscription");
+                        setShowSmartPaymentModal(true);
+                      }}
+                    >
+                      {tPortal("renewFormulaBtn")}
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {termLedger.terms.map((termRow) => {
+                      const badge = termRow.duration ? getFormulaBadgeInfo(termRow.duration) : null;
+                      const startDisp = `${String(termRow.start.getUTCDate()).padStart(2, "0")}/${String(termRow.start.getUTCMonth() + 1).padStart(2, "0")}/${termRow.start.getUTCFullYear()}`;
+                      const endDisp = `${String(termRow.end.getUTCDate()).padStart(2, "0")}/${String(termRow.end.getUTCMonth() + 1).padStart(2, "0")}/${termRow.end.getUTCFullYear()}`;
+                      return (
+                        <div
+                          key={`${termRow.index}-${startDisp}`}
+                          className={`p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                            termRow.isCurrent
+                              ? "border-cyan-500/50 bg-cyan-950/25 shadow-[0_0_12px_rgba(0,242,255,0.08)]"
+                              : "border-white/5 bg-slate-800/40"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                termRow.status === "paid"
+                                  ? "bg-emerald-400"
+                                  : termRow.status === "partial"
+                                  ? "bg-amber-400"
+                                  : "bg-rose-500"
+                              }`}
+                            />
+                            <span className="font-mono font-bold text-white">
+                              #{termRow.index}
+                            </span>
+                            {badge && (
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${badge.pillClass}`}>
+                                {badge.label} ({badge.duration})
+                              </span>
+                            )}
+                            <span className="font-mono text-[11px] text-slate-300">
+                              {startDisp} -&gt; {endDisp}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                termRow.isCurrent
+                                  ? "bg-cyan-950 text-cyan-300 border border-cyan-500/40"
+                                  : "bg-slate-900 text-slate-400 border border-white/10"
+                              }`}
+                            >
+                              {termRow.isCurrent
+                                ? tPortal("termLedgerActiveBadge")
+                                : tPortal("termLedgerPreviousBadge")}
+                            </span>
+                            {termRow.kind === "renewal" && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-sky-950 text-sky-300 border border-sky-500/30">
+                                {tPortal("termLedgerRenewedTag")}
+                              </span>
+                            )}
+                            {termRow.upgradedFromDuration && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-950 text-amber-300 border border-amber-500/30">
+                                {tPortal("termLedgerUpgradedTag", { from: termRow.upgradedFromDuration })}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-3 font-mono text-[11px]">
+                            {termRow.tariffDA !== null && (
+                              <span className="text-slate-400">
+                                {termRow.tariffDA.toLocaleString("fr-DZ")} DA
+                              </span>
+                            )}
+                            <span className={termRow.paidDA > 0 ? "text-emerald-400 font-bold" : "text-slate-500"}>
+                              +{termRow.paidDA.toLocaleString("fr-DZ")} DA
+                            </span>
+                            {termRow.debtDA > 0 && (
+                              <span className="text-rose-400 font-bold">
+                                -{termRow.debtDA.toLocaleString("fr-DZ")} DA
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                termRow.status === "paid"
+                                  ? "bg-emerald-950 text-emerald-300 border border-emerald-500/30"
+                                  : termRow.status === "partial"
+                                  ? "bg-amber-950 text-amber-300 border border-amber-500/30"
+                                  : "bg-rose-950 text-rose-300 border border-rose-500/30"
+                              }`}
+                            >
+                              {termRow.status}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {termLedger.terms.length > 1 && (
+                    <div className="text-[11px] font-mono text-slate-400 pt-1 border-t border-white/5">
+                      {tPortal("termLedgerLifetimeSummary", {
+                        current: termLedger.currentTermPaidDA.toLocaleString("fr-DZ"),
+                        lifetime: termLedger.lifetimePaidDA.toLocaleString("fr-DZ"),
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2000,10 +2155,10 @@ export default function AdminSwimmerProfilePage({
                 <div className="p-3.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-white uppercase tracking-wider">
-                      Cycles Mensuels Starter (Saison 2026/2027)
+                      {labels.starterCycles}
                     </span>
                     <span className="text-[10px] font-mono text-slate-400">
-                      Règle du 25 : activation automatique
+                      {labels.starterRule}
                     </span>
                   </div>
 
@@ -2149,39 +2304,39 @@ export default function AdminSwimmerProfilePage({
               {showTariffConfig && (
                 <div className="p-3.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-cyan-300">Set Tariff from Official AQA Pricing</span>
-                    <span className="text-[10px] text-[var(--muted)]">Calculates automatically</span>
+                    <span className="text-xs font-bold text-cyan-300">{labels.tariffTitle}</span>
+                    <span className="text-[10px] text-[var(--muted)]">{labels.tariffAuto}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Frequency</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.weekly}</label>
                       <select
                         value={tariffFrequency}
                         onChange={(e) => setTariffFrequency(parseInt(e.target.value, 10))}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value={1}>1x / week</option>
-                        <option value={2}>2x / week</option>
-                        {member.category === "homme" && <option value={3}>3x / week</option>}
+                        <option value={1}>{fillLabel(labels.perWeek, { n: 1 })}</option>
+                        <option value={2}>{fillLabel(labels.perWeek, { n: 2 })}</option>
+                        {member.category === "homme" && <option value={3}>{fillLabel(labels.perWeek, { n: 3 })}</option>}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Duration</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.duration}</label>
                       <select
                         value={tariffDuration}
                         onChange={(e) => setTariffDuration(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value="1m">1 Month (Starter)</option>
-                        <option value="3m">3 Months (Silver)</option>
-                        <option value="6m">6 Months (Gold)</option>
-                        <option value="9m">9 Months (Diamond)</option>
+                        <option value="1m">{labels.du1}</option>
+                        <option value="3m">{labels.du3}</option>
+                        <option value="6m">{labels.du6}</option>
+                        <option value="9m">{labels.du9}</option>
                       </select>
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1 border-t border-white/10">
                     <div>
-                      <span className="text-[11px] text-slate-400">Tariff: </span>
+                      <span className="text-[11px] text-slate-400">{labels.price} </span>
                       <span className="font-bold text-cyan-300 font-mono text-sm">
                         {(() => {
                           const assignedLevels = (member.effectiveGroups && member.effectiveGroups.length > 0)
@@ -2206,7 +2361,7 @@ export default function AdminSwimmerProfilePage({
                       </span>
                     </div>
                     <Button variant="primary" size="sm" disabled={savingPrice} onClick={handleApplyTariff}>
-                      {savingPrice ? "Saving..." : "Apply Tariff"}
+                      {savingPrice ? labels.saving : labels.applyPrice}
                     </Button>
                   </div>
                 </div>
@@ -2223,12 +2378,12 @@ export default function AdminSwimmerProfilePage({
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--muted)] mt-1">
-                      Non assigné à un groupe : aucun paiement attendu automatiquement (sauf ajout d&apos;une dette / ancien impayé).
+                      {labels.noGroupNoPay}
                     </p>
                   </div>
                   <div className="flex gap-2">
                     <Button size="sm" variant="secondary" onClick={() => setShowAddDebt(true)}>
-                      + Dette (Ancien Impayé)
+                      {labels.addDebt}
                     </Button>
                   </div>
                 </div>
@@ -2238,7 +2393,7 @@ export default function AdminSwimmerProfilePage({
                     <div className="flex items-center gap-2">
                       <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
                       <span className="text-xs font-black uppercase tracking-wide">
-                        {isDebtOnly ? "Ancien Impayé / Dette Antérieure" : "Debt Outstanding / Reste a payer"}
+                        {isDebtOnly ? labels.oldDebt : labels.leftToPay}
                       </span>
                     </div>
                     <span className="text-sm font-mono font-black text-rose-400">
@@ -2247,7 +2402,7 @@ export default function AdminSwimmerProfilePage({
                   </div>
                   {debtDetails.reason && (
                     <div className="text-[11px] text-rose-300/80 font-mono">
-                      Motif: {debtDetails.reason}
+                      {fillLabel(labels.reason, { text: debtDetails.reason })}
                     </div>
                   )}
                   <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden border border-white/5">
@@ -2258,10 +2413,10 @@ export default function AdminSwimmerProfilePage({
                   </div>
                   <div className="flex justify-between text-[11px] text-slate-400">
                     <span>
-                      Paid: {activeCyclePaidDA.toLocaleString("fr-DZ")} DA ({paymentProgressPct}%)
-                      {totalPaid > activeCyclePaidDA ? ` · Cumul: ${totalPaid.toLocaleString("fr-DZ")} DA` : ""}
+                      {fillLabel(labels.paidLine, { n: activeCyclePaidDA.toLocaleString("fr-DZ"), percent: paymentProgressPct })}
+                      {totalPaid > activeCyclePaidDA ? ` · ${fillLabel(labels.sinceStart, { n: totalPaid.toLocaleString("fr-DZ") })}` : ""}
                     </span>
-                    <span>Total Due: {activeCycleTargetDA.toLocaleString("fr-DZ")} DA</span>
+                    <span>{fillLabel(labels.totalDue, { n: activeCycleTargetDA.toLocaleString("fr-DZ") })}</span>
                   </div>
                 </div>
               ) : isFullyPaid ? (
@@ -2270,14 +2425,14 @@ export default function AdminSwimmerProfilePage({
                     <div className="flex items-center gap-2">
                       <span className="h-2 w-2 rounded-full bg-emerald-400" />
                       <span className="text-xs font-black uppercase tracking-wide">
-                        Payment Complete / A Jour
+                        {labels.paidInFull}
                       </span>
                     </div>
                     <div className="text-right">
                       <span className="text-sm font-mono font-black text-emerald-400">
                         {activeCyclePaidDA.toLocaleString("fr-DZ")} DA
                       </span>
-                      <div className="text-[10px] text-emerald-400/80 font-mono">0 DA Debt</div>
+                      <div className="text-[10px] text-emerald-400/80 font-mono">{labels.noDebt}</div>
                     </div>
                   </div>
                   <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden border border-white/5">
@@ -2288,21 +2443,21 @@ export default function AdminSwimmerProfilePage({
                   </div>
                   <div className="flex justify-between text-[11px] text-slate-400">
                     <span>
-                      Paid: {activeCyclePaidDA.toLocaleString("fr-DZ")} DA (100%)
-                      {totalPaid > activeCyclePaidDA ? ` · Cumul: ${totalPaid.toLocaleString("fr-DZ")} DA` : ""}
+                      {fillLabel(labels.paidLine, { n: activeCyclePaidDA.toLocaleString("fr-DZ"), percent: 100 })}
+                      {totalPaid > activeCyclePaidDA ? ` · ${fillLabel(labels.sinceStart, { n: totalPaid.toLocaleString("fr-DZ") })}` : ""}
                     </span>
-                    <span>Total Due: {activeCycleTargetDA.toLocaleString("fr-DZ")} DA</span>
+                    <span>{fillLabel(labels.totalDue, { n: activeCycleTargetDA.toLocaleString("fr-DZ") })}</span>
                   </div>
                 </div>
               ) : (
                 <div className="p-3.5 rounded-xl bg-slate-800/40 border border-white/10 text-xs text-slate-400 flex items-center justify-between">
                   <div>
-                    <span className="font-semibold text-slate-300">No subscription tariff assigned yet.</span>
-                    <p className="text-[11px] text-[var(--muted)] mt-0.5">Select a duration & frequency to calculate price automatically.</p>
+                    <span className="font-semibold text-slate-300">{labels.noPrice}</span>
+                    <p className="text-[11px] text-[var(--muted)] mt-0.5">{labels.noPriceHelp}</p>
                   </div>
                   <div className="flex gap-2">
                     <Button size="sm" variant="primary" onClick={() => setShowTariffConfig(true)}>
-                      Set Tariff Plan
+                      {labels.setPrice}
                     </Button>
                   </div>
                 </div>
@@ -2311,7 +2466,7 @@ export default function AdminSwimmerProfilePage({
               {/* Set Price inline */}
               {showSetPrice && (
                 <div className="p-3 rounded-xl bg-slate-800/60 border border-white/5 space-y-2">
-                  <label className="block text-xs font-semibold text-slate-300">Subscription Price (DA)</label>
+                  <label className="block text-xs font-semibold text-slate-300">{labels.planPrice}</label>
                   <div className="flex gap-2">
                     <Input
                       type="number"
@@ -2320,9 +2475,9 @@ export default function AdminSwimmerProfilePage({
                       placeholder="e.g. 21900"
                     />
                     <Button variant="primary" size="sm" disabled={savingPrice} onClick={handleSavePrice}>
-                      {savingPrice ? "Saving..." : "Save"}
+                      {savingPrice ? labels.saving : labels.save}
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={() => setShowSetPrice(false)}>Cancel</Button>
+                    <Button variant="secondary" size="sm" onClick={() => setShowSetPrice(false)}>{labels.cancel}</Button>
                   </div>
                 </div>
               )}
@@ -2358,7 +2513,7 @@ export default function AdminSwimmerProfilePage({
                   <Input
                     value={paymentNotes}
                     onChange={(e) => setPaymentNotes(e.target.value)}
-                    placeholder="Receipt note (optional)"
+                    placeholder={labels.receiptNote}
                   />
                   {isStarter && (
                     <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
@@ -2380,7 +2535,7 @@ export default function AdminSwimmerProfilePage({
                   )}
                   <div className="flex gap-2 pt-1">
                     <Button type="submit" variant="primary" size="sm" disabled={submittingPayment}>
-                      {submittingPayment ? t("recording") : "Confirm Payment"}
+                      {submittingPayment ? t("recording") : labels.confirmPayment}
                     </Button>
                     <Button type="button" variant="secondary" size="sm" onClick={() => setShowAddPayment(false)}>{t("cancel")}</Button>
                   </div>
@@ -2413,18 +2568,34 @@ export default function AdminSwimmerProfilePage({
                     const isRegularMonthReceipt = tags.monthTag?.type === "MONTH";
                     const isEditingThis = editingPaymentId === p.id;
                     const showCycleControls = isStarter || Boolean(tags.monthTag);
+                    const pocketUsedAmt = usedSidePocket(p.notes);
+                    const isPocketOnlyPayment = p.amount === 0 && pocketUsedAmt > 0;
+                    const displayAmount = isPocketOnlyPayment ? pocketUsedAmt : p.amount;
+                    const paymentTs = p.createdAt ? new Date(p.createdAt).getTime() : new Date(p.paidAt).getTime();
+                    const isPriorTermPayment = Boolean(
+                      activeTermMarker &&
+                        activeTermMarker.priorDA > 0 &&
+                        !isNaN(paymentTs) &&
+                        paymentTs < activeTermMarker.recordedAt &&
+                        !(tags.monthTag && tags.monthTag.monthKey >= activeTermMarker.start.slice(0, 7))
+                    );
 
                     return (
                       <div key={p.id} className="py-2.5 text-xs font-mono space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-emerald-400 font-bold">
-                                +{p.amount.toLocaleString("fr-DZ")} DA
+                              <span className={isPocketOnlyPayment ? "text-cyan-300 font-bold" : "text-emerald-400 font-bold"}>
+                                +{displayAmount.toLocaleString("fr-DZ")} DA
                               </span>
                               <span className="text-[var(--muted)] capitalize">
-                                ({paymentMethodLabel(p.method)})
+                                ({isPocketOnlyPayment ? tPortal("sidePocketUsedBadgeLabel") : paymentMethodLabel(p.method)})
                               </span>
+                              {isPriorTermPayment && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-800/90 text-slate-400 border border-white/10">
+                                  {tPortal("priorTermBadgeLabel")}
+                                </span>
+                              )}
                               {isNextMonthReceipt && tags.monthTag && (
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-sky-950/90 text-sky-300 border border-sky-500/40 shadow-[0_0_8px_rgba(14,165,233,0.2)]">
                                   {t("nextMonthPaidBadge")} ({tags.monthTag.monthKey})
@@ -2433,6 +2604,13 @@ export default function AdminSwimmerProfilePage({
                               {isRegularMonthReceipt && tags.monthTag && (
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-300 border border-white/10">
                                   {t("cycleBadgeLabel").replace("{month}", tags.monthTag.monthKey)}
+                                </span>
+                              )}
+                              {tags.renewalDuration && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-sky-950/80 text-cyan-300 border border-cyan-500/40">
+                                  {tPortal("renewalBadgeLabel", {
+                                    tier: tags.renewalDuration.toUpperCase(),
+                                  })}
                                 </span>
                               )}
                               {tags.upgradeDuration && (
@@ -2622,7 +2800,7 @@ export default function AdminSwimmerProfilePage({
                   })}
                 </div>
               ) : (
-                <p className="text-xs italic text-[var(--muted)]">No payment receipts logged yet.</p>
+                <p className="text-xs italic text-[var(--muted)]">{labels.noPayments}</p>
               )}
             </div>
           </Card>
@@ -2631,54 +2809,48 @@ export default function AdminSwimmerProfilePage({
           <Card>
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white uppercase tracking-wider">Swimmer Profile</span>
+                <span className="text-xs font-bold text-white uppercase tracking-wider">{labels.details}</span>
                 <Button size="sm" variant="secondary" onClick={() => setShowEditPanel(!showEditPanel)}>
-                  {showEditPanel ? "Cancel" : "Edit Profile"}
+                  {showEditPanel ? labels.cancel : labels.edit}
                 </Button>
               </div>
 
               {!showEditPanel ? (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <span className="text-[var(--muted)]">Phone:</span>
+                    <span className="text-[var(--muted)]">{labels.phone}</span>
                     <span className="ml-2 font-mono text-cyan-400">{member.phone || "-"}</span>
                   </div>
                   <div>
-                    <span className="text-[var(--muted)]">Email:</span>
+                    <span className="text-[var(--muted)]">{labels.email}</span>
                     <span className="ml-2 text-slate-200">{member.email || "-"}</span>
                   </div>
                   <div>
-                    <span className="text-[var(--muted)]">Start Date:</span>
+                    <span className="text-[var(--muted)]">{labels.firstDay}</span>
                     <span className="ml-2 font-mono text-slate-200">
                       {new Date(member.dateOfStart).toLocaleDateString("fr-DZ")}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[var(--muted)]">Member since:</span>
+                    <span className="text-[var(--muted)]">{labels.addedOn}</span>
                     <span className="ml-2 font-mono text-slate-200">
                       {new Date(member.createdAt).toLocaleDateString("fr-DZ")}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[var(--muted)]">{tPortal("subscriptionStartLabel")}:</span>
+                    <span className="text-[var(--muted)]">{labels.planStart}</span>
                     <span className="ml-2 font-mono text-slate-200">
                       {formattedSubStart}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[var(--muted)]">{tPortal("subscriptionEndLabel")}:</span>
+                    <span className="text-[var(--muted)]">{labels.planEnd}</span>
                     <span className={`ml-2 font-mono font-bold ${
                       subStatus === "expired" ? "text-rose-400" : subStatus === "expiring_soon" ? "text-amber-300" : "text-cyan-300"
                     }`}>
                       {formattedSubEnd}
                     </span>
                   </div>
-                  {member.notes && (
-                    <div className="col-span-2">
-                      <span className="text-[var(--muted)]">Notes:</span>
-                      <span className="ml-2 text-slate-300 italic">{member.notes}</span>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <form onSubmit={handleSaveEdit} className="space-y-3">
@@ -2687,59 +2859,59 @@ export default function AdminSwimmerProfilePage({
                   )}
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Full Name *</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.fullName}</label>
                       <Input required value={editFullName} onChange={(e) => setEditFullName(e.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Phone</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.phone}</label>
                       <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="0661234567" />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Email</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.email}</label>
                       <Input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Photo URL</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.photo}</label>
                       <Input value={editPhotoUrl} onChange={(e) => setEditPhotoUrl(e.target.value)} placeholder="https://..." />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Category</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.category}</label>
                       <select
                         value={editCategory}
                         onChange={(e) => setEditCategory(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value="homme">Homme</option>
-                        <option value="femme">Femme</option>
-                        <option value="enfants">Enfants</option>
-                        <option value="apnea">Apnee</option>
+                        <option value="homme">{listLabels.cat_homme}</option>
+                        <option value="femme">{listLabels.cat_femme}</option>
+                        <option value="enfants">{listLabels.cat_enfants}</option>
+                        <option value="apnea">{listLabels.cat_apnea}</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Level</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.level}</label>
                       <select
                         value={editLevel}
                         onChange={(e) => setEditLevel(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                       >
-                        <option value="new_aqa">New AQA Member</option>
-                        <option value="old_aqa">Old AQA Member</option>
+                        <option value="new_aqa">{listLabels.level_new_aqa}</option>
+                        <option value="old_aqa">{listLabels.level_old_aqa}</option>
                         {!["new_aqa", "old_aqa"].includes(editLevel) && (
-                          <option value={editLevel}>{getLevelLabel(editLevel)} (legacy)</option>
+                          <option value={editLevel}>{getLevelLabel(editLevel, listLabels)}</option>
                         )}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Date of Start</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.firstDay}</label>
                       <Input type="date" value={editDateOfStart} onChange={(e) => setEditDateOfStart(e.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">{tPortal("subscriptionStartInput")}</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">{labels.planStart}</label>
                       <Input type="date" value={editSubStart} onChange={(e) => handleSubStartChange(e.target.value)} />
                     </div>
                     <div className="col-span-2">
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block text-[11px] text-slate-400">{tPortal("subscriptionEndInput")}</label>
+                        <label className="block text-[11px] text-slate-400">{labels.planEnd}</label>
                         <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
                           isSubEndManual
                             ? "bg-amber-950/70 text-amber-300 border border-amber-500/30"
@@ -2761,19 +2933,30 @@ export default function AdminSwimmerProfilePage({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Notes</label>
+                    <label className="block text-[11px] text-slate-400 mb-1">{labels.notes}</label>
                     <textarea
                       value={editNotes}
                       onChange={(e) => setEditNotes(e.target.value)}
-                      rows={2}
+                      rows={4}
                       className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                     />
                   </div>
+                  {parseDebtFromNotes(member.notes).hasDebt && (
+                    <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={dropDebt}
+                        onChange={(e) => setDropDebt(e.target.checked)}
+                        className="h-4 w-4 accent-cyan-500"
+                      />
+                      {fillLabel(labels.dropDebt, { n: parseDebtFromNotes(member.notes).amount.toLocaleString("fr-DZ") })}
+                    </label>
+                  )}
                   <div className="flex gap-2">
                     <Button type="submit" variant="primary" size="sm" disabled={savingEdit}>
-                      {savingEdit ? "Saving..." : "Save Changes"}
+                      {savingEdit ? labels.saving : labels.save}
                     </Button>
-                    <Button type="button" variant="secondary" size="sm" onClick={() => setShowEditPanel(false)}>Cancel</Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => setShowEditPanel(false)}>{labels.cancel}</Button>
                   </div>
                 </form>
               )}
@@ -2786,10 +2969,10 @@ export default function AdminSwimmerProfilePage({
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-xs font-bold text-white uppercase tracking-wider">
-                    Reinscription Calls & Observations
+                    {labels.calls}
                   </span>
                   <div className="text-[11px] text-[var(--muted)] mt-0.5">
-                    Renewal follow-ups, client feedback, and scheduled callbacks.
+                    {labels.callsHelp}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2798,22 +2981,27 @@ export default function AdminSwimmerProfilePage({
                     variant="secondary"
                     onClick={() => router.push(`/admin/swim/calls?q=${encodeURIComponent(member.fullName)}`)}
                   >
-                    Open in Call Desk
+                    {labels.openCalls}
                   </Button>
                 </div>
               </div>
 
-              {member.notes ? (
+              {noteText(member.notes) ? (
                 <div className="p-3 rounded-xl bg-slate-950 border border-[var(--border)] text-xs space-y-1.5 max-h-48 overflow-y-auto">
-                  {member.notes.split("\n").map((line, idx) => (
-                    <p key={idx} className="text-slate-300 font-mono text-[11px] leading-relaxed">
+                  {noteText(member.notes).split("\n").map((line, idx) => (
+                    <p key={idx} className="text-slate-300 text-xs leading-relaxed">
                       {line}
                     </p>
                   ))}
                 </div>
               ) : (
                 <p className="text-xs text-[var(--muted)] italic">
-                  No call observations logged yet. Open the Call Desk to record interactions.
+                  {labels.noCalls}
+                </p>
+              )}
+              {noteFormSummary(member.notes) && (
+                <p className="text-xs text-[var(--muted)]">
+                  {fillLabel(labels.websiteForm, { text: noteFormSummary(member.notes) })}
                 </p>
               )}
             </div>
@@ -2824,10 +3012,10 @@ export default function AdminSwimmerProfilePage({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-xs font-bold text-white uppercase tracking-wider font-display">
-                  Danger Zone
+                  {labels.danger}
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Permanently delete this swimmer profile from the database. Unassigns from group and voids any issued pass card. Useful for eliminating duplicates.
+                  {labels.dangerHelp}
                 </p>
               </div>
               <button
@@ -2838,7 +3026,7 @@ export default function AdminSwimmerProfilePage({
                 }}
                 className="px-3 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 text-rose-300 font-semibold text-xs border border-rose-500/40 transition-colors"
               >
-                Delete Profile
+                {labels.deleteBtn}
               </button>
             </div>
           </div>
@@ -2904,7 +3092,7 @@ export default function AdminSwimmerProfilePage({
                   onClick={() => setShowAddDebt(false)}
                   disabled={savingDebt}
                 >
-                  Cancel
+                  {labels.cancel}
                 </Button>
                 <Button
                   type="submit"
@@ -2946,23 +3134,46 @@ export default function AdminSwimmerProfilePage({
 
             {(() => {
               const eraseTags = parsePaymentTags(paymentToErase.notes);
-              if (!eraseTags.upgradeDuration) return null;
-              return (
-                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={revertUpgradeOnErase}
-                    onChange={(e) => setRevertUpgradeOnErase(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-amber-500 rounded shrink-0"
-                  />
-                  <span>
-                    {t("revertUpgradeOnEraseLabel").replace(
-                      "{tier}",
-                      eraseTags.upgradeDuration.toUpperCase()
-                    )}
-                  </span>
-                </label>
-              );
+              const prevLabel = activeTermMarker?.previousDuration
+                ? `${getFormulaBadgeInfo(activeTermMarker.previousDuration).label} (${activeTermMarker.previousDuration})`
+                : "Starter (1m)";
+              if (eraseTags.upgradeDuration) {
+                return (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revertUpgradeOnErase}
+                      onChange={(e) => setRevertUpgradeOnErase(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-amber-500 rounded shrink-0"
+                    />
+                    <span>
+                      {tPortal("revertUpgradeOnEraseLabel", {
+                        tier: eraseTags.upgradeDuration.toUpperCase(),
+                        prev: prevLabel,
+                      })}
+                    </span>
+                  </label>
+                );
+              }
+              if (eraseTags.renewalDuration) {
+                return (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revertUpgradeOnErase}
+                      onChange={(e) => setRevertUpgradeOnErase(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-amber-500 rounded shrink-0"
+                    />
+                    <span>
+                      {tPortal("revertRenewalOnEraseLabel", {
+                        tier: eraseTags.renewalDuration.toUpperCase(),
+                        prev: prevLabel,
+                      })}
+                    </span>
+                  </label>
+                );
+              }
+              return null;
             })()}
 
             <div className="p-2.5 rounded-xl bg-slate-800/70 border border-white/10 text-[11px] text-slate-300">
@@ -3009,13 +3220,13 @@ export default function AdminSwimmerProfilePage({
 
             <div>
               <h3 className="text-base font-bold text-white font-display">
-                Delete Swimmer Profile
+                {labels.danger}
               </h3>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                Are you sure you want to permanently delete <strong className="text-white">{member.fullName}</strong> ({member.swimId})?
+                {fillLabel(labels.deleteAsk, { name: member.fullName, id: member.swimId })}
               </p>
               <p className="text-[11px] text-slate-400 mt-1">
-                This action will delete the profile, unassign them from {member.group?.name || "their group"}, and remove any duplicate records. This operation cannot be reversed.
+                {labels.dangerHelp}
               </p>
             </div>
 
@@ -3032,7 +3243,7 @@ export default function AdminSwimmerProfilePage({
                 onClick={() => setShowDeleteModal(false)}
                 disabled={deleting}
               >
-                Cancel
+                {labels.cancel}
               </Button>
               <Button
                 variant="danger"
@@ -3040,7 +3251,7 @@ export default function AdminSwimmerProfilePage({
                 onClick={handleDeleteProfile}
                 disabled={deleting}
               >
-                {deleting ? "Deleting..." : "Yes, Delete Swimmer Profile"}
+                {deleting ? labels.deleting : labels.deleteYes}
               </Button>
             </div>
           </div>
@@ -3069,10 +3280,24 @@ export default function AdminSwimmerProfilePage({
       {/* Smart Dynamic Swim Payment Modal */}
       <SmartSwimPaymentModal
         isOpen={showSmartPaymentModal}
-        member={member}
-        onClose={() => setShowSmartPaymentModal(false)}
+        member={
+          member
+            ? {
+                ...member,
+                effectivePriceDA: priceDA,
+                totalPaid,
+                debt,
+              }
+            : null
+        }
+        initialAction={smartPaymentInitialAction}
+        onClose={() => {
+          setShowSmartPaymentModal(false);
+          setSmartPaymentInitialAction(null);
+        }}
         onSuccess={async () => {
           setShowSmartPaymentModal(false);
+          setSmartPaymentInitialAction(null);
           await loadMember();
         }}
       />

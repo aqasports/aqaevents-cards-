@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { PageHeader, StatCard, Card, Badge, Alert } from "@/components/admin/ui";
 import { QuickBalanceCharger } from "@/components/admin/QuickBalanceCharger";
 import { useTranslations, formatDate } from "@/lib/i18n";
+import { MENU_LABELS } from "@/components/admin/menu/menu-labels";
 
 type ClientCard = {
   cardCode: string;
@@ -192,6 +193,8 @@ function DashboardClientInner({
   const router = useRouter();
   const searchParams = useSearchParams();
   const { t, dir, locale } = useTranslations("dashboard");
+  const { t: tNav } = useTranslations("nav");
+  const menu = MENU_LABELS[locale];
 
   const [viewMode, setViewMode] = useState<"erp" | "events">("erp");
   const [mobileFiliereFilter, setMobileFiliereFilter] = useState<"all" | "academy" | "events" | "store">("all");
@@ -238,10 +241,10 @@ function DashboardClientInner({
     }`;
 
   const filiereTabs = [
-    ["all", "All Filières"],
-    ["academy", "1. Academy"],
-    ["events", "2. Events"],
-    ["store", "3. Store"],
+    ["all", menu.allLines],
+    ["academy", tNav("filiereAcademy")],
+    ["events", tNav("filiereEvents")],
+    ["store", tNav("filiereStore")],
   ] as const;
 
   const pillarVisibility = (key: "academy" | "events" | "store") =>
@@ -339,11 +342,9 @@ function DashboardClientInner({
                   </Link>
                   <p className="text-xs text-[var(--muted)]">
                     {item.activity.name}
-                    {item.checkInAt ? (
-                      <> · Event: {formatDate(item.sessionDate || item.redeemedAt, locale, true)} · Checked in: {formatDate(item.checkInAt, locale, true)}</>
-                    ) : (
-                      <> · Event: {formatDate(item.sessionDate || item.redeemedAt, locale, true)}</>
-                    )}
+                    {" · "}
+                    {menu.eventOn.replace("{date}", formatDate(item.sessionDate || item.redeemedAt, locale, true))}
+                    {item.checkInAt && ` · ${menu.checkedIn.replace("{date}", formatDate(item.checkInAt, locale, true))}`}
                   </p>
                 </div>
                 <Badge tone="warning">−{item.creditsUsed}</Badge>
@@ -391,12 +392,12 @@ function DashboardClientInner({
                 [t("swimRevenueCollected"), fmtCurrency(swimRevenueTotal)],
               ]}
               links={[
-                ["/admin/swim/members", "Swimmers"],
-                ["/admin/swim/leads", `Leads (${swimPendingLeadsCount})`],
-                ["/admin/swim/groups", "Groups"],
-                ["/admin/swim/pool", "Pool Direction"],
-                ["/admin/swim/coaching", "Coaching App"],
-                ["/admin/swim/calls", "Calls Desk"],
+                ["/admin/swim", menu.screen_confirmed],
+                ["/admin/swim/leads", `${menu.screen_leads} (${swimPendingLeadsCount})`],
+                ["/admin/swim/groups", menu.screen_groups],
+                ["/admin/swim/pool", menu.screen_pool],
+                ["/admin/swim/coaching", menu.screen_coaching],
+                ["/admin/swim/calls", menu.screen_calls],
                 ["/admin/academy", t("openAcademyHub")],
               ]}
               action={
@@ -417,12 +418,12 @@ function DashboardClientInner({
                 [t("revenueThisMonth"), fmtCurrency(revenueThisMonth)],
               ]}
               links={[
-                ["/admin/redeem", "Redeem POS"],
-                ["/admin/clients", "Clients"],
-                ["/admin/activities", "Activities"],
-                ["/admin/invoices", "Invoices"],
-                ["/admin/organizations", "B2B Orgs"],
-                ["/admin/equipment", "Equipment Assets"],
+                ["/admin/redeem", tNav("redeem")],
+                ["/admin/clients", tNav("clients")],
+                ["/admin/activities", tNav("activities")],
+                ["/admin/invoices", tNav("invoices")],
+                ["/admin/organizations", tNav("organizations")],
+                ["/admin/equipment", tNav("equipment")],
               ]}
               action={
                 <button type="button" onClick={() => handleSwitchView("events")} className={`${PILLAR_ACTION} w-full cursor-pointer`}>
@@ -442,8 +443,8 @@ function DashboardClientInner({
                 [t("swimGearRevenue"), fmtCurrency(swimGearRevenue)],
               ]}
               links={[
-                ["/admin/products", "Store Products & POS"],
-                ["/admin/store?tab=swim-gear", "Swim Gear Boutique"],
+                ["/admin/products", tNav("storePosCatalog")],
+                ["/admin/store?tab=swim-gear", tNav("storeSwimGear")],
               ]}
               action={
                 <Link href="/admin/store" className={PILLAR_ACTION}>

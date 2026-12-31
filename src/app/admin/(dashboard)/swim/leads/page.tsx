@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { PageHeader, Badge, Button, Input, Card, StatCard } from "@/components/admin/ui";
+import { Alert, PageHeader, Badge, Button, Input, Card, ModalShell, Select, Textarea } from "@/components/admin/ui";
+import { useLocale } from "@/lib/i18n";
+import { getSwimLevelLabel } from "@/lib/swim-groups";
+import { fillLabel } from "@/components/admin/swim/members/swimmers-labels";
+import { LEADS_LABELS, type LeadsLabel } from "@/components/admin/swim/leads/leads-labels";
 import {
   EQUIPMENT_ARTICLES,
   EquipmentArticleId,
@@ -44,14 +48,36 @@ interface SwimLead {
 interface SwimGroup {
   id: string;
   name: string;
+  category: string;
   level: string;
   coachName: string | null;
+  schedule: string;
+  active: boolean;
+  isSolid?: boolean;
+}
+
+const STATUSES = ["pending", "incomplete", "called", "confirmed", "rejected", "all"] as const;
+const STATUS_TONE = { pending: "warning", incomplete: "warning", called: "info", confirmed: "success", rejected: "danger" } as const;
+
+const LEVELS = new Set(["beginner", "intermediate", "advanced", "new_aqa", "old_aqa"]);
+
+// "I stopped here": the lead id stays in this browser only.
+const BOOKMARK_KEY = "aqa-swim-waitlist-bookmark";
+
+function whatsAppUrl(phone: string, text: string): string {
+  const digits = phone.replace(/[^0-9]/g, "");
+  return `https://wa.me/${digits.startsWith("0") ? `213${digits.slice(1)}` : digits}?text=${encodeURIComponent(text)}`;
 }
 
 export default function SwimLeadsPage() {
+  const { locale, dir } = useLocale();
+  const labels = LEADS_LABELS[locale];
+  /** The label of a stored value, or the value itself when it is not a known one. */
+  const word = (prefix: string, value: string) => labels[`${prefix}_${value}` as LeadsLabel] ?? value;
   const [leads, setLeads] = useState<SwimLead[]>([]);
   const [groups, setGroups] = useState<SwimGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("pending");
   const [equipmentFilter, setEquipmentFilter] = useState<"all" | "equipment_only" | "no_equipment">("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -72,6 +98,10 @@ export default function SwimLeadsPage() {
   const [issueCard, setIssueCard] = useState(true);
   const [customCardCode, setCustomCardCode] = useState("");
   const [submittingPromote, setSubmittingPromote] = useState(false);
+  const [promoteError, setPromoteError] = useState<string | null>(null);
+  const [solidOnly, setSolidOnly] = useState(false);
+  // The swimmer this request belongs to: undefined while unknown, null when there is none.
+  const [existing, setExisting] = useState<{ fullName: string; swimId: string } | null | undefined>(undefined);
   const [promoteSuccess, setPromoteSuccess] = useState<string | null>(null);
   const [acceptingLeadId, setAcceptingLeadId] = useState<string | null>(null);
 
@@ -90,19 +120,22 @@ export default function SwimLeadsPage() {
   const [newCity, setNewCity] = useState("");
   const [newAge, setNewAge] = useState("");
   const [newWhatsapp, setNewWhatsapp] = useState("");
-  const [newGoal, setNewGoal] = useState("Apprentissage");
-  const [newChannel, setNewChannel] = useState("Instagram");
   const [newArticles, setNewArticles] = useState<EquipmentArticleId[]>([]);
   const [newEquipmentNotes, setNewEquipmentNotes] = useState("");
   const [submittingAdd, setSubmittingAdd] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
-  async function loadData() {
-    setLoading(true);
+  // The server keeps unfinished requests out of "all": they are the only ones loaded apart.
+  const source = activeTab === "incomplete" ? "incomplete" : "all";
+
+  async function loadData(options?: { silent?: boolean }) {
+    if (!options?.silent) setLoading(true);
     try {
       const [leadsRes, groupsRes] = await Promise.all([
-        fetch(`/api/admin/swim/leads?status=${activeTab}&type=swim`),
+        fetch(`/api/admin/swim/leads?status=${source}&type=swim`),
         fetch("/api/admin/swim/groups"),
       ]);
+      if (!leadsRes.ok) setPageError(labels.loadFailed);
       if (leadsRes.ok) {
         const data: SwimLead[] = await leadsRes.json();
         setLeads(data);
@@ -125,6 +158,7 @@ export default function SwimLeadsPage() {
       }
     } catch (err) {
       console.error(err);
+      setPageError(labels.loadFailed);
     } finally {
       setLoading(false);
     }
@@ -132,7 +166,58 @@ export default function SwimLeadsPage() {
 
   useEffect(() => {
     loadData();
-  }, [activeTab]);
+  }, [source]);
+
+  const [bookmarkId, setBookmarkIdState] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setBookmarkIdState(window.localStorage.getItem(BOOKMARK_KEY));
+    } catch {
+      /* storage blocked: the bookmark stays in memory */
+    }
+  }, []);
+  function setBookmarkId(id: string | null) {
+    setBookmarkIdState(id);
+    try {
+      if (id) window.localStorage.setItem(BOOKMARK_KEY, id);
+      else window.localStorage.removeItem(BOOKMARK_KEY);
+    } catch {
+      /* storage blocked */
+    }
+  }
+
+  function openPromote(lead: SwimLead) {
+    setPromotingLead(lead);
+    // Empty keeps every group the person asked for.
+    setSelectedGroupId("");
+    setCoachMessage("");
+    setCustomCardCode("");
+    setPromoteError(null);
+  }
+
+  // Same order as the server: the member id first, then the swimmer ID they typed.
+  const asked = promotingLead?.details?.demographics;
+  const askedMemberId = asked?.memberId;
+  const askedSwimId = asked?.personalId?.trim().toUpperCase();
+  useEffect(() => {
+    setExisting(undefined);
+    const ids = [askedMemberId, askedSwimId].filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    let current = true;
+    (async () => {
+      for (const id of ids) {
+        const res = await fetch(`/api/admin/swim/members/${encodeURIComponent(id)}`);
+        if (res.ok) return res.json();
+        if (res.status !== 404) return undefined;
+      }
+      return null;
+    })()
+      .then((found) => current && setExisting(found))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [askedMemberId, askedSwimId]);
 
   function openInspector(lead: SwimLead) {
     setSelectedLeadForInspection(lead);
@@ -149,23 +234,29 @@ export default function SwimLeadsPage() {
   }
 
   async function handleUpdateStatus(id: string, status: string) {
+    setPageError(null);
     try {
       const res = await fetch(`/api/admin/swim/leads/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) {
-        loadData();
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      // Calling someone moves the bookmark to the next request in the list.
+      if (status === "called" && filteredLeads.some((l) => l.id === id)) {
+        setBookmarkId(filteredLeads[filteredLeads.findIndex((l) => l.id === id) + 1]?.id ?? null);
       }
+      loadData({ silent: true });
     } catch (err) {
       console.error(err);
+      setPageError(labels.failed);
     }
   }
 
   async function handleQuickAcceptLead(lead: SwimLead) {
     if (acceptingLeadId) return;
     setAcceptingLeadId(lead.id);
+    setPageError(null);
     try {
       const groupIds = lead.details?.demographics.selectedGroupIds || [];
       const priceDA = lead.details?.demographics.priceDA ?? undefined;
@@ -183,10 +274,14 @@ export default function SwimLeadsPage() {
         if (selectedLeadForInspection?.id === lead.id) {
           setSelectedLeadForInspection(null);
         }
-        await loadData();
+        await loadData({ silent: true });
+      } else {
+        const data = await res.json().catch(() => null);
+        setPageError(data?.error || labels.failed);
       }
     } catch (err) {
       console.error(err);
+      setPageError(labels.noAnswer);
     } finally {
       setAcceptingLeadId(null);
     }
@@ -224,9 +319,9 @@ export default function SwimLeadsPage() {
       if (res.ok) {
         const updatedLead: SwimLead = await res.json();
         setSelectedLeadForInspection(updatedLead);
-        setSaveSuccessMsg("Prospect details and equipment updated successfully.");
+        setSaveSuccessMsg(labels.savedMsg);
         setTimeout(() => setSaveSuccessMsg(null), 2500);
-        loadData();
+        loadData({ silent: true });
       }
     } catch (err) {
       console.error(err);
@@ -255,6 +350,7 @@ export default function SwimLeadsPage() {
     e.preventDefault();
     if (!promotingLead) return;
     setSubmittingPromote(true);
+    setPromoteError(null);
 
     try {
       const selectedGroupIds = promotingLead.details?.demographics.selectedGroupIds || [];
@@ -275,8 +371,8 @@ export default function SwimLeadsPage() {
         const data = await res.json();
         setPromoteSuccess(
           data.updatedExisting
-            ? `Member ${data.swimId} assigned to chosen groups!`
-            : `Swimmer registered successfully with ID: ${data.swimId}`
+            ? fillLabel(labels.assigned, { id: data.swimId })
+            : fillLabel(labels.created, { id: data.swimId })
         );
         setTimeout(() => {
           setPromoteSuccess(null);
@@ -284,11 +380,16 @@ export default function SwimLeadsPage() {
           if (selectedLeadForInspection?.id === promotingLead.id) {
             setSelectedLeadForInspection(null);
           }
-          loadData();
+          loadData({ silent: true });
         }, 1500);
+      } else {
+        const data = await res.json().catch(() => null);
+        setPromoteError(data?.error || labels.failed);
+        loadData({ silent: true });
       }
     } catch (err) {
       console.error(err);
+      setPromoteError(labels.noAnswer);
     } finally {
       setSubmittingPromote(false);
     }
@@ -297,6 +398,7 @@ export default function SwimLeadsPage() {
   async function handleAddLeadSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmittingAdd(true);
+    setAddError(null);
 
     try {
       const res = await fetch("/api/admin/swim/leads", {
@@ -316,8 +418,6 @@ export default function SwimLeadsPage() {
           city: newCity || null,
           age: newAge ? parseInt(newAge, 10) : null,
           whatsapp: newWhatsapp || null,
-          goal: newGoal || null,
-          channel: newChannel || "Admin Direct",
           articles: newArticles,
           hasEquipmentPack: newArticles.length > 0,
           equipmentNotes: newEquipmentNotes || null,
@@ -336,10 +436,14 @@ export default function SwimLeadsPage() {
         setNewWhatsapp("");
         setNewArticles([]);
         setNewEquipmentNotes("");
-        loadData();
+        loadData({ silent: true });
+      } else {
+        const data = await res.json().catch(() => null);
+        setAddError(data?.error || labels.failed);
       }
     } catch (err) {
       console.error(err);
+      setAddError(labels.failed);
     } finally {
       setSubmittingAdd(false);
     }
@@ -348,7 +452,6 @@ export default function SwimLeadsPage() {
   // Analytics counts
   const stats = useMemo(() => {
     const total = leads.length;
-    const pending = leads.filter((l) => l.status === "pending").length;
     const withEquipment = leads.filter((l) => l.details?.equipment.hasPack).length;
     const confirmed = leads.filter((l) => l.status === "confirmed").length;
 
@@ -363,11 +466,12 @@ export default function SwimLeadsPage() {
       if (arts.includes("swimsuit")) swimsuitCount++;
     });
 
-    return { total, pending, withEquipment, confirmed, gogglesCount, capCount, swimsuitCount };
+    return { total, withEquipment, confirmed, gogglesCount, capCount, swimsuitCount };
   }, [leads]);
 
   const filteredLeads = useMemo(() => {
     return leads.filter((l) => {
+      if (activeTab !== "all" && l.status !== activeTab) return false;
       // Equipment filter
       if (equipmentFilter === "equipment_only" && !l.details?.equipment.hasPack) return false;
       if (equipmentFilter === "no_equipment" && l.details?.equipment.hasPack) return false;
@@ -386,435 +490,265 @@ export default function SwimLeadsPage() {
         l.formula.toLowerCase().includes(q)
       );
     });
-  }, [leads, equipmentFilter, searchTerm]);
+  }, [leads, activeTab, equipmentFilter, searchTerm]);
+
+  const promoteGroups = groups.filter(
+    (g) => g.active && g.category === promotingLead?.category && (!solidOnly || g.isSolid)
+  );
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Sector 1: New Clients Lead (Wait List)"
-        description="Review incoming demands from aqasports.com with deep equipment tracking, call prospects, assign groups, and issue official swim cards."
-        action={
-          <Button onClick={() => setShowAddModal(true)} variant="primary">
-            + New Lead
-          </Button>
-        }
-      />
+    <div className="space-y-4" dir={dir}>
+      <PageHeader title={labels.title} action={<Button onClick={() => setShowAddModal(true)}>{labels.add}</Button>} />
 
-      {/* Top Analytics / Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Inscriptions"
-          value={stats.total.toString()}
-          hint="Demandes au registre"
-        />
-        <StatCard
-          label="A Appeler (Pending)"
-          value={stats.pending.toString()}
-          hint="Prospects en attente"
-        />
-        <div className="p-4 rounded-2xl bg-slate-900 border border-cyan-500/30 shadow-[0_0_15px_rgba(0,242,255,0.08)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-cyan-300">Demandes Equipement</span>
-            <span className="px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-400 text-[10px] font-mono font-bold border border-cyan-500/30">
-              {stats.withEquipment} packs
-            </span>
-          </div>
-          <div className="my-2">
-            <span className="text-2xl font-bold font-mono text-white tracking-tight">
-              {stats.withEquipment}
-            </span>
-            <span className="text-xs text-slate-400 ml-1.5">prospects equipes</span>
-          </div>
-          <div className="text-[11px] text-slate-400 flex items-center gap-2 pt-1 border-t border-white/5">
-            <span className="text-cyan-400">{stats.gogglesCount} Lunettes</span>
-            <span>·</span>
-            <span className="text-sky-400">{stats.capCount} Bonnets</span>
-            <span>·</span>
-            <span className="text-indigo-400">{stats.swimsuitCount} Maillots</span>
-          </div>
-        </div>
-        <StatCard
-          label="Inscriptions Confirmees"
-          value={stats.confirmed.toString()}
-          hint={stats.total > 0 ? `${Math.round((stats.confirmed / stats.total) * 100)}% taux de conversion` : "0%"}
-        />
+      {pageError && <Alert tone="danger">{pageError}</Alert>}
+
+      <div className="mobile-scroll-tabs md:flex-wrap" role="group" aria-label={labels.title}>
+        {STATUSES.map((status) => {
+          const active = activeTab === status;
+          const known = !loading && (status === "incomplete") === (source === "incomplete");
+          return (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setActiveTab(status)}
+              className={`inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm font-semibold transition-colors ${
+                active
+                  ? "bg-[var(--surface-2)] text-[var(--foreground)]"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              {labels[`tab_${status}`]}
+              {known && (
+                <span className="text-xs text-[var(--muted)]">
+                  {status === "all" ? leads.length : leads.filter((l) => l.status === status).length}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Tabs, Equipment Filters, and Search Bar */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <Input
+          type="search"
+          placeholder={labels.search}
+          aria-label={labels.search}
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+        <Select
+          aria-label={labels.equipment}
+          value={equipmentFilter}
+          onChange={(e) => setEquipmentFilter(e.target.value as typeof equipmentFilter)}
+        >
+          <option value="all">{labels.equipAll}</option>
+          <option value="equipment_only">{labels.equipYes}</option>
+          <option value="no_equipment">{labels.equipNo}</option>
+        </Select>
+      </div>
+
+      {!loading && source === "all" && stats.total > 0 && (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--muted)]">
+          <span>
+            {fillLabel(labels.confirmedShare, {
+              n: stats.confirmed,
+              total: stats.total,
+              percent: Math.round((stats.confirmed / stats.total) * 100),
+            })}
+          </span>
+          <span>
+            {fillLabel(labels.equipSummary, {
+              n: stats.withEquipment,
+              goggles: stats.gogglesCount,
+              cap: stats.capCount,
+              swimsuit: stats.swimsuitCount,
+            })}
+          </span>
+        </p>
+      )}
+
+      {bookmarkId && (
         <div className="flex flex-wrap items-center gap-2">
-          {/* Status Tabs */}
-          <div className="flex bg-[var(--surface)] p-1 rounded-xl border border-[var(--border)] gap-1">
-            {["pending", "incomplete", "called", "confirmed", "rejected", "all"].map((tab) => {
-              const count =
-                tab === "all"
-                  ? leads.length
-                  : leads.filter((l) => l.status === tab).length;
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!filteredLeads.some((l) => l.id === bookmarkId)}
+            title={filteredLeads.some((l) => l.id === bookmarkId) ? undefined : labels.bookmarkHidden}
+            onClick={() =>
+              document.getElementById(`lead-row-${bookmarkId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
+            }
+          >
+            {labels.goBookmark}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setBookmarkId(null)}>
+            {labels.clearBookmark}
+          </Button>
+        </div>
+      )}
+
+      <Card>
+        {loading ? (
+          <p className="py-8 text-center text-sm text-[var(--muted)]">{labels.loading}</p>
+        ) : filteredLeads.length === 0 ? (
+          <p className="py-8 text-center text-sm text-[var(--muted)]">{labels.none}</p>
+        ) : (
+          <ul className="divide-y divide-[var(--border)]">
+            {filteredLeads.map((lead) => {
+              const demo = lead.details?.demographics;
+              const equipment = lead.details?.equipment;
+              const articles = equipment?.articles ?? [];
+              const wanted = demo?.selectedGroupNames?.length ? demo.selectedGroupNames.join(" + ") : lead.preferredDays;
+              const note = lead.details?.userNotes;
+              const bookmarked = lead.id === bookmarkId;
               return (
-                <button
-                  key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors flex items-center gap-1.5 ${
-                    activeTab === tab
-                      ? "bg-[var(--primary)] text-white shadow-sm"
-                      : "text-[var(--muted)] hover:text-white hover:bg-slate-800"
+                <li
+                  key={lead.id}
+                  id={`lead-row-${lead.id}`}
+                  className={`space-y-3 py-4 xl:flex xl:items-start xl:justify-between xl:gap-6 xl:space-y-0 ${
+                    bookmarked ? "bg-[var(--warning-bg)] px-3" : ""
                   }`}
                 >
-                  <span>{tab}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      activeTab === tab
-                        ? "bg-white/20 text-white"
-                        : "bg-slate-800 text-slate-400"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
+                  <div className="min-w-0 space-y-1 text-xs text-[var(--muted)]">
+                    <p className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openInspector(lead)}
+                        className="text-start text-sm font-semibold text-[var(--foreground)] hover:text-[var(--primary)]"
+                      >
+                        {lead.fullName}
+                      </button>
+                      <Badge size="sm" tone={STATUS_TONE[lead.status]}>
+                        {labels[`st_${lead.status}`]}
+                      </Badge>
+                      {bookmarked && (
+                        <Badge size="sm" tone="warning">
+                          {labels.stoppedHere}
+                        </Badge>
+                      )}
+                      {demo?.memberType === "old" && (
+                        <Badge size="sm" tone="primary">
+                          {labels.oldMember} <bdi>{demo.personalId}</bdi>
+                        </Badge>
+                      )}
+                    </p>
+                    <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {lead.phone ? (
+                        <a href={`tel:${lead.phone}`} className="text-sm font-medium text-[var(--primary)] hover:underline">
+                          <bdi>{lead.phone}</bdi>
+                        </a>
+                      ) : (
+                        <span>{labels.noPhone}</span>
+                      )}
+                      {lead.email && <bdi>{lead.email}</bdi>}
+                      {demo?.city && <span>{demo.city}</span>}
+                      {demo?.age && <span>{fillLabel(labels.years, { n: demo.age })}</span>}
+                      {demo?.channel && <span>{fillLabel(labels.via, { name: demo.channel })}</span>}
+                      <bdi>{new Date(lead.createdAt).toLocaleDateString("fr-DZ")}</bdi>
+                    </p>
+                    <p>
+                      {[
+                        word("cat", lead.category),
+                        LEVELS.has(lead.level) ? word("lv", lead.level) : getSwimLevelLabel(lead.level),
+                        ...(lead.status === "incomplete"
+                          ? [labels.step1]
+                          : [lead.formula, lead.frequency, word("du", lead.duration)]),
+                        demo?.priceDA ? formatDA(demo.priceDA) : null,
+                        demo?.goal,
+                      ]
+                        .filter(Boolean)
+                        .map((text, i) => (
+                          <span key={i}>
+                            {i > 0 && " · "}
+                            <bdi>{text}</bdi>
+                          </span>
+                        ))}
+                    </p>
+                    {wanted && <p className="text-[var(--foreground)]"><bdi>{wanted}</bdi></p>}
+                    {demo?.timePref && demo.timePref !== lead.preferredDays && <p><bdi>{demo.timePref}</bdi></p>}
+                    {equipment?.hasPack && (
+                      <p>
+                        {labels.equipment}
+                        {articles.length > 0 && `: ${articles.map((id) => labels[`art_${id}`]).join(", ")}`}
+                      </p>
+                    )}
+                    {note && <p className="line-clamp-2 italic">{note}</p>}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
+                    {(lead.status === "pending" || lead.status === "incomplete") && (
+                      <Button size="sm" variant="secondary" onClick={() => handleUpdateStatus(lead.id, "called")}>
+                        {labels.markCalled}
+                      </Button>
+                    )}
+                    {lead.phone && (
+                      <a
+                        href={whatsAppUrl(
+                          lead.phone,
+                          lead.status === "incomplete"
+                            ? unfinishedMessage(lead.fullName)
+                            : `Salam ${lead.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${lead.formula}, ${lead.frequency}). ${
+                                equipment?.hasPack
+                                  ? `Nous avons bien note vos articles d'equipement (${articles.map(getArticleShortLabel).join(", ") || "Pack"}). `
+                                  : ""
+                              }Avez-vous des questions sur les disponibilites de creneaux ?`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--success)]/40 bg-[var(--success-bg)] px-3 text-xs font-medium text-[var(--success-text)]"
+                      >
+                        WhatsApp
+                      </a>
+                    )}
+                    {lead.status !== "confirmed" && (demo?.selectedGroupIds?.length ?? 0) > 0 && (
+                      <Button
+                        size="sm"
+                        loading={acceptingLeadId === lead.id}
+                        disabled={Boolean(acceptingLeadId)}
+                        onClick={() => handleQuickAcceptLead(lead)}
+                      >
+                        {labels.accept}
+                      </Button>
+                    )}
+                    {lead.status !== "confirmed" && (
+                      <Button
+                        size="sm"
+                        variant={(demo?.selectedGroupIds?.length ?? 0) > 0 ? "secondary" : "primary"}
+                        onClick={() => openPromote(lead)}
+                      >
+                        {labels.confirm}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" onClick={() => openInspector(lead)}>
+                      {labels.details}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setBookmarkId(bookmarked ? null : lead.id)}>
+                      {bookmarked ? labels.unpin : labels.pin}
+                    </Button>
+                    {lead.status !== "rejected" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-[var(--danger-text)]"
+                        onClick={() => handleUpdateStatus(lead.id, "rejected")}
+                      >
+                        {labels.reject}
+                      </Button>
+                    )}
+                  </div>
+                </li>
               );
             })}
-          </div>
-
-          {/* Equipment Filter Pills */}
-          <div className="flex bg-slate-900/80 p-1 rounded-xl border border-white/10 gap-1">
-            <button
-              onClick={() => setEquipmentFilter("all")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                equipmentFilter === "all"
-                  ? "bg-slate-700 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Tous
-            </button>
-            <button
-              onClick={() => setEquipmentFilter("equipment_only")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors flex items-center gap-1 ${
-                equipmentFilter === "equipment_only"
-                  ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                  : "text-slate-400 hover:text-cyan-300"
-              }`}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="7" cy="12" r="5" />
-                <circle cx="17" cy="12" r="5" />
-                <line x1="12" y1="12" x2="12" y2="12" />
-              </svg>
-              <span>Avec Equipement</span>
-            </button>
-            <button
-              onClick={() => setEquipmentFilter("no_equipment")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                equipmentFilter === "no_equipment"
-                  ? "bg-slate-700 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Sans Equipement
-            </button>
-          </div>
-        </div>
-
-        {/* Search */}
-        <div className="w-full lg:w-80">
-          <Input
-            placeholder="Search by name, phone, city, formula..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-      </div>
-
-      {/* Leads Table */}
-      <Card>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border)] text-[var(--muted)] uppercase tracking-wider">
-                <th className="py-3 px-4">Client & Contact</th>
-                <th className="py-3 px-4">Categorie & Niveau</th>
-                <th className="py-3 px-4">Programme & Creneaux</th>
-                <th className="py-3 px-4">Pack Equipement</th>
-                <th className="py-3 px-4">Statut</th>
-                <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border)]">
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-[var(--muted)]">
-                    Loading wait list data...
-                  </td>
-                </tr>
-              ) : filteredLeads.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-[var(--muted)]">
-                    No leads found matching criteria.
-                  </td>
-                </tr>
-              ) : (
-                filteredLeads.map((lead) => {
-                  const hasEquip = Boolean(lead.details?.equipment.hasPack);
-                  const articles = lead.details?.equipment.articles || [];
-                  const demo = lead.details?.demographics;
-
-                  return (
-                    <tr
-                      key={lead.id}
-                      className="hover:bg-cyan-500/[0.02] transition-colors group cursor-pointer"
-                      onClick={() => openInspector(lead)}
-                    >
-                      {/* Client */}
-                      <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-sm hover:text-cyan-300 transition-colors">
-                            {lead.fullName}
-                          </span>
-                          {demo?.memberType === "old" && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-purple-950/80 text-purple-300 border border-purple-500/30">
-                              Ancien {demo.personalId ? `#${demo.personalId}` : ""}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="text-[11px] text-[var(--muted)] flex flex-wrap items-center gap-2 mt-1">
-                          <a
-                            href={`tel:${lead.phone}`}
-                            className="text-cyan-400 hover:underline font-mono"
-                            title="Call client"
-                          >
-                            {lead.phone}
-                          </a>
-
-                          {demo?.city && (
-                            <span className="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 text-[10px]">
-                              {demo.city}
-                            </span>
-                          )}
-
-                          {demo?.age && (
-                            <span className="text-slate-400 text-[10px]">
-                              {demo.age} ans
-                            </span>
-                          )}
-
-                          {demo?.channel && (
-                            <span className="text-[10px] text-slate-500">
-                              via {demo.channel}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Category & Level */}
-                      <td className="py-3.5 px-4">
-                        <div className="capitalize font-semibold text-slate-200">
-                          {lead.category}
-                        </div>
-                        <div className="text-[11px] text-[var(--muted)] capitalize">
-                          {lead.level}
-                        </div>
-                        {demo?.goal && (
-                          <div className="text-[10px] text-cyan-400/90 truncate max-w-[140px] mt-0.5">
-                            {demo.goal}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Program & Schedule */}
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-200 flex items-center gap-1.5 flex-wrap">
-                          <span>
-                            {lead.status === "incomplete"
-                              ? "Etape 1 seulement"
-                              : `${lead.formula} · ${lead.frequency}`}
-                          </span>
-                          {demo?.priceDA ? (
-                            <span className="px-1.5 py-0.2 rounded bg-cyan-950/80 border border-cyan-500/30 text-cyan-300 font-mono text-[10px]">
-                              {formatDA(demo.priceDA)}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="text-[11px] text-[var(--muted)]">
-                          {lead.duration}
-                        </div>
-                        {demo?.selectedGroupNames && demo.selectedGroupNames.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 mt-1 max-w-[240px]">
-                            {demo.selectedGroupNames.map((gName, idx) => (
-                              <span
-                                key={idx}
-                                className="px-1.5 py-0.5 rounded bg-sky-950/80 border border-sky-500/30 text-sky-300 text-[10px] font-medium"
-                              >
-                                {gName}
-                              </span>
-                            ))}
-                          </div>
-                        ) : lead.preferredDays ? (
-                          <div className="text-[10px] text-slate-400 truncate max-w-[150px] mt-0.5">
-                            {lead.preferredDays}
-                          </div>
-                        ) : null}
-                      </td>
-
-                      {/* Equipment Pack */}
-                      <td className="py-3.5 px-4">
-                        {hasEquip ? (
-                          <div className="space-y-1">
-                            <div className="inline-flex items-center gap-1.5 px-2 py-0.8 rounded-lg bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 font-semibold text-[11px]">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <circle cx="7" cy="12" r="5" />
-                                <circle cx="17" cy="12" r="5" />
-                                <line x1="12" y1="12" x2="12" y2="12" />
-                              </svg>
-                              <span>Pack Equipement</span>
-                            </div>
-
-                            {articles.length > 0 ? (
-                              <div className="flex flex-wrap gap-1">
-                                {articles.map((art) => (
-                                  <span
-                                    key={art}
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
-                                      art === "goggles"
-                                        ? "bg-cyan-900/40 text-cyan-300 border border-cyan-500/20"
-                                        : art === "cap"
-                                        ? "bg-sky-900/40 text-sky-300 border border-sky-500/20"
-                                        : "bg-indigo-900/40 text-indigo-300 border border-indigo-500/20"
-                                    }`}
-                                  >
-                                    {getArticleShortLabel(art)}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="text-[10px] text-slate-400">Pack standard</div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">Aucun</span>
-                        )}
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-4">
-                        {lead.status === "pending" && <Badge tone="warning">Pending</Badge>}
-                        {lead.status === "called" && <Badge tone="info">Called</Badge>}
-                        {lead.status === "confirmed" && <Badge tone="success">Confirmed</Badge>}
-                        {lead.status === "rejected" && <Badge tone="danger">Rejected</Badge>}
-                        {lead.status === "incomplete" && <Badge tone="warning">Incomplete</Badge>}
-                      </td>
-
-                      {/* Date */}
-                      <td className="py-3.5 px-4 text-[var(--muted)] font-mono whitespace-nowrap">
-                        {new Date(lead.createdAt).toLocaleDateString("fr-DZ")}
-                      </td>
-
-                      {/* Actions */}
-                      <td
-                        className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {/* Deep Inspector Button */}
-                        <button
-                          onClick={() => openInspector(lead)}
-                          className="inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-cyan-300 font-semibold text-xs transition-colors gap-1"
-                          title="View Deep Prospect Dossier"
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                            <circle cx="12" cy="12" r="3" />
-                          </svg>
-                          <span>Fiche</span>
-                        </button>
-
-                        {lead.phone && (
-                          <a
-                            href={`https://wa.me/${
-                              lead.phone.replace(/[^0-9]/g, "").startsWith("0")
-                                ? "213" + lead.phone.replace(/[^0-9]/g, "").slice(1)
-                                : lead.phone.replace(/[^0-9]/g, "")
-                            }?text=${encodeURIComponent(
-                              lead.status === "incomplete"
-                                ? unfinishedMessage(lead.fullName)
-                                : `Salam ${lead.fullName}, nous vous contactons concernant votre demande d'inscription AQA Swim (${lead.formula}, ${lead.frequency}). ${
-                                    hasEquip
-                                      ? `Nous avons bien note vos articles d'equipement (${articles.map(getArticleShortLabel).join(", ") || "Pack"}). `
-                                      : ""
-                                  }Avez-vous des questions sur les disponibilites de creneaux ?`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-500/30 text-emerald-300 font-semibold text-xs transition-colors"
-                          >
-                            WhatsApp
-                          </a>
-                        )}
-
-                        {(lead.status === "pending" || lead.status === "incomplete") && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => handleUpdateStatus(lead.id, "called")}
-                          >
-                            Mark Called
-                          </Button>
-                        )}
-
-                        {lead.status !== "confirmed" &&
-                          (demo?.selectedGroupIds?.length ?? 0) > 0 && (
-                            <button
-                              type="button"
-                              disabled={acceptingLeadId === lead.id}
-                              onClick={() => handleQuickAcceptLead(lead)}
-                              className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-[0_0_12px_rgba(16,185,129,0.3)] disabled:opacity-50"
-                              title="Accept and automatically assign chosen groups"
-                            >
-                              {acceptingLeadId === lead.id ? "Assigning..." : "Accept"}
-                            </button>
-                          )}
-
-                        {lead.status !== "confirmed" && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => {
-                              setPromotingLead(lead);
-                              setSelectedGroupId(
-                                demo?.selectedGroupIds?.[0] || ""
-                              );
-                              setCoachMessage("");
-                            }}
-                          >
-                            Confirm & Link
-                          </Button>
-                        )}
-
-                        {lead.status !== "rejected" && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => handleUpdateStatus(lead.id, "rejected")}
-                          >
-                            Reject
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+          </ul>
+        )}
       </Card>
 
       {/* ========================================================================= */}
       {/* AQA DEEP LEAD INSPECTOR DRAWER / SHEET ("Fiche Prospect AQA - Deep View") */}
       {/* ========================================================================= */}
       {selectedLeadForInspection && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end">
-          <div className="w-full max-w-2xl bg-slate-950 border-l border-white/10 h-full overflow-y-auto flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end" role="dialog" aria-modal="true" aria-label={selectedLeadForInspection.fullName}>
+          <div className="w-full max-w-2xl bg-slate-950 border-s border-white/10 h-full overflow-y-auto flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
             <div className="p-5 border-b border-white/10 bg-slate-900/80 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between">
               <div>
@@ -833,15 +767,14 @@ export default function SwimLeadsPage() {
                         : "warning"
                     }
                   >
-                    {selectedLeadForInspection.status.toUpperCase()}
+                    {labels[`st_${selectedLeadForInspection.status}`]}
                   </Badge>
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Fiche Prospect Dossier · Recue le{" "}
-                  {new Date(selectedLeadForInspection.createdAt).toLocaleDateString("fr-DZ")}{" "}
-                  {new Date(selectedLeadForInspection.createdAt).toLocaleTimeString("fr-DZ", {
-                    hour: "2-digit",
-                    minute: "2-digit",
+                  {fillLabel(labels.received, {
+                    date: `${new Date(selectedLeadForInspection.createdAt).toLocaleDateString("fr-DZ")} ${new Date(
+                      selectedLeadForInspection.createdAt
+                    ).toLocaleTimeString("fr-DZ", { hour: "2-digit", minute: "2-digit" })}`,
                   })}
                 </p>
               </div>
@@ -850,7 +783,7 @@ export default function SwimLeadsPage() {
                 <button
                   onClick={closeInspector}
                   className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-                  title="Close Inspector"
+                  aria-label={labels.close}
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <line x1="18" y1="6" x2="6" y2="18" />
@@ -876,7 +809,7 @@ export default function SwimLeadsPage() {
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
                 </svg>
-                <span>Appeler Direct</span>
+                <span>{labels.call}</span>
               </a>
 
               <a
@@ -896,7 +829,7 @@ export default function SwimLeadsPage() {
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
                 </svg>
-                <span>WhatsApp Prospect</span>
+                <span>WhatsApp</span>
               </a>
 
               {(selectedLeadForInspection.status === "pending" ||
@@ -906,7 +839,7 @@ export default function SwimLeadsPage() {
                   variant="secondary"
                   onClick={() => handleUpdateStatus(selectedLeadForInspection.id, "called")}
                 >
-                  Marquer Appele
+                  {labels.markCalled}
                 </Button>
               )}
 
@@ -915,12 +848,10 @@ export default function SwimLeadsPage() {
                   size="sm"
                   variant="primary"
                   onClick={() => {
-                    setPromotingLead(selectedLeadForInspection);
-                    setSelectedGroupId("");
-                    setCoachMessage("");
+                    openPromote(selectedLeadForInspection);
                   }}
                 >
-                  Confirmer & Inscrire
+                  {labels.confirm}
                 </Button>
               )}
             </div>
@@ -942,25 +873,13 @@ export default function SwimLeadsPage() {
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-white tracking-tight">
-                        Pack Equipement & Articles AQA
+                        {labels.equipment}
                       </h3>
                       <p className="text-[11px] text-slate-400">
-                        {editingEquipmentArticles.length > 0
-                          ? `${editingEquipmentArticles.length} article(s) selectionne(s) pour les entrainements`
-                          : "Aucun article selectionne"}
+                        {fillLabel(labels.equipCount, { n: editingEquipmentArticles.length })}
                       </p>
                     </div>
                   </div>
-
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold font-mono border ${
-                      editingEquipmentArticles.length > 0
-                        ? "bg-cyan-950/80 text-cyan-300 border-cyan-500/40"
-                        : "bg-slate-800 text-slate-400 border-white/5"
-                    }`}
-                  >
-                    {editingEquipmentArticles.length > 0 ? "Pack Demande" : "Sans Pack"}
-                  </span>
                 </div>
 
                 {/* Visual Article Cards Grid */}
@@ -968,10 +887,12 @@ export default function SwimLeadsPage() {
                   {EQUIPMENT_ARTICLES.map((article) => {
                     const isSelected = editingEquipmentArticles.includes(article.id);
                     return (
-                      <div
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
                         key={article.id}
                         onClick={() => toggleArticle(article.id)}
-                        className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                        className={`text-start p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
                           isSelected
                             ? "bg-cyan-950/40 border-cyan-500/50 shadow-[0_0_12px_rgba(0,242,255,0.12)]"
                             : "bg-slate-800/40 border-white/5 hover:border-white/20 opacity-70 hover:opacity-100"
@@ -997,17 +918,14 @@ export default function SwimLeadsPage() {
                                   : "bg-slate-800 text-slate-500"
                               }`}
                             >
-                              {isSelected ? "INCLUS" : "NON REQUIS"}
+                              {isSelected ? labels.included : labels.notIncluded}
                             </span>
                           </div>
                           <div className="font-bold text-xs text-white mb-1">
-                            {article.label}
+                            {labels[`art_${article.id}`]}
                           </div>
-                          <p className="text-[10px] text-slate-400 line-clamp-3 leading-relaxed">
-                            {article.description}
-                          </p>
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -1016,25 +934,23 @@ export default function SwimLeadsPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/5">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Taille Specifiee (Maillot / Bonnet)
+                      {labels.size}
                     </label>
                     <input
                       type="text"
                       value={editingEquipmentSize}
                       onChange={(e) => setEditingEquipmentSize(e.target.value)}
-                      placeholder="e.g. Taille L, ou 12-14 ans"
                       className="w-full px-3 py-1.5 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Notes Logistique Equipement
+                      {labels.equipNotes}
                     </label>
                     <input
                       type="text"
                       value={editingEquipmentNotes}
                       onChange={(e) => setEditingEquipmentNotes(e.target.value)}
-                      placeholder="e.g. Verifier stock lunettes noires"
                       className="w-full px-3 py-1.5 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
                     />
                   </div>
@@ -1046,12 +962,12 @@ export default function SwimLeadsPage() {
               {/* ========================================== */}
               <div className="p-4 rounded-2xl bg-slate-900 border border-white/10 space-y-3">
                 <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                  Profil Adherent & Demographie
+                  {labels.contact}
                 </h3>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Telephone</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.phone}</span>
                     <a
                       href={`tel:${selectedLeadForInspection.phone}`}
                       className="font-mono font-bold text-cyan-400 hover:underline"
@@ -1069,41 +985,43 @@ export default function SwimLeadsPage() {
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Ville / Wilaya</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.city}</span>
                     <span className="font-semibold text-white">
-                      {selectedLeadForInspection.details?.demographics.city || "Non specifiee"}
+                      {selectedLeadForInspection.details?.demographics.city || labels.unknown}
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Age</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.age}</span>
                     <span className="font-semibold text-white">
                       {selectedLeadForInspection.details?.demographics.age
-                        ? `${selectedLeadForInspection.details.demographics.age} ans`
-                        : "Non specifie"}
+                        ? fillLabel(labels.years, { n: selectedLeadForInspection.details.demographics.age })
+                        : labels.unknown}
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Canal Acquisition</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.channel}</span>
                     <span className="font-semibold text-white">
-                      {selectedLeadForInspection.details?.demographics.channel || "Direct"}
+                      {selectedLeadForInspection.details?.demographics.channel || labels.unknown}
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Type Adhesion</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.memberType}</span>
                     <span className="font-semibold text-white">
                       {selectedLeadForInspection.details?.demographics.memberType === "old"
-                        ? `Renouvellement (${selectedLeadForInspection.details.demographics.personalId || "Old"})`
-                        : "Nouveau Membre"}
+                        ? fillLabel(labels.renewal, {
+                            id: selectedLeadForInspection.details.demographics.personalId || labels.oldMember,
+                          })
+                        : labels.newMember}
                     </span>
                   </div>
                 </div>
 
                 {selectedLeadForInspection.email && (
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5 text-xs flex items-center justify-between">
-                    <span className="text-slate-400">Email:</span>
+                    <span className="text-slate-400">{labels.email}</span>
                     <a
                       href={`mailto:${selectedLeadForInspection.email}`}
                       className="font-mono text-cyan-400 hover:underline"
@@ -1120,21 +1038,23 @@ export default function SwimLeadsPage() {
               <div className="p-4 rounded-2xl bg-slate-900 border border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                    Programme & Objectifs Sportifs
+                    {labels.program}
                   </h3>
                   <span className="text-xs font-mono font-bold text-cyan-400">
-                    Tarif Estime:{" "}
-                    {selectedLeadForInspection.status === "incomplete"
-                      ? "Non choisi"
-                      : formatDA(
-                          selectedLeadForInspection.details?.demographics.priceDA ??
-                            calculateSwimPrice(
-                              selectedLeadForInspection.category as SwimCategory,
-                              selectedLeadForInspection.formula,
-                              selectedLeadForInspection.duration as SwimDuration,
-                              selectedLeadForInspection.frequency as SwimFrequency
-                            )
-                        )}
+                    {fillLabel(labels.estimate, {
+                      price:
+                        selectedLeadForInspection.status === "incomplete"
+                          ? labels.notChosen
+                          : formatDA(
+                              selectedLeadForInspection.details?.demographics.priceDA ??
+                                calculateSwimPrice(
+                                  selectedLeadForInspection.category as SwimCategory,
+                                  selectedLeadForInspection.formula,
+                                  selectedLeadForInspection.duration as SwimDuration,
+                                  selectedLeadForInspection.frequency as SwimFrequency
+                                )
+                            ),
+                    })}
                   </span>
                 </div>
 
@@ -1143,10 +1063,10 @@ export default function SwimLeadsPage() {
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div>
                         <div className="text-xs font-bold text-emerald-300">
-                          Groupes Choisis par l&apos;Ancien Membre
+                          {labels.chosenGroups}
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          En cliquant sur Accept, ce membre sera automatiquement assigne a ces groupes.
+                          {labels.chosenHint}
                         </div>
                       </div>
                       {selectedLeadForInspection.status !== "confirmed" && (
@@ -1157,8 +1077,8 @@ export default function SwimLeadsPage() {
                           className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-[0_0_15px_rgba(16,185,129,0.3)] disabled:opacity-50"
                         >
                           {acceptingLeadId === selectedLeadForInspection.id
-                            ? "Assigning..."
-                            : "Accept & Assign Groups"}
+                            ? labels.working
+                            : labels.accept}
                         </button>
                       )}
                     </div>
@@ -1179,44 +1099,46 @@ export default function SwimLeadsPage() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Categorie</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.category}</span>
                     <span className="font-bold text-white capitalize">
-                      {selectedLeadForInspection.category}
+                      {word("cat", selectedLeadForInspection.category)}
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Niveau</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.level}</span>
                     <span className="font-bold text-white capitalize">
-                      {selectedLeadForInspection.level}
+                      {LEVELS.has(selectedLeadForInspection.level)
+                        ? word("lv", selectedLeadForInspection.level)
+                        : getSwimLevelLabel(selectedLeadForInspection.level)}
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Formule</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.formula}</span>
                     <span className="font-bold text-white">
                       {selectedLeadForInspection.formula} ({selectedLeadForInspection.frequency})
                     </span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-800/60 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">Duree</span>
+                    <span className="text-[10px] text-slate-400 block mb-0.5">{labels.duration}</span>
                     <span className="font-bold text-white">
-                      {selectedLeadForInspection.duration}
+                      {word("du", selectedLeadForInspection.duration)}
                     </span>
                   </div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-800/40 border border-white/5 space-y-1 text-xs">
-                  <div className="text-[11px] text-slate-400">Objectif Sportif Declared:</div>
+                  <div className="text-[11px] text-slate-400">{labels.goal}</div>
                   <div className="font-semibold text-slate-200">
                     {selectedLeadForInspection.details?.demographics.goal ||
                       selectedLeadForInspection.level ||
-                      "Non renseigne"}
+                      labels.unknown}
                   </div>
                   {selectedLeadForInspection.preferredDays && (
                     <div className="text-[11px] text-slate-400 pt-1 border-t border-white/5">
-                      Creneaux souhaites:{" "}
+                      {labels.wantedTimes}:{" "}
                       <span className="text-white font-medium">
                         {selectedLeadForInspection.preferredDays}
                       </span>
@@ -1231,7 +1153,7 @@ export default function SwimLeadsPage() {
               <div className="p-4 rounded-2xl bg-slate-900 border border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                    Suivi Appel & Remarques Internes
+                    {labels.staffNotes}
                   </h3>
                   <Button
                     size="sm"
@@ -1239,14 +1161,15 @@ export default function SwimLeadsPage() {
                     disabled={savingDetails}
                     onClick={handleSaveLeadDetails}
                   >
-                    {savingDetails ? "Enregistrement..." : "Sauvegarder les modifications"}
+                    {savingDetails ? labels.working : labels.save}
                   </Button>
                 </div>
 
                 <textarea
                   value={editingNotes}
                   onChange={(e) => setEditingNotes(e.target.value)}
-                  placeholder="Notes suite a l'appel telephonique, disponibilites particulieres, confirmation du groupe..."
+                  aria-label={labels.staffNotes}
+                  placeholder={labels.notesHint}
                   rows={3}
                   className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-400"
                 />
@@ -1259,7 +1182,7 @@ export default function SwimLeadsPage() {
                 variant="secondary"
                 onClick={closeInspector}
               >
-                Fermer
+                {labels.close}
               </Button>
 
               <div className="flex items-center gap-2">
@@ -1272,7 +1195,7 @@ export default function SwimLeadsPage() {
                       closeInspector();
                     }}
                   >
-                    Rejeter
+                    {labels.reject}
                   </Button>
                 )}
 
@@ -1280,12 +1203,10 @@ export default function SwimLeadsPage() {
                   <Button
                     variant="primary"
                     onClick={() => {
-                      setPromotingLead(selectedLeadForInspection);
-                      setSelectedGroupId("");
-                      setCoachMessage("");
+                      openPromote(selectedLeadForInspection);
                     }}
                   >
-                    Confirmer & Assigner Groupe
+                    {labels.confirm}
                   </Button>
                 )}
               </div>
@@ -1294,348 +1215,181 @@ export default function SwimLeadsPage() {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* PROMOTE TO SWIM MEMBER MODAL */}
-      {/* ========================================================================= */}
       {promotingLead && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="max-w-lg w-full bg-slate-900 border border-white/10 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-white">
-              Confirm & Promote Swimmer: {promotingLead.fullName}
-            </h3>
-            <p className="text-xs text-slate-400">
-              Assign a training group and configure the official swim pass.
-            </p>
-
-            {promoteSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 text-xs text-center font-bold">
-                {promoteSuccess}
-              </div>
+        <ModalShell
+          title={fillLabel(labels.promoteTitle, { name: promotingLead.fullName })}
+          closeLabel={labels.close}
+          onClose={() => setPromotingLead(null)}
+          busy={submittingPromote || Boolean(promoteSuccess)}
+          footer={
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                className="flex-1"
+                disabled={submittingPromote || Boolean(promoteSuccess)}
+                onClick={() => setPromotingLead(null)}
+              >
+                {labels.cancel}
+              </Button>
+              <Button
+                type="submit"
+                form="promote-lead"
+                className="flex-1"
+                loading={submittingPromote}
+                disabled={Boolean(promoteSuccess)}
+              >
+                {labels.promoteYes}
+              </Button>
+            </div>
+          }
+        >
+          <form id="promote-lead" onSubmit={handlePromoteSubmit} className="space-y-4">
+            {promoteSuccess && <Alert tone="success">{promoteSuccess}</Alert>}
+            {promoteError && <Alert tone="danger">{promoteError}</Alert>}
+            {(existing !== undefined || (asked?.selectedGroupNames?.length ?? 0) > 0) && (
+              <Alert tone="warning">
+                {existing && (
+                  <p>{fillLabel(labels.updatesExisting, { name: existing.fullName, id: existing.swimId })}</p>
+                )}
+                {existing === null && (
+                  <p>{fillLabel(labels.noMatch, { id: askedSwimId || askedMemberId || "" })}</p>
+                )}
+                {asked?.selectedGroupNames && asked.selectedGroupNames.length > 0 && (
+                  <p>{fillLabel(labels.asked, { groups: asked.selectedGroupNames.join(" + ") })}</p>
+                )}
+              </Alert>
             )}
 
-            <form onSubmit={handlePromoteSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Propose Solid Group
-                </label>
-                <select
-                  value={selectedGroupId}
-                  onChange={(e) => setSelectedGroupId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                >
-                  <option value="">No group assigned yet</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.level} - Coach: {g.coachName || "Unassigned"})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <Select
+              label={`${labels.group} (${word("cat", promotingLead.category)})`}
+              value={selectedGroupId}
+              onChange={(e) => setSelectedGroupId(e.target.value)}
+              hint={promoteGroups.length === 0 ? labels.noGroupFound : undefined}
+            >
+              <option value="">{labels.groupLater}</option>
+              {promoteGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {[g.name, g.level, g.coachName, g.schedule].filter(Boolean).join(" · ")}
+                </option>
+              ))}
+            </Select>
+            <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={solidOnly}
+                onChange={(e) => {
+                  setSolidOnly(e.target.checked);
+                  setSelectedGroupId("");
+                }}
+                className="h-4 w-4 accent-cyan-500"
+              />
+              {labels.solidOnly}
+            </label>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Word From Your Coach (Personal Note to Client)
-                </label>
-                <textarea
-                  value={coachMessage}
-                  onChange={(e) => setCoachMessage(e.target.value)}
-                  placeholder="e.g. Bienvenue dans l'equipe! On commence lundi a 18h en bassin..."
-                  rows={3}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-400"
-                />
-              </div>
+            <Textarea label={labels.coachNote} value={coachMessage} onChange={(e) => setCoachMessage(e.target.value)} />
 
-              <div className="p-3.5 rounded-xl bg-slate-800/60 border border-white/5 space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={issueCard}
-                    onChange={(e) => setIssueCard(e.target.checked)}
-                    className="h-4 w-4 accent-cyan-500 rounded"
-                  />
-                  <span className="text-xs font-semibold text-white">
-                    Issue Swim PVC Card (QR Pass) Immediately
-                  </span>
-                </label>
-
-                {issueCard && (
-                  <div className="pt-2">
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Link Existing Printed Card Code (Optional, leave blank to auto-generate)
-                    </label>
-                    <input
-                      type="text"
-                      value={customCardCode}
-                      onChange={(e) => setCustomCardCode(e.target.value)}
-                      placeholder="e.g. SWM-001001"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white font-mono text-xs focus:outline-none focus:border-cyan-400 uppercase"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setPromotingLead(null)}
-                  className="flex-1"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={submittingPromote}
-                  className="flex-1"
-                >
-                  Confirm & Create Member
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={issueCard}
+                onChange={(e) => setIssueCard(e.target.checked)}
+                className="h-4 w-4 accent-cyan-500"
+              />
+              {labels.issueCard}
+            </label>
+            {issueCard && (
+              <Input label={labels.cardCode} value={customCardCode} onChange={(e) => setCustomCardCode(e.target.value)} />
+            )}
+          </form>
+        </ModalShell>
       )}
 
-      {/* ========================================================================= */}
-      {/* MANUAL NEW LEAD MODAL (WITH EQUIPMENT & DEMOGRAPHICS) */}
-      {/* ========================================================================= */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="max-w-xl w-full bg-slate-900 border border-white/10 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[94vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-white">Create New Swim Lead</h3>
-            <p className="text-xs text-slate-400">
-              Enter swimmer contact, category, formulas, and equipment preferences.
-            </p>
+        <ModalShell
+          title={labels.addTitle}
+          closeLabel={labels.close}
+          onClose={() => setShowAddModal(false)}
+          busy={submittingAdd}
+          maxWidth="max-w-xl"
+          footer={
+            <div className="flex gap-2">
+              <Button variant="secondary" className="flex-1" disabled={submittingAdd} onClick={() => setShowAddModal(false)}>
+                {labels.cancel}
+              </Button>
+              <Button type="submit" form="add-lead" className="flex-1" loading={submittingAdd}>
+                {labels.save}
+              </Button>
+            </div>
+          }
+        >
+          <form id="add-lead" onSubmit={handleAddLeadSubmit} className="space-y-4">
+            {addError && <Alert tone="danger">{addError}</Alert>}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label={labels.fullName} required value={newFullName} onChange={(e) => setNewFullName(e.target.value)} />
+              <Input label={labels.phone} type="tel" required value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+              <Input label={labels.whatsapp} type="tel" value={newWhatsapp} onChange={(e) => setNewWhatsapp(e.target.value)} />
+              <Input label={labels.email} type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+              <Input label={labels.city} value={newCity} onChange={(e) => setNewCity(e.target.value)} />
+              <Input label={labels.age} type="number" value={newAge} onChange={(e) => setNewAge(e.target.value)} />
+              <Select label={labels.category} value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
+                {(["homme", "femme", "enfants", "apnea"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {labels[`cat_${value}`]}
+                  </option>
+                ))}
+              </Select>
+              <Select label={labels.level} value={newLevel} onChange={(e) => setNewLevel(e.target.value)}>
+                {(["beginner", "intermediate", "advanced"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {labels[`lv_${value}`]}
+                  </option>
+                ))}
+              </Select>
+              <Select label={labels.formula} value={newFormula} onChange={(e) => setNewFormula(e.target.value)}>
+                <option value="G10">G10</option>
+                <option value="MAX5">MAX5</option>
+                <option value="INDIVID">INDIVID</option>
+                <option value="Decouverte">Découverte</option>
+                <option value="Recommande">Recommandé</option>
+                <option value="Economique">Économique</option>
+              </Select>
+              <Select label={labels.frequency} value={newFrequency} onChange={(e) => setNewFrequency(e.target.value)}>
+                {["1x", "2x", "3x"].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </Select>
+              <Select label={labels.duration} value={newDuration} onChange={(e) => setNewDuration(e.target.value)}>
+                {(["1m", "3m", "6m", "9m"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {labels[`du_${value}`]}
+                  </option>
+                ))}
+              </Select>
+              <Input label={labels.wantedTimes} value={newPreferredDays} onChange={(e) => setNewPreferredDays(e.target.value)} />
+            </div>
 
-            <form onSubmit={handleAddLeadSubmit} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Nom & Prenom *
+            <fieldset className="space-y-2">
+              <legend className="mb-1.5 text-sm font-medium">{labels.equipment}</legend>
+              <div className="flex flex-wrap gap-x-5">
+                {EQUIPMENT_ARTICLES.map((article) => (
+                  <label key={article.id} className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={newArticles.includes(article.id)}
+                      onChange={() => toggleNewArticle(article.id)}
+                      className="h-4 w-4 accent-cyan-500"
+                    />
+                    {labels[`art_${article.id}`]}
                   </label>
-                  <Input
-                    required
-                    value={newFullName}
-                    onChange={(e) => setNewFullName(e.target.value)}
-                    placeholder="e.g. Salim Benali"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Telephone *
-                  </label>
-                  <Input
-                    required
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="0550123456"
-                  />
-                </div>
+                ))}
               </div>
+            </fieldset>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    WhatsApp (Optionnel)
-                  </label>
-                  <Input
-                    value={newWhatsapp}
-                    onChange={(e) => setNewWhatsapp(e.target.value)}
-                    placeholder="0550123456"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Ville / Wilaya
-                  </label>
-                  <Input
-                    value={newCity}
-                    onChange={(e) => setNewCity(e.target.value)}
-                    placeholder="e.g. Alger, Oran"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Age
-                  </label>
-                  <Input
-                    type="number"
-                    value={newAge}
-                    onChange={(e) => setNewAge(e.target.value)}
-                    placeholder="e.g. 25"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Email (Optionnel)
-                </label>
-                <Input
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="client@email.com"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Categorie
-                  </label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="homme">Homme</option>
-                    <option value="femme">Femme</option>
-                    <option value="enfants">Enfants</option>
-                    <option value="apnea">Apnee</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Niveau
-                  </label>
-                  <select
-                    value={newLevel}
-                    onChange={(e) => setNewLevel(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="beginner">Debutante / Apprentissage</option>
-                    <option value="intermediate">Intermediaire / Perfectionnement</option>
-                    <option value="advanced">Avance / Performance</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Frequence
-                  </label>
-                  <select
-                    value={newFrequency}
-                    onChange={(e) => setNewFrequency(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="1x">1x / semaine</option>
-                    <option value="2x">2x / semaine</option>
-                    <option value="3x">3x / semaine</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Formule
-                  </label>
-                  <select
-                    value={newFormula}
-                    onChange={(e) => setNewFormula(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="G10">G10 (Groupe 10)</option>
-                    <option value="MAX5">MAX5 (Max 5)</option>
-                    <option value="INDIVID">INDIVID (Personnel)</option>
-                    <option value="Decouverte">Decouverte (Enfants)</option>
-                    <option value="Recommande">Recommande (Enfants)</option>
-                    <option value="Economique">Economique (Enfants)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Duree
-                  </label>
-                  <select
-                    value={newDuration}
-                    onChange={(e) => setNewDuration(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="1m">1 Mois</option>
-                    <option value="3m">3 Mois</option>
-                    <option value="6m">6 Mois</option>
-                    <option value="9m">9 Mois</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Equipment Articles Choice in Add Form */}
-              <div className="p-3.5 rounded-xl bg-slate-800/60 border border-cyan-500/20 space-y-2">
-                <div className="text-xs font-semibold text-cyan-300">
-                  Pack Equipement AQA (Articles demandes)
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {EQUIPMENT_ARTICLES.map((article) => {
-                    const isSelected = newArticles.includes(article.id);
-                    return (
-                      <label
-                        key={article.id}
-                        className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                          isSelected
-                            ? "bg-cyan-950/60 border-cyan-500/40 text-white"
-                            : "bg-slate-800 border-white/5 text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleNewArticle(article.id)}
-                          className="h-3.5 w-3.5 accent-cyan-500 rounded"
-                        />
-                        <span className="font-semibold">{article.shortLabel}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Disponibilites / Creneaux Souhaites
-                </label>
-                <Input
-                  value={newPreferredDays}
-                  onChange={(e) => setNewPreferredDays(e.target.value)}
-                  placeholder="e.g. Lundi & Mercredi soirs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Notes & Remarques
-                </label>
-                <textarea
-                  value={newNotes}
-                  onChange={(e) => setNewNotes(e.target.value)}
-                  placeholder="Notes de contact..."
-                  rows={2}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/10 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-400"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setShowAddModal(false)}
-                  className="flex-1"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={submittingAdd}
-                  className="flex-1"
-                >
-                  Save Lead
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <Textarea label={labels.notes} rows={2} value={newNotes} onChange={(e) => setNewNotes(e.target.value)} />
+          </form>
+        </ModalShell>
       )}
     </div>
   );

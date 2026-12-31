@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Button, Input } from "@/components/admin/ui";
-import { useTranslations } from "@/lib/i18n";
 import { SwimCallRecord } from "@/lib/swim-calls";
+import {
+  computeSubscriptionEnd,
+  getEffectiveSubscriptionStart,
+  getSuggestedRenewalStart,
+} from "@/lib/swim-subscription";
+import { formulaToLevels, normalizeDurationCode, swimPriceFor } from "@/lib/swim-billing";
 
 interface SwimGroupOption {
   id: string;
@@ -26,16 +31,19 @@ export function ReinscribeModal({
   onClose,
   onSuccess,
 }: ReinscribeModalProps) {
-  const { t } = useTranslations("swimCalls");
+  const isKids = (target.category || "").toLowerCase().trim() === "enfants";
+  const initialFormula = target.proposedFormula || target.formula || (isKids ? "Decouverte" : "G10");
+  const initialDuration = normalizeDurationCode(
+    target.proposedDuration || target.duration,
+    initialFormula
+  );
 
-  const [formula, setFormula] = useState(
-    target.proposedFormula || target.formula || "G10"
+  const [formula, setFormula] = useState(initialFormula);
+  const [duration, setDuration] = useState<"1m" | "3m" | "6m" | "9m">(
+    isKids && initialDuration === "1m" ? "3m" : initialDuration
   );
-  const [duration, setDuration] = useState(
-    target.proposedDuration || target.duration || "3m"
-  );
-  const [startDate, setStartDate] = useState(
-    new Date().toISOString().split("T")[0]
+  const [startDate, setStartDate] = useState(() =>
+    getSuggestedRenewalStart(target.expirationDate).toISOString().slice(0, 10)
   );
   const [groupId, setGroupId] = useState(
     target.proposedGroupId || target.groupId || ""
@@ -46,6 +54,50 @@ export function ReinscribeModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const availableGroups = groups.filter((g) => g.category === target.category);
+
+  const formulaChoices = useMemo(() => {
+    const base = isKids
+      ? [
+          { value: "Decouverte", label: "Decouverte (3m)" },
+          { value: "Recommande", label: "Recommande (6m)" },
+          { value: "Economique", label: "Economique (9m)" },
+        ]
+      : [
+          { value: "G10", label: "G10 Standard" },
+          { value: "MAX5", label: "MAX5 Cohort" },
+          { value: "INDIVID", label: "Individual 1-on-1" },
+        ];
+    if (
+      initialFormula &&
+      !base.some((o) => o.value.toLowerCase() === initialFormula.toLowerCase())
+    ) {
+      return [{ value: initialFormula, label: `${initialFormula} (Current)` }, ...base];
+    }
+    return base;
+  }, [isKids, initialFormula]);
+
+  const previewEndDate = useMemo(() => {
+    if (!startDate) return null;
+    const effStart = getEffectiveSubscriptionStart(new Date(`${startDate}T00:00:00.000Z`));
+    return computeSubscriptionEnd(effStart, duration, undefined, formula);
+  }, [startDate, duration, formula]);
+
+  const previewPriceDA = useMemo(() => {
+    const pickedGroup = availableGroups.find((g) => g.id === groupId);
+    const levelsFromFormula = formulaToLevels(formula);
+    const levels =
+      levelsFromFormula.length > 0
+        ? levelsFromFormula
+        : pickedGroup?.level
+        ? [pickedGroup.level]
+        : ["G10"];
+    return swimPriceFor({
+      category: target.category,
+      levels,
+      duration,
+      formula,
+    });
+  }, [availableGroups, groupId, formula, target.category, duration]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -62,7 +114,7 @@ export function ReinscribeModal({
           duration,
           startDate,
           groupId: groupId || null,
-          priceDA: priceDA ? parseInt(priceDA, 10) : undefined,
+          priceDA: priceDA.trim() !== "" ? parseInt(priceDA, 10) : undefined,
           notes: notes.trim() || undefined,
         }),
       });
@@ -97,7 +149,7 @@ export function ReinscribeModal({
             onClick={onClose}
             className="text-slate-400 hover:text-white text-lg font-bold p-1"
           >
-            ×
+            x
           </button>
         </div>
 
@@ -119,9 +171,11 @@ export function ReinscribeModal({
                 onChange={(e) => setFormula(e.target.value)}
                 className="w-full h-10 px-3 text-xs rounded-xl bg-slate-800 border border-white/10 text-white focus:outline-none focus:border-[var(--primary)]"
               >
-                <option value="G10">G10 Standard</option>
-                <option value="MAX5">MAX5 Cohort</option>
-                <option value="INDIVIDUAL">Individual 1-on-1</option>
+                {formulaChoices.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -132,13 +186,13 @@ export function ReinscribeModal({
               </label>
               <select
                 value={duration}
-                onChange={(e) => setDuration(e.target.value)}
+                onChange={(e) => setDuration(e.target.value as "1m" | "3m" | "6m" | "9m")}
                 className="w-full h-10 px-3 text-xs rounded-xl bg-slate-800 border border-white/10 text-white focus:outline-none focus:border-[var(--primary)]"
               >
-                <option value="1m">1 Month</option>
-                <option value="3m">3 Months (Standard Cycle)</option>
-                <option value="6m">6 Months (Semester)</option>
-                <option value="12m">12 Months (Full Year)</option>
+                {!isKids && <option value="1m">1 Month (Starter)</option>}
+                <option value="3m">3 Months (Silver)</option>
+                <option value="6m">6 Months (Gold)</option>
+                <option value="9m">9 Months (Diamond)</option>
               </select>
             </div>
           </div>
@@ -164,10 +218,23 @@ export function ReinscribeModal({
               </label>
               <Input
                 type="number"
-                placeholder="Leave blank to keep plan default"
+                placeholder={`Official: ${previewPriceDA.toLocaleString("fr-DZ")} DA`}
                 value={priceDA}
                 onChange={(e) => setPriceDA(e.target.value)}
               />
+            </div>
+          </div>
+
+          {/* Live Calculated Period & Official Tariff Preview */}
+          <div className="p-3 rounded-xl bg-cyan-950/35 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <div>
+              <span className="text-slate-400 font-sans">Auto Period (with Ramadan/Eid exclusions): </span>
+              <span className="text-cyan-300 font-bold">
+                {startDate} -&gt; {previewEndDate ? previewEndDate.toISOString().slice(0, 10) : "-"}
+              </span>
+            </div>
+            <div className="text-emerald-300 font-bold">
+              {(priceDA.trim() !== "" ? parseInt(priceDA, 10) || previewPriceDA : previewPriceDA).toLocaleString("fr-DZ")} DA
             </div>
           </div>
 
@@ -181,7 +248,7 @@ export function ReinscribeModal({
               onChange={(e) => setGroupId(e.target.value)}
               className="w-full h-10 px-3 text-xs rounded-xl bg-slate-800 border border-white/10 text-white focus:outline-none focus:border-[var(--primary)]"
             >
-              <option value="">Keep unassigned (allocate later)</option>
+              <option value="">Keep current / unassigned</option>
               {availableGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name} ({g.coachName || "Coach Unassigned"}) - {g.level}

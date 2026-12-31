@@ -3,15 +3,16 @@ import { termPaid } from "@/lib/swim-billing";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { logAdminAction } from "@/lib/audit";
+import { withMemberLock } from "@/lib/swim-member-lock";
 import {
-  computeMemberSubscriptionDates,
   getEffectiveSubscriptionStart,
   getEffectiveSubscriptionEnd,
   computeSubscriptionEnd,
   subscriptionDaysLeft,
   getSubscriptionStatus,
   isSubscriptionExpiringSoon,
-  DEFAULT_EXCLUDED_PERIODS,
+  paymentStatusFor,
 } from "@/lib/swim-subscription";
 import { getMemberPaymentSituation } from "@/lib/swim-groups";
 import { z } from "zod";
@@ -133,30 +134,52 @@ export async function PATCH(request: NextRequest) {
 
     const { memberId, subscriptionStart: rawStart, subscriptionEnd: rawEnd } = parsed.data;
 
-    const member = await prisma.swimMember.findUnique({
-      where: { id: memberId },
-      select: { id: true, duration: true, formula: true },
+    const outcome = await withMemberLock(memberId, async (tx) => {
+      const member = await tx.swimMember.findUnique({
+        where: { id: memberId },
+        include: { payments: true },
+      });
+      if (!member) return null;
+
+      const effectiveStart = getEffectiveSubscriptionStart(new Date(rawStart));
+      const effectiveEnd = rawEnd
+        ? new Date(rawEnd)
+        : computeSubscriptionEnd(effectiveStart, member.duration, undefined, member.formula);
+
+      const nextStatus = paymentStatusFor({
+        ...member,
+        subscriptionStart: effectiveStart,
+        subscriptionEnd: effectiveEnd,
+      });
+
+      const updated = await tx.swimMember.update({
+        where: { id: memberId },
+        data: {
+          subscriptionStart: effectiveStart,
+          subscriptionEnd: effectiveEnd,
+          paymentStatus: nextStatus,
+        },
+        include: {
+          payments: { orderBy: { paidAt: "desc" } },
+          group: { select: { id: true, name: true, coachName: true, schedule: true } },
+        },
+      });
+
+      return { updated, effectiveStart, effectiveEnd };
     });
-    if (!member) {
+
+    if (!outcome) {
       return NextResponse.json({ error: "Member not found" }, { status: 404 });
     }
 
-    const effectiveStart = getEffectiveSubscriptionStart(new Date(rawStart));
-    const effectiveEnd = rawEnd
-      ? new Date(rawEnd)
-      : computeSubscriptionEnd(effectiveStart, member.duration, undefined, member.formula);
+    const { updated, effectiveStart, effectiveEnd } = outcome;
 
-    const updated = await prisma.swimMember.update({
-      where: { id: memberId },
-      data: {
-        subscriptionStart: effectiveStart,
-        subscriptionEnd: effectiveEnd,
-      },
-      include: {
-        payments: { orderBy: { paidAt: "desc" } },
-        group: { select: { id: true, name: true, coachName: true, schedule: true } },
-      },
-    });
+    await logAdminAction(
+      session.user.id,
+      "UPDATE_SWIM_SUBSCRIPTION_DATES",
+      `Swimmer ${updated.swimId}`,
+      `Updated subscription period for ${updated.fullName}: ${effectiveStart.toISOString().slice(0, 10)} -> ${effectiveEnd.toISOString().slice(0, 10)}.`
+    ).catch((e) => logger.error("Audit log failed on subscription date update:", e));
 
     const totalPaid = termPaid(updated.payments, updated.notes);
     const debt = Math.max(0, updated.priceDA - totalPaid);

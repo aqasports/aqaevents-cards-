@@ -9,6 +9,14 @@ import type {
   CashReport,
 } from "./swim-finance-cash";
 import { getMemberPaymentSituation } from "./swim-groups";
+import { parseTermMarkers } from "./swim-billing";
+import {
+  getEffectiveSubscriptionEnd,
+  getEffectiveSubscriptionStart,
+  getSubscriptionStatus,
+  isStarterFormula,
+  subscriptionDaysLeft,
+} from "./swim-subscription";
 import type { PoolBordereau } from "./swim-pool-dispatch";
 
 /** The recorded facts every tab reads. */
@@ -138,13 +146,23 @@ export interface MemberLedgerRow {
   id: string;
   swimId: string;
   fullName: string;
+  formula: string;
+  duration: string | null;
+  isStarter: boolean;
+  tariffDA: number;
+  termPaidDA: number;
   paidDA: number;
   debtDA: number;
   paymentsCount: number;
+  termsCount: number;
+  subscriptionStart: string | null;
+  subscriptionEnd: string | null;
+  daysLeft: number | null;
+  subStatus: "active" | "expiring_soon" | "expired" | null;
   lastPaidAt: string | null;
 }
 
-/** One row per member: what they really paid, and what is still owed under the existing debt rule. */
+/** One row per member: what they really paid, current term balance, and active period. */
 export function buildMemberLedger(members: FinanceMemberInput[]): MemberLedgerRow[] {
   return members
     .map((m) => {
@@ -155,13 +173,33 @@ export function buildMemberLedger(members: FinanceMemberInput[]): MemberLedgerRo
         .filter((d): d is string => !!d && !isNaN(new Date(d).getTime()))
         .sort();
       const sit = getMemberPaymentSituation(m);
+      const isStarter = isStarterFormula(m.duration, m.formula);
+      const hasDates = sit.isAssigned || Boolean(m.subscriptionStart || m.subscriptionEnd || m.dateOfStart);
+      const subStart = hasDates
+        ? getEffectiveSubscriptionStart(m.subscriptionStart ?? m.dateOfStart)
+        : null;
+      const subEnd = hasDates ? getEffectiveSubscriptionEnd(m) : null;
+      const daysLeft = subEnd ? subscriptionDaysLeft(subEnd) : null;
+      const subStatus = subEnd ? getSubscriptionStatus(subEnd) : null;
+      const termsCount = parseTermMarkers(m.notes).length + 1;
+
       return {
         id: m.id,
         swimId: m.swimId,
         fullName: m.fullName,
+        formula: m.formula || "",
+        duration: m.duration ?? null,
+        isStarter,
+        tariffDA: sit.isLinkedToPayment ? sit.effectivePriceDA : 0,
+        termPaidDA: sit.isLinkedToPayment ? sit.totalPaid : 0,
         paidDA,
         debtDA: sit.isLinkedToPayment ? Math.max(0, sit.debt) : 0,
         paymentsCount: payments.length,
+        termsCount,
+        subscriptionStart: subStart ? subStart.toISOString().slice(0, 10) : null,
+        subscriptionEnd: subEnd ? subEnd.toISOString().slice(0, 10) : null,
+        daysLeft,
+        subStatus,
         lastPaidAt: dates.length ? dates[dates.length - 1] : null,
       };
     })

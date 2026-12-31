@@ -5,12 +5,15 @@ import {
   swimPriceFor,
   appendTermMarker,
   currentTerm,
+  parseTermMarkers,
   termPaid,
   keepSystemTags,
 } from "./swim-billing";
 import {
   getStarterBillingCycles,
   getFormulaUpgradeOptions,
+  getMemberTermLedger,
+  getSuggestedRenewalStart,
   upgradeCredit,
   planRenewal,
   paymentStatusFor,
@@ -288,5 +291,225 @@ describe("hand edited notes", () => {
     expect(merged).toContain("[SIDE_POCKET:100]");
     expect(merged).toContain("[TERM:2026-12-01:5:2026-10-01:7]");
     expect(merged).not.toContain("9999");
+  });
+});
+
+describe("high formulas (3m, 6m, 9m): upgrades, term ledger, and enriched monthly shares", () => {
+  it("filters upgrade options strictly above current tier and computes real bundle savings", () => {
+    const silver3m = {
+      category: "homme",
+      formula: "G10 Silver (3m)",
+      duration: "3m",
+      priceDA: 21900,
+      subscriptionStart: day("2026-10-01"),
+      subscriptionEnd: day("2026-12-29"),
+      payments: [{ amount: 21900 }],
+      groups: [{ level: "G10", active: true }],
+    };
+    const from3m = getFormulaUpgradeOptions(silver3m, day("2026-11-10"));
+    expect(from3m.map((o) => o.targetDuration)).toEqual(["6m", "9m"]);
+    expect(from3m[0]).toMatchObject({
+      totalPriceDA: 43500,
+      currentPaidDA: 21900,
+      complementDA: 21600,
+      // 7800 * 6 - 43500 = 3300 (never 21900 * 6 - 43500)
+      savingsDA: 3300,
+    });
+    expect(from3m[1]).toMatchObject({
+      totalPriceDA: 65200,
+      currentPaidDA: 21900,
+      complementDA: 43300,
+      savingsDA: 5000,
+    });
+
+    const gold6m = { ...silver3m, duration: "6m", formula: "G10 Gold (6m)", priceDA: 43500 };
+    expect(getFormulaUpgradeOptions(gold6m, day("2026-11-10")).map((o) => o.targetDuration)).toEqual(["9m"]);
+
+    const diamond9m = { ...silver3m, duration: "9m", formula: "G10 Diamond (9m)", priceDA: 65200 };
+    expect(getFormulaUpgradeOptions(diamond9m, day("2026-11-10"))).toEqual([]);
+
+    const apnea = { ...silver3m, category: "apnea" };
+    expect(getFormulaUpgradeOptions(apnea, day("2026-11-10"))).toEqual([]);
+  });
+
+  it("suggests day-after-end for continuous renewal and today after a break", () => {
+    expect(getSuggestedRenewalStart(day("2026-12-29"), day("2026-12-26")).toISOString().slice(0, 10)).toBe("2026-12-30");
+    expect(getSuggestedRenewalStart(day("2026-12-29"), day("2027-01-05")).toISOString().slice(0, 10)).toBe("2026-12-30");
+    expect(getSuggestedRenewalStart(day("2026-12-29"), day("2027-02-01")).toISOString().slice(0, 10)).toBe("2027-02-01");
+  });
+
+  it("encodes and parses enriched [TERM] markers and builds chronological term ledger", () => {
+    const t1 = day("2026-12-28").getTime();
+    const notes = appendTermMarker("", {
+      start: "2026-12-30",
+      priorDA: 21900,
+      previousStart: "2026-10-01",
+      recordedAt: t1,
+      previousDuration: "3m",
+      previousPriceDA: 21900,
+      previousEnd: "2026-12-29",
+      kind: "renewal",
+    });
+
+    const parsed = parseTermMarkers(notes);
+    expect(parsed[0]).toMatchObject({
+      start: "2026-12-30",
+      priorDA: 21900,
+      previousStart: "2026-10-01",
+      previousDuration: "3m",
+      previousPriceDA: 21900,
+      previousEnd: "2026-12-29",
+      kind: "renewal",
+    });
+
+    const ledger = getMemberTermLedger(
+      {
+        formula: "G10 Gold (6m)",
+        duration: "6m",
+        priceDA: 43500,
+        paymentStatus: "partial",
+        notes,
+        subscriptionStart: day("2026-12-30"),
+        subscriptionEnd: day("2027-08-03"),
+        payments: [
+          { amount: 21900, notes: null },
+          { amount: 15000, notes: "[RENEWAL:6m]" },
+        ],
+      },
+      day("2027-01-10")
+    );
+    expect(ledger.terms).toHaveLength(2);
+    expect(ledger.terms[0]).toMatchObject({
+      index: 1,
+      isCurrent: false,
+      duration: "3m",
+      tariffDA: 21900,
+      paidDA: 21900,
+      debtDA: 0,
+      status: "paid",
+    });
+    expect(ledger.terms[1]).toMatchObject({
+      index: 2,
+      isCurrent: true,
+      kind: "renewal",
+      duration: "6m",
+      tariffDA: 43500,
+      paidDA: 15000,
+      debtDA: 28500,
+      status: "partial",
+    });
+    expect(ledger.lifetimePaidDA).toBe(36900);
+    expect(ledger.priorTermsPaidDA).toBe(21900);
+  });
+
+  it("computes assigned 3m/6m/9m current term debt without leaking prior term payments", () => {
+    const renNotes = appendTermMarker("", {
+      start: "2026-12-30",
+      priorDA: 21900,
+      previousStart: "2026-10-01",
+      recordedAt: day("2026-12-28").getTime(),
+      previousDuration: "3m",
+      previousPriceDA: 21900,
+      previousEnd: "2026-12-29",
+      kind: "renewal",
+    });
+    const sit = getMemberPaymentSituation(
+      {
+        groupId: "g1",
+        duration: "6m",
+        formula: "G10 Gold (6m)",
+        priceDA: 43500,
+        notes: renNotes,
+        paymentStatus: "partial",
+        payments: [{ amount: 21900 }, { amount: 15000, notes: "[RENEWAL:6m]" }],
+      },
+      day("2027-01-10")
+    );
+    expect(sit.totalPaid).toBe(15000);
+    expect(sit.debt).toBe(28500);
+    expect(sit.hasDebt).toBe(true);
+    expect(sit.effectivePaymentStatus).toBe("partial");
+  });
+
+  it("reconstructs exact monthly shares across Starter -> 3m upgrade and 3m -> 6m renewal", () => {
+    const upgNotes = appendTermMarker("", {
+      start: "2026-12-01",
+      priorDA: 15600,
+      previousStart: "2026-10-01",
+      recordedAt: day("2026-12-05").getTime(),
+      previousDuration: "1m",
+      previousPriceDA: 7800,
+      previousEnd: "2026-11-30",
+      kind: "upgrade",
+    });
+    const upgraded = {
+      id: "m-upg",
+      swimId: "SWM-UPG",
+      fullName: "Starter Upgraded",
+      phone: "",
+      category: "homme",
+      level: "new_aqa",
+      formula: "G10 Silver (3m)",
+      duration: "3m",
+      priceDA: 21900,
+      paymentStatus: "paid" as const,
+      groupId: "g1",
+      notes: upgNotes,
+      dateOfStart: "2026-10-01T00:00:00.000Z",
+      subscriptionStart: "2026-12-01T00:00:00.000Z",
+      payments: [
+        { amount: 7800, notes: "[MONTH:2026-10]", paidAt: "2026-10-02T10:00:00.000Z" },
+        { amount: 7800, notes: "[MONTH:2026-11]", paidAt: "2026-11-02T10:00:00.000Z" },
+        { amount: 7800, notes: "[MONTH:2026-12]", paidAt: "2026-12-02T10:00:00.000Z" },
+        { amount: 14100, notes: "[UPGRADE:3m]", paidAt: "2026-12-05T10:00:00.000Z" },
+      ],
+    };
+    const upgShares = memberShares(upgraded, day("2027-02-15")).shares;
+    const totalReceived = upgShares.reduce((sum, s) => sum + s.receivedDA, 0);
+    // Every single dinar accounted for: 7800 + 7800 + 21900 = 37500 DA (zero dropped!)
+    expect(totalReceived).toBe(37500);
+    expect(upgShares.find((s) => s.monthKey === "2026-10")?.receivedDA).toBe(7800);
+    expect(upgShares.find((s) => s.monthKey === "2026-11")?.receivedDA).toBe(7800);
+    expect(upgShares.find((s) => s.monthKey === "2026-12")?.receivedDA).toBe(7300);
+    expect(upgShares.find((s) => s.monthKey === "2027-01")?.receivedDA).toBe(7300);
+    expect(upgShares.find((s) => s.monthKey === "2027-02")?.receivedDA).toBe(7300);
+
+    // Silver 3m (21,900 paid) renewed into Gold 6m (43,500, partial 15,000 paid)
+    const renNotes = appendTermMarker("", {
+      start: "2027-01-01",
+      priorDA: 21900,
+      previousStart: "2026-10-01",
+      recordedAt: day("2026-12-30").getTime(),
+      previousDuration: "3m",
+      previousPriceDA: 21900,
+      previousEnd: "2026-12-29",
+      kind: "renewal",
+    });
+    const renewed = {
+      ...upgraded,
+      formula: "G10 Gold (6m)",
+      duration: "6m",
+      priceDA: 43500,
+      paymentStatus: "partial" as const,
+      notes: renNotes,
+      subscriptionStart: "2027-01-01T00:00:00.000Z",
+      payments: [
+        { amount: 21900, notes: null, paidAt: "2026-10-02T10:00:00.000Z" },
+        { amount: 15000, notes: "[RENEWAL:6m]", paidAt: "2026-12-30T10:00:00.000Z" },
+      ],
+    };
+    const renShares = memberShares(renewed, day("2027-02-15")).shares;
+    expect(renShares.reduce((sum, s) => sum + s.receivedDA, 0)).toBe(36900);
+    expect(renShares.reduce((sum, s) => sum + s.waitingDA, 0)).toBe(28500);
+    expect(renShares.find((s) => s.monthKey === "2026-10")).toEqual({
+      monthKey: "2026-10",
+      receivedDA: 7300,
+      waitingDA: 0,
+    });
+    expect(renShares.find((s) => s.monthKey === "2027-01")).toEqual({
+      monthKey: "2027-01",
+      receivedDA: 2500,
+      waitingDA: 4750,
+    });
   });
 });

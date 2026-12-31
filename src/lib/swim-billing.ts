@@ -32,16 +32,36 @@ export function paidMonthKey(notes?: string | null): string | null {
 
 // ─── Term markers ─────────────────────────────────────────────────────────────
 
+export type TermTransitionKind = "upgrade" | "renewal";
+
 export interface TermMarker {
   start: string;
   priorDA: number;
   previousStart: string;
   recordedAt: number;
+  previousDuration?: string;
+  previousPriceDA?: number;
+  previousEnd?: string;
+  kind?: TermTransitionKind;
 }
 
-const TERM_RE = /\[TERM:(\d{4}-\d{2}-\d{2}):(\d+):(\d{4}-\d{2}-\d{2}):(\d+)\]/g;
+const TERM_RE =
+  /\[TERM:(\d{4}-\d{2}-\d{2}):(\d+):(\d{4}-\d{2}-\d{2}):(\d+)(?::(1m|3m|6m|9m):(\d+):(\d{4}-\d{2}-\d{2}):(upgrade|renewal))?\]/g;
 
-const encodeTerm = (t: TermMarker) => `[TERM:${t.start}:${t.priorDA}:${t.previousStart}:${t.recordedAt}]`;
+const encodeTerm = (t: TermMarker) => {
+  const base = `${t.start}:${t.priorDA}:${t.previousStart}:${t.recordedAt}`;
+  if (
+    t.previousDuration &&
+    /^(?:1m|3m|6m|9m)$/.test(t.previousDuration) &&
+    t.previousPriceDA !== undefined &&
+    t.previousEnd &&
+    /^\d{4}-\d{2}-\d{2}$/.test(t.previousEnd) &&
+    t.kind
+  ) {
+    return `[TERM:${base}:${t.previousDuration}:${Math.max(0, Math.round(t.previousPriceDA))}:${t.previousEnd}:${t.kind}]`;
+  }
+  return `[TERM:${base}]`;
+};
 
 export function parseTermMarkers(notes?: string | null): TermMarker[] {
   return [...(notes || "").matchAll(TERM_RE)].map((m) => ({
@@ -49,7 +69,31 @@ export function parseTermMarkers(notes?: string | null): TermMarker[] {
     priorDA: Number(m[2]),
     previousStart: m[3]!,
     recordedAt: Number(m[4]),
+    ...(m[5] && m[6] && m[7] && m[8]
+      ? {
+          previousDuration: m[5],
+          previousPriceDA: Number(m[6]),
+          previousEnd: m[7],
+          kind: m[8] as TermTransitionKind,
+        }
+      : {}),
   }));
+}
+
+/** Resolves nominal months (1, 3, 6, 9) from duration code or formula name. */
+export function resolveDurationMonths(duration?: string | null, formula?: string | null): 1 | 3 | 6 | 9 {
+  const d = (duration || "").toLowerCase().trim();
+  const f = (formula || "").toLowerCase().trim();
+  if (d === "1m" || d.includes("starter") || f.includes("starter")) return 1;
+  if (d === "9m" || f.includes("diamond") || f.includes("diamant") || f.includes("econom")) return 9;
+  if (d === "6m" || f.includes("gold") || f.includes("recommand")) return 6;
+  if (d === "3m" || f.includes("silver") || f.includes("decouvert") || f.includes("découvert")) return 3;
+  return 3;
+}
+
+/** Resolves canonical duration code ("1m" | "3m" | "6m" | "9m"). */
+export function normalizeDurationCode(duration?: string | null, formula?: string | null): "1m" | "3m" | "6m" | "9m" {
+  return `${resolveDurationMonths(duration, formula)}m` as "1m" | "3m" | "6m" | "9m";
 }
 
 export function currentTerm(notes?: string | null): TermMarker | null {

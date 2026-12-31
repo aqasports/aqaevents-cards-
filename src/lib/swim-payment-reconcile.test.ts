@@ -243,4 +243,102 @@ describe("swim-payment-reconcile", () => {
     expect(reverted.paymentStatus).toBe("paid");
     expect(reverted.subscriptionEnd?.toISOString().split("T")[0]).toBe("2026-11-30");
   });
+
+  it("reverts a 3m -> 6m upgrade back to Silver (3m) rather than Starter (1m)", () => {
+    const upgTs = new Date("2026-11-15T10:00:00.000Z").getTime();
+    const goldMember = {
+      category: "homme",
+      duration: "6m",
+      formula: "G10 Gold (6m)",
+      priceDA: 43500,
+      paymentStatus: "paid",
+      notes: `[TERM:2026-10-01:0:2026-10-01:${upgTs}:3m:21900:2026-12-29:upgrade]`,
+      dateOfStart: "2026-10-01T00:00:00.000Z",
+      subscriptionStart: "2026-10-01T00:00:00.000Z",
+      subscriptionEnd: "2027-05-01T00:00:00.000Z",
+    };
+    const silverPayment = {
+      id: "pay_silver",
+      amount: 21900,
+      method: "cash",
+      notes: null,
+      paidAt: "2026-10-02T10:00:00.000Z",
+      createdAt: "2026-10-02T10:00:00.000Z",
+    };
+    const goldUpgradePayment = {
+      id: "pay_gold_upg",
+      amount: 21600,
+      method: "cash",
+      notes: "[UPGRADE:6m] Complement Gold",
+      paidAt: new Date(upgTs).toISOString(),
+      createdAt: new Date(upgTs).toISOString(),
+    };
+
+    const reverted = reconcileMemberAfterPaymentChange({
+      member: goldMember,
+      assignedGroupLevels: ["G10"],
+      oldPayment: goldUpgradePayment,
+      updatedPayment: null,
+      otherPayments: [silverPayment],
+      revertUpgrade: true,
+    });
+
+    expect(reverted.upgradeReverted).toBe(true);
+    expect(reverted.duration).toBe("3m");
+    expect(reverted.formula).toBe("G10 Silver (3m)");
+    expect(reverted.priceDA).toBe(21900);
+    expect(reverted.paymentStatus).toBe("paid");
+    expect(reverted.subscriptionStart?.toISOString().split("T")[0]).toBe("2026-10-01");
+    expect(reverted.subscriptionEnd?.toISOString().split("T")[0]).toBe("2026-12-29");
+    expect(reverted.notes).toBeNull();
+  });
+
+  it("rolls back a [RENEWAL:6m] payment to the previous Silver (3m) term", () => {
+    const renTs = new Date("2026-12-28T10:00:00.000Z").getTime();
+    const renewedMember = {
+      category: "homme",
+      duration: "6m",
+      formula: "G10 Gold (6m)",
+      priceDA: 43500,
+      paymentStatus: "paid",
+      notes: `[TERM:2026-12-30:21900:2026-10-01:${renTs}:3m:21900:2026-12-29:renewal]`,
+      dateOfStart: "2026-10-01T00:00:00.000Z",
+      subscriptionStart: "2026-12-30T00:00:00.000Z",
+      subscriptionEnd: "2027-08-03T00:00:00.000Z",
+    };
+    const oldPayment = {
+      id: "pay_old",
+      amount: 21900,
+      method: "cash",
+      notes: null,
+      paidAt: "2026-10-02T10:00:00.000Z",
+      createdAt: "2026-10-02T10:00:00.000Z",
+    };
+    const renewalPayment = {
+      id: "pay_ren",
+      amount: 43500,
+      method: "cash",
+      notes: "[RENEWAL:6m] Resubscription",
+      paidAt: new Date(renTs).toISOString(),
+      createdAt: new Date(renTs).toISOString(),
+    };
+
+    const rolledBack = reconcileMemberAfterPaymentChange({
+      member: renewedMember,
+      assignedGroupLevels: ["G10"],
+      oldPayment: renewalPayment,
+      updatedPayment: null,
+      otherPayments: [oldPayment],
+      revertUpgrade: true,
+    });
+
+    expect(rolledBack.renewalReverted).toBe(true);
+    expect(rolledBack.duration).toBe("3m");
+    expect(rolledBack.formula).toBe("G10 Silver (3m)");
+    expect(rolledBack.priceDA).toBe(21900);
+    expect(rolledBack.paymentStatus).toBe("paid");
+    expect(rolledBack.subscriptionStart?.toISOString().split("T")[0]).toBe("2026-10-01");
+    expect(rolledBack.subscriptionEnd?.toISOString().split("T")[0]).toBe("2026-12-29");
+    expect(rolledBack.notes).toBeNull();
+  });
 });

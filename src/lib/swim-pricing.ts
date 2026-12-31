@@ -263,12 +263,16 @@ export function calculateSwimPrice(
   const normFreq = (parsedFreq === 2 || parsedFreq === 3 ? parsedFreq : 1) as FrequencyCode;
   const normType = (groupType || "G10").trim();
 
-  // Kids category
+  // Kids category: explicit duration (3m/6m/9m) wins over legacy formula label
   if (normCat === "enfants") {
-    if (normDur === "9m" || normType.toLowerCase().includes("econom")) {
+    const rawDur = (duration || "").toLowerCase().trim();
+    if (rawDur === "9m") return KIDS_PRICES.economique;
+    if (rawDur === "6m") return KIDS_PRICES.recommande;
+    if (rawDur === "3m") return KIDS_PRICES.decouverte;
+    if (normType.toLowerCase().includes("econom")) {
       return KIDS_PRICES.economique;
     }
-    if (normDur === "6m" || normType.toLowerCase().includes("recommand")) {
+    if (normType.toLowerCase().includes("recommand")) {
       return KIDS_PRICES.recommande;
     }
     return KIDS_PRICES.decouverte;
@@ -333,6 +337,37 @@ export function calculateSwimPrice(
   }
 
   return 21900;
+}
+
+/**
+ * Formats a canonical formula label for a category, active group levels, and target duration.
+ */
+export function formatFormulaForDuration(params: {
+  category?: string | null;
+  levels?: string[] | null;
+  duration?: string | null;
+  currentFormula?: string | null;
+}): string {
+  const normCat = (params.category || "homme").toLowerCase().trim();
+  const normDur = (params.duration || "3m").toLowerCase().trim();
+
+  if (normCat === "enfants") {
+    if (normDur === "9m") return "Economique (9m)";
+    if (normDur === "6m") return "Recommande (6m)";
+    if (normDur === "1m") return "Starter (1m)";
+    return "Decouverte (3m)";
+  }
+
+  if (normCat === "apnea" || normCat === "apnee") {
+    return (params.currentFormula || "Apnea").trim();
+  }
+
+  const levels = params.levels && params.levels.length > 0 ? params.levels : ["G10"];
+  const base = resolveMultiGroupFormula(levels).formula;
+  if (normDur === "3m") return `${base} Silver (3m)`;
+  if (normDur === "6m") return `${base} Gold (6m)`;
+  if (normDur === "9m") return `${base} Diamond (9m)`;
+  return base;
 }
 
 // ─── Card Tier Resolution ─────────────────────────────────────────────────────

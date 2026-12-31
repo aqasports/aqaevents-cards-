@@ -334,6 +334,7 @@ export async function DELETE(
         deletedPayment: existing,
         member: updatedMember,
         upgradeReverted: reconciled.upgradeReverted,
+        renewalReverted: reconciled.renewalReverted,
       };
     };
 
@@ -346,8 +347,10 @@ export async function DELETE(
       return NextResponse.json({ error: "Payment record not found" }, { status: 404 });
     }
 
-    const revertNote = result.upgradeReverted
-      ? " Formula upgrade reverted to Starter (1m)."
+    const revertNote = result.renewalReverted
+      ? " Subscription renewal reverted to previous term."
+      : result.upgradeReverted
+      ? " Formula upgrade reverted to previous plan."
       : "";
 
     await logAdminAction(
@@ -361,6 +364,7 @@ export async function DELETE(
       success: true,
       member: result.member,
       upgradeReverted: result.upgradeReverted,
+      renewalReverted: result.renewalReverted,
     });
   } catch (err: unknown) {
     logger.error("DELETE swim payment error:", err);

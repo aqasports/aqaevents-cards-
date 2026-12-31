@@ -1,13 +1,17 @@
-import { resolveMultiGroupFormula } from "./swim-pricing";
+import { formatFormulaForDuration, KIDS_PRICES } from "./swim-pricing";
 import {
   appendTermMarker,
   currentTerm,
   formulaToLevels,
+  normalizeDurationCode,
   paidMonthKey,
+  parseTermMarkers,
+  resolveDurationMonths,
   swimPriceFor,
   tariffCredit,
   termPaid,
   totalCredit,
+  type TermTransitionKind,
 } from "./swim-billing";
 
 /**
@@ -706,10 +710,16 @@ export function planRenewal(
     }
   }
 
-  // Money already paid for a month inside the new term stays with the new term.
-  const priorDA = payments
-    .filter((p) => (paidMonthKey(p.notes) ?? "") < newKey)
-    .reduce((sum, p) => sum + tariffCredit(p), 0);
+  // For Starter renewals, advance money tagged for a month inside the new term stays with it.
+  // For multi-month (3m/6m/9m) renewals, all recorded credits prior to renewal belong to prior terms.
+  const priorDA = monthly
+    ? payments
+        .filter((p) => (paidMonthKey(p.notes) ?? "") < newKey)
+        .reduce((sum, p) => sum + tariffCredit(p), 0)
+    : totalCredit(payments);
+
+  const oldEnd = getEffectiveSubscriptionEnd(member);
+  const oldDuration = normalizeDurationCode(member.duration, member.formula);
 
   return {
     notes: appendTermMarker(member.notes, {
@@ -717,8 +727,183 @@ export function planRenewal(
       priorDA,
       previousStart: isoDay(oldStart),
       recordedAt: referenceDate.getTime(),
+      previousDuration: oldDuration,
+      previousPriceDA: price,
+      previousEnd: isoDay(oldEnd),
+      kind: "renewal",
     }),
     subscriptionStart: newStart,
+  };
+}
+
+/**
+ * Suggests the best start date when renewing a subscription:
+ * - Active or recently expired (<= 14 days ago): day immediately after the current end date (continuous).
+ * - Expired > 14 days ago (member took a break): today, clamped to SUBSCRIPTION_FLOOR.
+ */
+export function getSuggestedRenewalStart(
+  currentEnd: Date | string | null | undefined,
+  referenceDate: Date = new Date()
+): Date {
+  const today = getEffectiveSubscriptionStart(referenceDate);
+  if (!currentEnd) return today;
+  const parsed = typeof currentEnd === "string" ? new Date(currentEnd) : currentEnd;
+  if (isNaN(parsed.getTime())) return today;
+  const endUTC = toUTCMidnight(parsed);
+  const diffDays = Math.round((today.getTime() - endUTC.getTime()) / (24 * 60 * 60 * 1000));
+  if (diffDays <= 14) {
+    return getEffectiveSubscriptionStart(addDays(endUTC, 1));
+  }
+  return today;
+}
+
+export interface SubscriptionTermEntry {
+  index: number;
+  isCurrent: boolean;
+  kind: "initial" | TermTransitionKind;
+  duration: "1m" | "3m" | "6m" | "9m" | null;
+  start: Date;
+  end: Date;
+  tariffDA: number | null;
+  paidDA: number;
+  debtDA: number;
+  status: EffectivePaymentStatus;
+  recordedAt: number | null;
+  upgradedFromDuration?: string | null;
+}
+
+export interface MemberTermLedger {
+  terms: SubscriptionTermEntry[];
+  currentTerm: SubscriptionTermEntry;
+  lifetimePaidDA: number;
+  priorTermsPaidDA: number;
+  currentTermPaidDA: number;
+  currentTermDebtDA: number;
+  daysLeft: number;
+  subStatus: "active" | "expiring_soon" | "expired";
+  suggestedRenewalStart: Date;
+}
+
+/**
+ * Builds the complete chronological subscription term ledger for a swimmer
+ * (especially 3m Silver, 6m Gold, 9m Diamond and upgraded/renewed members).
+ */
+export function getMemberTermLedger(
+  member: BillingMember,
+  referenceDate: Date = new Date(),
+  periods: ExcludedPeriod[] = DEFAULT_EXCLUDED_PERIODS
+): MemberTermLedger {
+  const payments = member.payments ?? [];
+  const markers = parseTermMarkers(member.notes);
+  const currentStart = getEffectiveSubscriptionStart(member.subscriptionStart ?? member.dateOfStart);
+  const currentEnd = getEffectiveSubscriptionEnd(member, periods);
+  const currentDur = normalizeDurationCode(member.duration, member.formula);
+  const currentPrice = Math.max(0, member.priceDA ?? 0);
+  const lifetimePaidDA = totalCredit(payments);
+  const priorTermsPaidDA = markers.at(-1)?.priorDA ?? 0;
+  const currentTermPaidDA = termPaid(payments, member.notes);
+  const currentTermDebtDA = Math.max(0, currentPrice - currentTermPaidDA);
+
+  const terms: SubscriptionTermEntry[] = [];
+  let prevPrior = 0;
+  let lastUpgradedFrom: string | null = null;
+
+  for (let i = 0; i < markers.length; i++) {
+    const m = markers[i]!;
+    const paidInClosed = Math.max(0, m.priorDA - prevPrior);
+    const isInPlaceUpgrade =
+      m.kind === "upgrade" && m.start === m.previousStart && paidInClosed === 0;
+
+    if (isInPlaceUpgrade) {
+      lastUpgradedFrom = m.previousDuration ?? null;
+      prevPrior = m.priorDA;
+      continue;
+    }
+
+    const histStart = getEffectiveSubscriptionStart(m.previousStart);
+    const histDuration = (m.previousDuration as "1m" | "3m" | "6m" | "9m" | undefined) ?? null;
+    const histEnd = m.previousEnd
+      ? toUTCMidnight(new Date(`${m.previousEnd}T00:00:00.000Z`))
+      : addDays(toUTCMidnight(new Date(`${m.start}T00:00:00.000Z`)), -1);
+    const histTariff = m.previousPriceDA !== undefined ? m.previousPriceDA : null;
+    const histDebt = histTariff !== null ? Math.max(0, histTariff - paidInClosed) : 0;
+    const histStatus: EffectivePaymentStatus =
+      histTariff !== null && histTariff > 0
+        ? histDebt === 0 && paidInClosed >= histTariff
+          ? "paid"
+          : paidInClosed > 0
+          ? "partial"
+          : "unpaid"
+        : paidInClosed > 0
+        ? "paid"
+        : "unpaid";
+
+    terms.push({
+      index: terms.length + 1,
+      isCurrent: false,
+      kind: terms.length === 0 ? "initial" : (markers[i - 1]?.kind ?? "renewal"),
+      duration: histDuration,
+      start: histStart,
+      end: histEnd >= histStart ? histEnd : histStart,
+      tariffDA: histTariff,
+      paidDA: paidInClosed,
+      debtDA: histDebt,
+      status: histStatus,
+      recordedAt: i > 0 ? markers[i - 1]!.recordedAt : null,
+      upgradedFromDuration: lastUpgradedFrom,
+    });
+    lastUpgradedFrom = null;
+    prevPrior = m.priorDA;
+  }
+
+  const lastMarker = markers.at(-1) ?? null;
+  const currentStatus: EffectivePaymentStatus =
+    currentPrice > 0
+      ? currentTermDebtDA === 0 &&
+        (currentTermPaidDA >= currentPrice || (member.paymentStatus || "").toLowerCase() === "paid")
+        ? "paid"
+        : currentTermPaidDA > 0 || (member.paymentStatus || "").toLowerCase() === "partial"
+        ? "partial"
+        : "unpaid"
+      : (member.paymentStatus || "").toLowerCase() === "paid"
+      ? "paid"
+      : (member.paymentStatus || "").toLowerCase() === "partial"
+      ? "partial"
+      : "unpaid";
+
+  const currentEntry: SubscriptionTermEntry = {
+    index: terms.length + 1,
+    isCurrent: true,
+    kind: lastMarker ? (lastMarker.kind ?? "renewal") : "initial",
+    duration: currentDur,
+    start: currentStart,
+    end: currentEnd,
+    tariffDA: currentPrice,
+    paidDA: currentTermPaidDA,
+    debtDA: currentTermDebtDA,
+    status: currentStatus,
+    recordedAt: lastMarker?.recordedAt ?? null,
+    upgradedFromDuration: lastUpgradedFrom,
+  };
+  terms.push(currentEntry);
+
+  const daysLeft = Math.ceil(
+    (toUTCMidnight(currentEnd).getTime() - toUTCMidnight(referenceDate).getTime()) /
+      (24 * 60 * 60 * 1000)
+  );
+  const subStatus: "active" | "expiring_soon" | "expired" =
+    daysLeft < 0 ? "expired" : daysLeft <= 14 ? "expiring_soon" : "active";
+
+  return {
+    terms,
+    currentTerm: currentEntry,
+    lifetimePaidDA,
+    priorTermsPaidDA,
+    currentTermPaidDA,
+    currentTermDebtDA,
+    daysLeft,
+    subStatus,
+    suggestedRenewalStart: getSuggestedRenewalStart(currentEnd, referenceDate),
   };
 }
 
@@ -747,11 +932,13 @@ export interface FormulaUpgradeTier {
   complementDA: number;
   nominalMonths: number;
   savingsDA: number;
+  newEndDate: Date;
 }
 
 /**
- * Calculates dynamic formula upgrade options from Starter (1m) to higher tiers
- * (Silver 3m, Gold 6m, Diamond 9m), deducting what was already paid in the current cycle.
+ * Calculates dynamic formula upgrade options strictly longer than the member's
+ * current duration (1m -> 3m/6m/9m, 3m -> 6m/9m, 6m -> 9m, 9m -> []),
+ * deducting what was already paid in the current cycle/term.
  */
 export function getFormulaUpgradeOptions(
   member: BillingMember & {
@@ -760,45 +947,62 @@ export function getFormulaUpgradeOptions(
   },
   referenceDate: Date = new Date()
 ): FormulaUpgradeTier[] {
-  const cat = member.category || "homme";
+  const cat = (member.category || "homme").toLowerCase().trim();
+  if (cat === "apnea" || cat === "apnee") return [];
+
+  const currentMonths = resolveDurationMonths(member.duration, member.formula);
   const levels = upgradeLevels(member);
-  const formulaName = resolveMultiGroupFormula(levels).formula;
-  const currentPriceDA = member.priceDA && member.priceDA > 0 ? member.priceDA : 0;
-  const currentPaidDA = upgradeCredit(member, referenceDate).credit;
+  const plan = upgradeCredit(member, referenceDate);
+  const currentPaidDA = plan.credit;
+
+  // Baseline monthly reference price to compute genuine bundle savings regardless of current tier
+  const monthlyBaseDA =
+    cat === "enfants"
+      ? KIDS_PRICES.decouverte / 3
+      : swimPriceFor({ category: cat, levels, duration: "1m", formula: member.formula });
 
   const tiers: Array<{
     targetTier: "silver" | "gold" | "diamond";
     targetDuration: "3m" | "6m" | "9m";
     months: number;
-    suffix: string;
   }> = [
-    { targetTier: "silver", targetDuration: "3m", months: 3, suffix: "Silver (3m)" },
-    { targetTier: "gold", targetDuration: "6m", months: 6, suffix: "Gold (6m)" },
-    { targetTier: "diamond", targetDuration: "9m", months: 9, suffix: "Diamond (9m)" },
+    { targetTier: "silver", targetDuration: "3m", months: 3 },
+    { targetTier: "gold", targetDuration: "6m", months: 6 },
+    { targetTier: "diamond", targetDuration: "9m", months: 9 },
   ];
 
-  return tiers.map(({ targetTier, targetDuration, months, suffix }) => {
-    const totalPriceDA = swimPriceFor({
-      category: cat,
-      levels,
-      duration: targetDuration,
-      formula: member.formula,
-    });
-    const complementDA = Math.max(0, totalPriceDA - currentPaidDA);
-    const unbundledTotal = currentPriceDA * months;
-    const savingsDA = Math.max(0, unbundledTotal - totalPriceDA);
+  return tiers
+    .filter(({ months }) => months > currentMonths)
+    .map(({ targetTier, targetDuration, months }) => {
+      const targetFormula = formatFormulaForDuration({
+        category: cat,
+        levels,
+        duration: targetDuration,
+        currentFormula: member.formula,
+      });
+      const totalPriceDA = swimPriceFor({
+        category: cat,
+        levels,
+        duration: targetDuration,
+        formula: targetFormula,
+      });
+      const complementDA = Math.max(0, totalPriceDA - currentPaidDA);
+      const unbundledTotal = Math.round(monthlyBaseDA * months);
+      const savingsDA = Math.max(0, unbundledTotal - totalPriceDA);
+      const newEndDate = computeSubscriptionEnd(plan.start, targetDuration, undefined, targetFormula);
 
-    return {
-      targetTier,
-      targetDuration,
-      targetFormula: `${formulaName} ${suffix}`,
-      totalPriceDA,
-      currentPaidDA,
-      complementDA,
-      nominalMonths: months,
-      savingsDA,
-    };
-  });
+      return {
+        targetTier,
+        targetDuration,
+        targetFormula,
+        totalPriceDA,
+        currentPaidDA,
+        complementDA,
+        nominalMonths: months,
+        savingsDA,
+        newEndDate,
+      };
+    });
 }
 
 // ─── Starter Billing Cycles Engine ───────────────────────────────────────────
