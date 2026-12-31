@@ -28,6 +28,13 @@ export const AQA_BADGE_ASSETS: Record<string, ImageSourcePropType> = {
   "elephant.png": require("../../assets/images/badges/elephant.png"),
   "Crocodile.png": require("../../assets/images/badges/Crocodile.png"),
   "crocodile.png": require("../../assets/images/badges/Crocodile.png"),
+  // Paliers have their own emblems: the badges are trophies only.
+  "stage_basics.png": require("../../assets/images/badges/stage_basics.png"),
+  "stage_crawl.png": require("../../assets/images/badges/stage_crawl.png"),
+  "stage_backstroke.png": require("../../assets/images/badges/stage_backstroke.png"),
+  "stage_breaststroke.png": require("../../assets/images/badges/stage_breaststroke.png"),
+  "stage_butterfly.png": require("../../assets/images/badges/stage_butterfly.png"),
+  "stage_elite.png": require("../../assets/images/badges/stage_elite.png"),
 };
 
 export interface AqaBadgeDefinition {
@@ -191,7 +198,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 1,
     key: "basics",
-    asset: "elephant.png",
+    asset: "stage_basics.png",
     labelFr: "1. Basics",
     labelEn: "1. Basics",
     labelAr: "1. الأساسيات",
@@ -199,7 +206,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 2,
     key: "crawl",
-    asset: "crawler.png",
+    asset: "stage_crawl.png",
     labelFr: "2. Crawl",
     labelEn: "2. Front Crawl",
     labelAr: "2. السباحة الحرة",
@@ -207,7 +214,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 3,
     key: "backstroke",
-    asset: "leaf.png",
+    asset: "stage_backstroke.png",
     labelFr: "3. Dos",
     labelEn: "3. Backstroke",
     labelAr: "3. سباحة الظهر",
@@ -215,7 +222,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 4,
     key: "breaststroke",
-    asset: "brasseur.png",
+    asset: "stage_breaststroke.png",
     labelFr: "4. Brasse",
     labelEn: "4. Breaststroke",
     labelAr: "4. سباحة الصدر",
@@ -223,7 +230,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 5,
     key: "butterfly",
-    asset: "butterfly.png",
+    asset: "stage_butterfly.png",
     labelFr: "5. Papillon",
     labelEn: "5. Butterfly",
     labelAr: "5. الفراشة",
@@ -231,7 +238,7 @@ export const AQA_PEDAGOGICAL_STAGES: AqaStageDefinition[] = [
   {
     order: 6,
     key: "elite",
-    asset: "requin.png",
+    asset: "stage_elite.png",
     labelFr: "6. Elite",
     labelEn: "6. Elite",
     labelAr: "6. النخبة",
@@ -258,7 +265,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     labelFr: "1 - Basics (Immersion & Flottaison)",
     labelEn: "1 - Basics (Immersion & Float)",
     labelAr: "1 - الأساسيات (الغمر والطفو)",
-    asset: "elephant.png",
+    asset: "stage_basics.png",
   },
   {
     key: "crawl",
@@ -268,7 +275,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     labelFr: "2 - Crawl (Nage Libre)",
     labelEn: "2 - Crawl (Freestyle)",
     labelAr: "2 - السباحة الحرة (Crawl)",
-    asset: "crawler.png",
+    asset: "stage_crawl.png",
   },
   {
     key: "backstroke",
@@ -278,7 +285,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     labelFr: "3 - Backstroke (Dos Crawle)",
     labelEn: "3 - Backstroke",
     labelAr: "3 - سباحة الظهر (Backstroke)",
-    asset: "leaf.png",
+    asset: "stage_backstroke.png",
   },
   {
     key: "breaststroke",
@@ -288,7 +295,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     labelFr: "4 - Breaststroke (Brasse)",
     labelEn: "4 - Breaststroke (Brasse)",
     labelAr: "4 - سباحة الصدر (Brasse)",
-    asset: "brasseur.png",
+    asset: "stage_breaststroke.png",
   },
   {
     key: "butterfly",
@@ -298,7 +305,7 @@ export const AQA_STROKE_BARS: AqaStrokeBarDefinition[] = [
     labelFr: "5 - Butterfly (Papillon)",
     labelEn: "5 - Butterfly",
     labelAr: "5 - سباحة الفراشة (Butterfly)",
-    asset: "butterfly.png",
+    asset: "stage_butterfly.png",
   },
 ];
 

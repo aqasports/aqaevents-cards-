@@ -35,7 +35,7 @@ import type {
   StrokeBarKey,
   StrokeBars,
 } from "../../src/contract";
-import { formatDay, formatTimeRange } from "../../src/i18n/format";
+import { formatChatStamp, formatDay, formatTimeRange } from "../../src/i18n/format";
 import { ask, tell, toast } from "../../src/social";
 import { useCoachStore } from "../../src/state/CoachStore";
 import { AqaTokens, aqaColors as C } from "../../src/theme/tokens";
@@ -50,6 +50,7 @@ import {
 const T = AqaTokens;
 // The camera reports the same card many times per second; ignore repeats inside this window.
 const QR_REPEAT_IGNORE_MS = 2500;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface SwimmerSessionState {
   memberId: string;
@@ -93,7 +94,11 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [isViewOnly, setIsViewOnly] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  // The server refuses attendance before half of the session: nothing can be marked until then.
+  const [opensAt, setOpensAt] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const isViewOnly = readOnly || locked;
   const [sessionMeta, setSessionMeta] = useState<{
     groupName: string;
     sessionDate: string;
@@ -144,6 +149,15 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
   const [summary, setSummary] = useState("");
 
   useEffect(() => {
+    if (!locked || !opensAt) return;
+    const wait = new Date(opensAt).getTime() - Date.now();
+    // Longer waits overflow the timer, and nobody keeps this screen open for a day.
+    if (wait > DAY_MS) return;
+    const timer = setTimeout(() => setLocked(false), wait);
+    return () => clearTimeout(timer);
+  }, [locked, opensAt]);
+
+  useEffect(() => {
     if (!id) return;
     (async () => {
       try {
@@ -161,7 +175,10 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
           endTime: String(sessObj.endTime || "19:00"),
           pool: String(sessObj.pool || sessObj.location || "Piscine AQA"),
         });
-        setIsViewOnly(Boolean(detail.isViewOnly));
+        setReadOnly(Boolean(detail.isViewOnly));
+        const opens = typeof sessObj.attendanceOpensAt === "string" ? sessObj.attendanceOpensAt : null;
+        setOpensAt(opens);
+        setLocked(opens !== null && Date.now() < new Date(opens).getTime());
 
         const rawClub = Array.isArray(detail.clubSwimmers)
           ? (detail.clubSwimmers as Array<Record<string, unknown>>)
@@ -567,15 +584,19 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
           ) : undefined
         }
       />
-      <AqaSegmented
-        labels={[t("quick_logger.step1"), t("quick_logger.step2"), t("quick_logger.step3")]}
-        value={activeStep}
-        onChange={setActiveStep}
-      />
-      {isViewOnly ? <AqaNotice icon="eye-outline" tone="warning" text={t("common.view_only")} /> : null}
+      {locked && opensAt ? (
+        <AqaNotice icon="time-outline" tone="warning" text={t("attendance.opens_at", { time: `\u2066${formatChatStamp(opensAt)}\u2069` })} />
+      ) : (
+        <AqaSegmented
+          labels={[t("quick_logger.step1"), t("quick_logger.step2"), t("quick_logger.step3")]}
+          value={activeStep}
+          onChange={setActiveStep}
+        />
+      )}
+      {readOnly ? <AqaNotice icon="eye-outline" tone="warning" text={t("common.view_only")} /> : null}
 
       {/* Outside the list, so the counts stay in view while marking. */}
-      {activeStep === 0 ? (
+      {activeStep === 0 && !locked ? (
         <AqaStats
           items={[
             { value: presentRows.length, label: t("attendance.present_plural"), color: C.success },
@@ -665,7 +686,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
               const isUnknownGuest = row.memberId.startsWith("guest-");
               const identity = (
                 <>
-                  <Txt v="name" color={isPresent ? C.text : C.textMuted}>
+                  <Txt v="name" color={isPresent || locked ? C.text : C.textMuted}>
                     {row.name}
                   </Txt>
                   <View style={styles.tags}>
@@ -697,6 +718,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
                       {identity}
                     </Pressable>
                   )}
+                  {locked ? null : (
                   <View style={[styles.marks, isViewOnly && { opacity: 0.5 }]} accessibilityRole="radiogroup" accessibilityLabel={row.name}>
                     {(["present", "absent"] as const).map((option) => {
                       const selected = row.status === option;
@@ -724,6 +746,7 @@ export default function SessionAttendanceAndQuickLoggerScreen() {
                       );
                     })}
                   </View>
+                  )}
                 </AqaRow>
               );
             })}

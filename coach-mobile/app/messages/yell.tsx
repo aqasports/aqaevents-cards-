@@ -14,6 +14,7 @@ import {
   AqaSection,
   Txt,
 } from "../../src/components/AqaUi";
+import { YellBlast } from "../../src/components/YellBlast";
 import { YELL_MAX, YELL_PER_DAY, type Yell, type YellAudience } from "../../src/contract/feed-contract";
 import { formatChatStamp } from "../../src/i18n/format";
 import { ask, toast } from "../../src/social";
@@ -31,6 +32,7 @@ export default function YellScreen() {
   const [sending, setSending] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shouted, setShouted] = useState<Yell | null>(null);
 
   useEffect(() => {
     // The list from the last refresh stays when there is no network.
@@ -68,7 +70,7 @@ export default function YellScreen() {
       setYells((yells) => [yell, ...yells.filter((y) => y.id !== yell.id)], Math.max(0, left - 1));
       setBody("");
       setAttempted(false);
-      toast(t("yell.sent"));
+      setShouted(yell);
     } catch (err) {
       setError(failure(err, t("yell.error")));
     } finally {
@@ -153,6 +155,14 @@ export default function YellScreen() {
           style={styles.flex}
         />
       </AqaBottomBar>
+      {shouted ? (
+        <YellBlast
+          key={shouted.id}
+          body={shouted.body}
+          audience={t(`yell.to_${shouted.audience}`)}
+          onDone={() => setShouted(null)}
+        />
+      ) : null}
     </AqaScreen>
   );
 }

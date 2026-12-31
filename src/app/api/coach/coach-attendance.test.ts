@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { AQA_SUIVI_BADGES } from "@/lib/swim-skills";
 
@@ -7,7 +7,7 @@ const { db } = vi.hoisted(() => ({
     swimSession: { findUnique: vi.fn(), update: vi.fn() },
     swimMember: { findMany: vi.fn() },
     swimTechReview: { findMany: vi.fn(), create: vi.fn() },
-    swimAttendance: { findMany: vi.fn(), createMany: vi.fn(), update: vi.fn() },
+    swimAttendance: { findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), upsert: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -16,13 +16,17 @@ vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/coach-auth", () => ({
   requireCoachSession: vi.fn().mockResolvedValue({ coach: { id: "c1", name: "Sam" }, role: "head_coach" }),
 }));
-vi.mock("@/lib/coach-rbac", () => ({ canEditAttendance: vi.fn().mockResolvedValue({ allowed: true }) }));
+vi.mock("@/lib/coach-rbac", () => ({
+  canEditAttendance: vi.fn().mockResolvedValue({ allowed: true }),
+  canManageTechReview: vi.fn(),
+}));
 vi.mock("@/lib/audit", () => ({ logAdminAction: vi.fn() }));
 vi.mock("@/lib/swim-honors", () => ({ submitSwimmerHonorNomination: vi.fn().mockResolvedValue({ allowed: true }) }));
 
 vi.mock("@/lib/member-push", () => ({ scheduleMemberProgressPush: vi.fn() }));
 
 import { PUT } from "./sessions/[id]/attendance/route";
+import { POST as SYNC } from "./sync/route";
 import { submitSwimmerHonorNomination } from "@/lib/swim-honors";
 import { scheduleMemberProgressPush } from "@/lib/member-push";
 
@@ -139,5 +143,49 @@ describe("PUT coach attendance", () => {
       quickEvolutions: [{ memberId: "m1", bars: { basics: 0, crawl: 0, backstroke: 0, breaststroke: 0, butterfly: 0 } }],
     });
     expect(db.swimTechReview.create).not.toHaveBeenCalled();
+  });
+});
+
+// The session of these tests starts at 10:00 in Algeria (09:00 UTC) and is worth 1 hour.
+describe("attendance before half of the session", () => {
+  const at = (iso: string) => vi.useFakeTimers({ toFake: ["Date"], now: new Date(iso) });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const sync = async () => {
+    const attendance = { sessionId: "s1", memberId: "m1", status: "present", clientMutationId: "x1" };
+    const batch = { id: "b1", type: "ATTENDANCE_BATCH", payload: { sessionId: "s1", records: [{ memberId: "m1", status: "present" }] } };
+    const res = await SYNC(
+      new NextRequest("http://localhost/api/coach/sync", {
+        method: "POST",
+        body: JSON.stringify({ attendances: [attendance], mutations: [batch] }),
+      })
+    );
+    return (await res.json()).attendances.map((a: { success: boolean }) => a.success);
+  };
+
+  it("refuses every coach, the head coach included, and says when it opens", async () => {
+    at("2026-01-01T09:29:59Z");
+    const res = await save({ records: [{ memberId: "m1", status: "present" }] });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      code: "SESSION_NOT_READY_FOR_EVALUATION",
+      unlocksAt: "2026-01-01T09:30:00.000Z",
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("accepts from half time", async () => {
+    at("2026-01-01T09:30:00Z");
+    expect((await save({ records: [{ memberId: "m1", status: "present" }] })).status).toBe(200);
+  });
+
+  it("holds for both offline formats", async () => {
+    at("2026-01-01T09:29:59Z");
+    expect(await sync()).toEqual([false, false]);
+    expect(db.swimAttendance.upsert).not.toHaveBeenCalled();
+    at("2026-01-01T09:30:00Z");
+    expect(await sync()).toEqual([true, true]);
   });
 });

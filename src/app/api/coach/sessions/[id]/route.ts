@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCoachSession } from "@/lib/coach-auth";
 import { canEditAttendance, canViewSession } from "@/lib/coach-rbac";
 import { getGroupRoster } from "@/lib/swim-roster";
-import { computeEndTime, extractGroupScheduleMeta } from "@/lib/swim-sessions";
+import { attendanceOpensAt, computeEndTime, extractGroupScheduleMeta } from "@/lib/swim-sessions";
 import {
   aggregateSwimmerCumulativeBilan,
   computeSwimmerSuiviProgression,
@@ -302,6 +302,7 @@ export async function GET(
           sessionDate: session.sessionDate.toISOString().split("T")[0],
           startTime: session.startTime,
           endTime,
+          attendanceOpensAt: attendanceOpensAt(session).toISOString(),
           pool,
           location: pool,
           status: session.status,

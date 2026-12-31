@@ -16,6 +16,7 @@ import {
   submitSwimmerHonorNomination,
 } from "@/lib/swim-honors";
 import { logger } from "@/lib/logger";
+import { attendanceOpensAt } from "@/lib/swim-sessions";
 import { scheduleMemberProgressPush } from "@/lib/member-push";
 import { strokeBarsInputSchema } from "@/lib/coach-contract";
 
@@ -123,29 +124,17 @@ export async function PUT(
       );
     }
 
-    // Never accept evaluating future sessions or sessions before at least 1 hour after session start time
-    if (role !== "head_coach") {
-      const sessionDateStr = session.sessionDate.toISOString().split("T")[0];
-      const [startH, startM] = session.startTime.split(":").map(Number);
-      // startTime is Algeria local time (UTC+1, no daylight saving). Build the instant explicitly
-      // so the result does not depend on the server time zone (Netlify runs in UTC).
-      const hh = String(startH || 0).padStart(2, "0");
-      const mm = String(startM || 0).padStart(2, "0");
-      const sessionStart = new Date(`${sessionDateStr}T${hh}:${mm}:00+01:00`);
-      const oneHourAfterStart = new Date(sessionStart.getTime() + 60 * 60 * 1000);
-      const now = new Date();
-
-      if (now < oneHourAfterStart) {
-        return NextResponse.json(
-          {
-            error:
-              "L'evaluation de la seance n'est autorisee qu'au moins 1 heure apres le debut de la seance.",
-            code: "SESSION_NOT_READY_FOR_EVALUATION",
-            unlocksAt: oneHourAfterStart.toISOString(),
-          },
-          { status: 400, headers: corsHeaders }
-        );
-      }
+    // Every coach, the head coach included. The evaluation is part of the same save.
+    const opensAt = attendanceOpensAt(session);
+    if (new Date() < opensAt) {
+      return NextResponse.json(
+        {
+          error: "L'appel s'ouvre à la moitié de la séance.",
+          code: "SESSION_NOT_READY_FOR_EVALUATION",
+          unlocksAt: opensAt.toISOString(),
+        },
+        { status: 400, headers: corsHeaders }
+      );
     }
 
     const body = await req.json();

@@ -281,6 +281,8 @@ describe("AQA Coach API Endpoints", () => {
       (prisma.swimSession as any).findUnique = vi.fn().mockResolvedValue({
         id: "sess_1",
         groupId: "grp_1",
+        sessionDate: new Date("2026-01-01"),
+        startTime: "10:00",
         plannedCoachId: "coach_1",
         actualCoachId: "coach_1",
       });

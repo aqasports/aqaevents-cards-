@@ -49,6 +49,18 @@ export function computeEndTime(startTime: string | null | undefined, durationMin
   return `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
 }
 
+// Every session is worth 60 minutes (see computeEndTime).
+const HALF_SESSION_MS = 30 * 60 * 1000;
+// Session times are Algeria local time: UTC+1 all year, whatever the server's own time zone.
+const ALGERIA_OFFSET_MS = 60 * 60 * 1000;
+
+/** Coaches may take attendance once half of the session has passed. */
+export function attendanceOpensAt(session: { sessionDate: Date; startTime: string }): Date {
+  const [h, m] = session.startTime.split(":").map(Number);
+  const start = toMidnightUTC(session.sessionDate).getTime() + ((h || 0) * 60 + (m || 0)) * 60 * 1000 - ALGERIA_OFFSET_MS;
+  return new Date(start + HALF_SESSION_MS);
+}
+
 /**
  * Extracts structured schedule metadata from a group's raw schedule string.
  * Example input: "Samedi 18:30 + Mercredi 18:30 • Azal"

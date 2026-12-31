@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCoachSession } from "@/lib/coach-auth";
 import { canEditAttendance, canManageTechReview } from "@/lib/coach-rbac";
 import { logger } from "@/lib/logger";
+import { attendanceOpensAt } from "@/lib/swim-sessions";
 
 export const dynamic = "force-dynamic";
 
@@ -166,6 +167,15 @@ export async function POST(req: NextRequest) {
             id: item.clientMutationId,
             success: false,
             error: authCheck.reason,
+          });
+          continue;
+        }
+
+        if (new Date() < attendanceOpensAt(session)) {
+          attendanceResults.push({
+            id: item.clientMutationId,
+            success: false,
+            error: "L'appel s'ouvre à la moitié de la séance.",
           });
           continue;
         }
