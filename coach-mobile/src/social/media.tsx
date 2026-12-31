@@ -187,8 +187,9 @@ export function Album({
   };
 
   // Always left to right, so the first photo is the first page in Arabic too.
+  // A sideways list grows to fill free height: this height keeps the words and buttons under the photo.
   return (
-    <View style={styles.album}>
+    <View style={[styles.album, { width, height }]}>
       <FlatList
         data={media}
         keyExtractor={(m) => m.id}

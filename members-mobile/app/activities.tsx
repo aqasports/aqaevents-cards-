@@ -12,6 +12,7 @@ import { SwimmerPicker } from "../src/components/SwimmerScreen";
 import { MemberApiError, memberApiClient, resolveMediaUrl } from "../src/api/client";
 import { AQA_IMAGES } from "../src/assets/badges";
 import type { MemberActivity, MemberSwimmerSummary } from "../src/contract";
+import { ask as askFirst } from "../src/social";
 import { useMemberStore } from "../src/state/MemberStore";
 import { AqaTokens, aqaColors } from "../src/theme/tokens";
 
@@ -38,6 +39,12 @@ function ActivityCard({
     setSending(true);
     setError(null);
     try {
+      const yes = await askFirst({
+        title: t("common.send_question"),
+        body: `${activity.name}\n${swimmer.fullName}`,
+        confirm: t("chat.send"),
+      });
+      if (!yes) return;
       await memberApiClient.sendActivityInterest(activity.id, swimmer.id);
       onSent(activity.id, swimmer.id);
     } catch (err) {

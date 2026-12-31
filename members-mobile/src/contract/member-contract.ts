@@ -217,12 +217,129 @@ export const memberCardSchema = z.object({
   /** "unassigned" | "starter" | "silver" | "gold" | "diamond" | "emerald" */
   tier: z.string(),
   validUntil: z.string().nullable(),
-  /** "paid" | "partial" | "unpaid", or null when no payment is expected. Never an amount. */
+  /** "paid" | "partial" | "unpaid", or null when no payment is expected. The amounts are in `money`. */
   paymentStatus: z.string().nullable(),
   /** Null when the swimmer has no active card. */
   qrDataUrl: z.string().nullable(),
 });
 export type MemberCard = z.infer<typeof memberCardSchema>;
+
+// ---------------------------------------------------------------------------
+// Money: paid, left to pay, and requests to staff (never an instant change)
+// ---------------------------------------------------------------------------
+
+/** Dinars, whole. paidDA + leftDA is totalDA. */
+export const memberMoneySchema = z.object({
+  totalDA: z.number(),
+  paidDA: z.number(),
+  leftDA: z.number(),
+  /** False when only a month that has not started is unpaid: from the 25th the ERP already claims the next one. */
+  startedDue: z.boolean(),
+  /** Monthly swimmers: first and last month the total covers, "2027-01". Null for a whole plan or pack. */
+  months: z.object({ from: z.string(), to: z.string() }).nullable(),
+  /** Every payment ever recorded, also for earlier plans. */
+  allPaidDA: z.number(),
+  payments: z.array(z.object({ id: z.string(), amountDA: z.number(), method: z.string(), date: z.string() })),
+});
+export type MemberMoney = z.infer<typeof memberMoneySchema>;
+
+export const MEMBER_PAYMENT_METHODS = ["baridi_mob", "cash"] as const;
+export type MemberPaymentMethod = (typeof MEMBER_PAYMENT_METHODS)[number];
+export const MEMBER_UPGRADE_DURATIONS = ["3m", "6m", "9m"] as const;
+export type MemberUpgradeDuration = (typeof MEMBER_UPGRADE_DURATIONS)[number];
+
+export const memberRequestSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["payment", "upgrade"]),
+  method: z.string().nullable(),
+  amountDA: z.number(),
+  targetDuration: z.string().nullable(),
+  status: z.enum(["pending", "approved", "rejected", "cancelled"]),
+  note: z.string().nullable(),
+  decisionNote: z.string().nullable(),
+  createdAt: z.string(),
+  decidedAt: z.string().nullable(),
+});
+export type MemberRequest = z.infer<typeof memberRequestSchema>;
+
+const requestNote = z.string().trim().max(500).optional();
+/** The price of an upgrade is never read from the phone: the server works it out. */
+export const memberRequestCreateSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("payment"),
+    method: z.enum(MEMBER_PAYMENT_METHODS),
+    amountDA: z.number().int().positive(),
+    note: requestNote,
+  }),
+  z.object({
+    kind: z.literal("upgrade"),
+    duration: z.enum(MEMBER_UPGRADE_DURATIONS),
+    method: z.enum(MEMBER_PAYMENT_METHODS),
+    note: requestNote,
+  }),
+]);
+export type MemberRequestCreate = z.infer<typeof memberRequestCreateSchema>;
+export const memberRequestResponseSchema = z.object({ request: memberRequestSchema });
+
+export const memberUpgradeSchema = z.object({
+  /** Length of the current plan; null when no longer plan can be proposed. */
+  currentMonths: z.number().nullable(),
+  /** Months to settle first, "2026-12". */
+  settleFirst: z.array(z.string()),
+  options: z.array(
+    z.object({
+      duration: z.enum(MEMBER_UPGRADE_DURATIONS),
+      tier: z.string(),
+      months: z.number(),
+      totalDA: z.number(),
+      paidDA: z.number(),
+      leftDA: z.number(),
+      /** Against paying the same months one by one. */
+      savingDA: z.number(),
+    })
+  ),
+});
+export type MemberUpgrade = z.infer<typeof memberUpgradeSchema>;
+
+/** The rest of the client page, loaded when the pay, plan or progress screen opens. */
+export const memberDetailsResponseSchema = z.object({
+  /** The club's BaridiMob account number, or null when staff has not saved one. */
+  rip: z.string().nullable(),
+  /** Digits only, for wa.me links. */
+  whatsapp: z.string(),
+  upgrade: memberUpgradeSchema,
+  requests: z.array(memberRequestSchema),
+  /** First names, by group. Empty for new swimmers, as on the client page. */
+  teammates: z.array(z.object({ groupId: z.string(), groupName: z.string(), names: z.array(z.string()) })),
+  freediving: z
+    .object({
+      sessionsTotal: z.number(),
+      sessionsAttended: z.number(),
+      sessionsRemaining: z.number(),
+      hasFins: z.boolean(),
+      staticSeconds: nullableNumber,
+      staticGoalSeconds: z.number(),
+      staticGoalPercent: z.number(),
+      dynamicMeters: nullableNumber,
+    })
+    .nullable(),
+  /** The newest physical check staff published for a child. */
+  physical: z
+    .object({
+      date: z.string(),
+      score: z.number(),
+      heightCm: nullableNumber,
+      weightKg: nullableNumber,
+      /** Since the first check, or null with a single one. */
+      grownCm: nullableNumber,
+      balanceSec: nullableNumber,
+      coreSec: nullableNumber,
+      advice: z.string().nullable(),
+      nextCheckupDate: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type MemberDetails = z.infer<typeof memberDetailsResponseSchema>;
 
 export const memberProgressResponseSchema = z.object({
   swimmer: z.object({
@@ -291,6 +408,11 @@ export const memberProgressResponseSchema = z.object({
   /** The next few sessions, soonest first: the phone shows the first one that has not ended. */
   upcoming: z.array(memberSessionSchema).optional(),
   card: memberCardSchema.optional(),
+  /** Null: no payment expected, or no price recorded in the ERP. */
+  money: memberMoneySchema.nullable().optional(),
+  subscription: z.object({ start: z.string(), end: z.string() }).nullable().optional(),
+  /** Payment and plan requests staff has not answered yet. */
+  pendingRequests: z.array(memberRequestSchema).optional(),
 });
 export type MemberProgressResponse = z.infer<typeof memberProgressResponseSchema>;
 
@@ -448,6 +570,8 @@ export const MEMBER_API_ERROR_CODES = [
   "NOT_FOUND",
   "REQUEST_PENDING",
   "GROUP_NOT_AVAILABLE",
+  "NOTHING_DUE",
+  "SETTLE_FIRST",
   "NOTHING_TO_ANSWER",
   "THREAD_LOCKED",
   "INVALID_PHONE",

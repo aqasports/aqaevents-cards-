@@ -15,6 +15,7 @@ import {
   Barlow_600SemiBold,
   Barlow_700Bold,
 } from "@expo-google-fonts/barlow";
+import { HitEffect } from "../src/components/HitEffect";
 import { readPushData } from "../src/notifications/push";
 import { DialogHost } from "../src/social";
 import { MemberStoreProvider, useMemberStore } from "../src/state/MemberStore";
@@ -36,7 +37,8 @@ function PushBridge() {
     const sub = Notifications.addNotificationReceivedListener((notification) => {
       const data = readPushData(notification);
       if (data.type === "progress" && data.swimmerId) onProgressPush(data.swimmerId);
-      if (data.type === "group_request" && data.swimmerId) onGroupPush(data.swimmerId);
+      // Both answers change what the swimmer has: groups, plan or payments.
+      if ((data.type === "group_request" || data.type === "member_request") && data.swimmerId) onGroupPush(data.swimmerId);
       if (data.type === "news" || data.type === "yell") onNewsPush();
       if (data.type === "chat" && data.threadId) onChatPush(data.threadId);
     });
@@ -54,6 +56,13 @@ function PushBridge() {
     }
     if (data.type === "group_request" && data.swimmerId) {
       void openSwimmerFromPush(data.swimmerId).then(() => router.push("/groups"));
+    }
+    if (data.type === "member_request" && data.swimmerId) {
+      const swimmerId = data.swimmerId;
+      void openSwimmerFromPush(swimmerId).then(() => {
+        onGroupPush(swimmerId);
+        router.push("/payment");
+      });
     }
     if (data.type === "session_reminder" && data.swimmerId) {
       void openSwimmerFromPush(data.swimmerId).then(() => router.navigate("/"));
@@ -73,7 +82,7 @@ function PushBridge() {
       onChatPush(data.threadId);
       router.push(`/chat/${data.threadId}`);
     }
-  }, [signedIn, lastResponse, openSwimmerFromPush, onNewsPush, onChatPush, router]);
+  }, [signedIn, lastResponse, openSwimmerFromPush, onGroupPush, onNewsPush, onChatPush, router]);
 
   return null;
 }
@@ -109,7 +118,15 @@ function RootGate({ fontsReady }: { fontsReady: boolean }) {
       <PushBridge />
       {/* A stack, not a Slot: a Slot destroyed the screen underneath, so coming back from a post
           started the feed again from the top. */}
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: AqaTokens.colors.background } }} />
+      <HitEffect>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            animation: isRtl ? "slide_from_left" : "slide_from_right",
+            contentStyle: { backgroundColor: AqaTokens.colors.background },
+          }}
+        />
+      </HitEffect>
       <DialogHost />
     </View>
   );

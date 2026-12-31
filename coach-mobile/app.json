@@ -20,6 +20,7 @@
     },
     "android": {
       "package": "com.aqasports.aqa_coaches",
+      "googleServicesFile": "./google-services.json",
       "versionCode": 8,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"

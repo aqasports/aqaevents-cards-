@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from "react-native";
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text } from "react-native";
 import { useRouter } from "expo-router";
 import {
   AqaAmbientBackground,
@@ -44,7 +44,7 @@ export default function AddSwimmerScreen() {
       <AqaScreenHeader title={t("add_swimmer.title")} />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <AqaDoubleBezelCard padding={22}>
@@ -60,7 +60,6 @@ export default function AddSwimmerScreen() {
               textContentType="oneTimeCode"
               returnKeyType="go"
               onSubmitEditing={() => void handleSubmit()}
-              placeholder="ABCD-EFGH"
               maxLength={9}
               invalid={Boolean(errorMessage)}
               style={styles.field}

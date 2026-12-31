@@ -2,7 +2,7 @@
   "expo": {
     "name": "AQA Members",
     "slug": "aqa-swim-members",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "scheme": "aqaswim",
     "userInterfaceStyle": "dark",
@@ -13,9 +13,11 @@
     },
     "android": {
       "package": "com.aqasports.aqa_members",
-      "versionCode": 1,
+      "googleServicesFile": "./google-services.json",
+      "versionCode": 2,
       "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW"
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.ACTIVITY_RECOGNITION"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon-foreground.png",

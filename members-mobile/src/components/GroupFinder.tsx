@@ -8,7 +8,9 @@ import {
   type MemberGroupsResponse,
   type MemberWeekDay,
 } from "../contract";
+import { ask as askFirst } from "../social";
 import { useMemberStore } from "../state/MemberStore";
+import { slotOrder } from "../state/sessions";
 import { aqaColors } from "../theme/tokens";
 
 /** Groups, open places and requests of one swimmer (null: nothing to load). Kept in memory only. */
@@ -66,12 +68,19 @@ export function useGroups(swimmerId: string | null) {
     [errorText, load]
   );
 
+  /** Asks the member to confirm, then sends the request. Resolves to false when they say no. */
   const ask = useCallback(
-    (input: MemberGroupRequestCreate) =>
-      swimmerId
-        ? change(input.toGroupId, () => memberApiClient.createGroupRequest(swimmerId, input))
-        : Promise.resolve(false),
-    [change, swimmerId]
+    async (input: MemberGroupRequestCreate) => {
+      if (!swimmerId) return false;
+      const group = loaded?.data.options.find((g) => g.id === input.toGroupId);
+      const yes = await askFirst({
+        title: t("common.send_question"),
+        body: [t(input.kind === "move" ? "groups.kind_move" : "groups.kind_add"), group?.name].filter(Boolean).join("\n"),
+        confirm: t("chat.send"),
+      });
+      return yes && change(input.toGroupId, () => memberApiClient.createGroupRequest(swimmerId, input));
+    },
+    [change, loaded, swimmerId, t]
   );
   const cancel = useCallback(
     (requestId: string) => change(requestId, () => memberApiClient.cancelGroupRequest(requestId)),
@@ -105,7 +114,11 @@ export function GroupFinder({
   const pending = data.requests.find((r) => r.status === "pending");
   const groups = data.options
     .filter((g) => !shownDay || g.id === pending?.toGroupId || g.slots.some((s) => s.day === shownDay))
-    .sort((a, b) => Number(b.placesLeft > 0) - Number(a.placesLeft > 0));
+    .sort(
+      (a, b) =>
+        Number(b.placesLeft > 0) - Number(a.placesLeft > 0) ||
+        slotOrder(a.slots, shownDay).localeCompare(slotOrder(b.slots, shownDay))
+    );
 
   const cancelButton = (requestId: string) => (
     <AqaIslandButton
@@ -159,7 +172,7 @@ export function GroupFinder({
             <View style={{ flex: 1, gap: 3 }}>
               <Txt v="name">{g.name}</Txt>
               <Txt v="label" color={open && !asked ? aqaColors.success : aqaColors.warning}>
-                {asked ? t("groups.asked") : open ? t("groups.places_left", { count: g.placesLeft }) : t("groups.full")}
+                {asked ? t("groups.asked") : open ? t(g.placesLeft === 1 ? "groups.place_left" : "groups.places_left", { count: g.placesLeft }) : t("groups.full")}
               </Txt>
               {g.slots.map((s, i) => (
                 <View key={`${s.day}-${s.time}-${i}`} style={styles.slot}>

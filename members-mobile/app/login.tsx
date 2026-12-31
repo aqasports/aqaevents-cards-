@@ -1,7 +1,6 @@
 import React, { useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -55,7 +54,7 @@ export default function LoginScreen() {
     <AqaAmbientBackground>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
       >
         <ScrollView
           contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
@@ -88,7 +87,6 @@ export default function LoginScreen() {
               returnKeyType="next"
               onSubmitEditing={() => codeRef.current?.focus()}
               submitBehavior="submit"
-              placeholder="0555 12 34 56"
               style={styles.field}
             />
 
@@ -104,7 +102,6 @@ export default function LoginScreen() {
               textContentType="oneTimeCode"
               returnKeyType="go"
               onSubmitEditing={() => void handleSubmit()}
-              placeholder="ABCD-EFGH"
               maxLength={9}
               invalid={Boolean(errorMessage)}
               style={styles.field}
@@ -143,6 +140,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: AqaTokens.spacing.lg,
     marginTop: AqaTokens.spacing.sm,
+    // Out to the screen edges: the stripe must not be cut inside the page.
+    marginHorizontal: -(AqaTokens.spacing.md + 4),
     overflow: "hidden",
   },
   brandTitle: {

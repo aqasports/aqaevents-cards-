@@ -42,6 +42,7 @@ import type { PaymentRequestMemberRow } from "@/components/admin/swim/payments/S
 import { isPremiumFormula } from "@/lib/swim-perks";
 import { useTranslations } from "@/lib/i18n";
 import { GroupRequestsDesk } from "@/components/admin/swim/members-app/GroupRequestsDesk";
+import { MemberRequestsDesk } from "@/components/admin/swim/members-app/MemberRequestsDesk";
 import { NewsDesk } from "@/components/admin/swim/members-app/NewsDesk";
 import { ChatModerationDesk } from "@/components/admin/swim/members-app/ChatModerationDesk";
 
@@ -2935,8 +2936,13 @@ function SwimOverviewPageInner() {
         <SwimFinanceDesk members={members} groups={groups} />
       )}
 
-      {/* TAB: MEMBERS APP GROUP REQUESTS (loads when opened) */}
-      {activeTab === "appRequests" && <GroupRequestsDesk />}
+      {/* TAB: MEMBERS APP REQUESTS, payments and plans then groups (loads when opened) */}
+      {activeTab === "appRequests" && (
+        <div className="space-y-8">
+          <MemberRequestsDesk />
+          <GroupRequestsDesk />
+        </div>
+      )}
 
       {/* TAB: MEMBERS APP NEWS (loads when opened) */}
       {activeTab === "appNews" && <NewsDesk />}

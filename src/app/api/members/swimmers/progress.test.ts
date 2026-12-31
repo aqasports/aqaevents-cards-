@@ -12,6 +12,7 @@ const { db } = vi.hoisted(() => ({
     swimPayment: { findMany: vi.fn() },
     swimSession: { findMany: vi.fn() },
     coach: { findMany: vi.fn() },
+    swimMemberRequest: { findMany: vi.fn() },
   },
 }));
 
@@ -54,6 +55,7 @@ function member(overrides: Record<string, unknown> = {}) {
     subscriptionStart: null,
     subscriptionEnd: new Date("2027-05-21T00:00:00Z"),
     attendances: [],
+    apneaPacks: [],
     techReviews: [],
     ...overrides,
   };
@@ -70,8 +72,9 @@ beforeEach(() => {
   db.swimApneaRecord.groupBy.mockResolvedValue([]);
   db.swimGroup.findMany.mockResolvedValue([]);
   db.swimCard.findUnique.mockResolvedValue({ publicToken: "tok_public", status: "active" });
-  db.swimPayment.findMany.mockResolvedValue([{ amount: 1000, notes: null, paidAt: new Date("2026-10-02T00:00:00Z") }]);
+  db.swimPayment.findMany.mockResolvedValue([{ id: "pay_1", amount: 1000, method: "cash", notes: "[MONTH:2026-10] texte interne", paidAt: new Date("2026-10-02T00:00:00Z") }]);
   db.swimSession.findMany.mockResolvedValue([]);
+  db.swimMemberRequest.findMany.mockResolvedValue([]);
   db.coach.findMany.mockResolvedValue([{ id: "co_1", name: "Amine Test" }]);
 });
 
@@ -116,11 +119,13 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
     );
   });
 
-  it("never returns notes, phone or payments", async () => {
+  it("never returns notes or phone, nor the notes of a payment", async () => {
     const body = await (await GET(get(), params())).json();
     const json = JSON.stringify(body);
     expect(json).not.toContain("DEBT");
     expect(json).not.toContain("Paiement");
+    expect(json).not.toContain("texte interne");
+    expect(json).not.toContain("MONTH:");
     expect(body.swimmer).not.toHaveProperty("notes");
     expect(body.swimmer).not.toHaveProperty("phone");
     expect(body).not.toHaveProperty("payments");
@@ -144,7 +149,7 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
     expect(body.groups[1].slots).toEqual([{ day: "wednesday", time: "17:30", location: "Azal" }]);
   });
 
-  it("returns the next sessions and the card, with a payment status but no amount", async () => {
+  it("returns the next sessions and the card, with what is paid and left to pay", async () => {
     const body = await (await GET(get(), params())).json();
     expect(body.groupStatus).toBe("accepted");
     expect(body.upcoming[0]).toMatchObject({
@@ -156,7 +161,25 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
     });
     expect(body.card).toMatchObject({ tier: "gold", validUntil: "2027-05-21", paymentStatus: "paid" });
     expect(body.card.qrDataUrl).toMatch(/^data:image\/png;base64,/);
-    expect(JSON.stringify(body)).not.toContain("1000");
+    expect(body.money).toEqual({
+      totalDA: 1000,
+      paidDA: 1000,
+      leftDA: 0,
+      startedDue: false,
+      months: null,
+      allPaidDA: 1000,
+      payments: [{ id: "pay_1", amountDA: 1000, method: "cash", date: "2026-10-02T00:00:00.000Z" }],
+    });
+    expect(body.subscription).toEqual({ start: "2026-10-01", end: "2027-05-21" });
+    expect(body.pendingRequests).toEqual([]);
+  });
+
+  it("gives no amount when the ERP has no price", async () => {
+    db.swimMember.findFirst.mockResolvedValueOnce(member({ priceDA: 0, duration: "1m", formula: "G10 Starter (1m)" }));
+    db.swimPayment.findMany.mockResolvedValueOnce([]);
+    const body = await (await GET(get(), params())).json();
+    expect(body.money).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("7800");
   });
 
   it("shows no plan, session or QR for a swimmer without group or card", async () => {
@@ -169,6 +192,8 @@ describe("GET /api/members/swimmers/[id]/progress", () => {
       groupStatus: "none",
       upcoming: [],
       card: { tier: "unassigned", validUntil: null, paymentStatus: null, qrDataUrl: null },
+      money: null,
+      subscription: null,
     });
   });
 

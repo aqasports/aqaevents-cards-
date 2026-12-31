@@ -23,19 +23,23 @@ import {
   memberLinkRequestSchema,
   memberLinkResponseSchema,
   memberMeResponseSchema,
+  memberDetailsResponseSchema,
   memberProgressResponseSchema,
   memberPushTokenRequestSchema,
+  memberRequestCreateSchema,
   memberRedeemRequestSchema,
   memberStoreResponseSchema,
   memberTokenResponseSchema,
   type MemberAccountProfile,
   type MemberActivity,
   type MemberApiErrorCode,
+  type MemberDetails,
   type MemberEventsCard,
   type MemberGroupRequestCreate,
   type MemberGroupsResponse,
   type MemberMeResponse,
   type MemberProgressResponse,
+  type MemberRequestCreate,
   type MemberStoreResponse,
 } from "../contract";
 import type { Yell } from "../contract/feed-contract";
@@ -306,6 +310,24 @@ export class MemberApiClient {
   }
 
   /** AQA Events cards recorded under the signed-in phone number. */
+  /** Ways to pay, longer plans, requests, teammates, freediving, physical check. */
+  async getDetails(swimmerId: string): Promise<MemberDetails> {
+    const raw = await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/details`);
+    const parsed = memberDetailsResponseSchema.safeParse(raw);
+    if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
+    return parsed.data;
+  }
+
+  /** "I have paid" or a longer plan. Tells staff only: no amount or plan changes by itself. */
+  async createRequest(swimmerId: string, input: MemberRequestCreate): Promise<void> {
+    const body = memberRequestCreateSchema.parse(input);
+    await this.request(`/api/members/swimmers/${encodeURIComponent(swimmerId)}/requests`, { method: "POST", body });
+  }
+
+  async cancelRequest(requestId: string): Promise<void> {
+    await this.request(`/api/members/requests/${encodeURIComponent(requestId)}/cancel`, { method: "POST", body: {} });
+  }
+
   async getEventsCards(): Promise<MemberEventsCard[]> {
     const parsed = memberEventsCardsResponseSchema.safeParse(await this.request("/api/members/events-cards"));
     if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);

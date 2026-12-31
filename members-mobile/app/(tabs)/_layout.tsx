@@ -4,6 +4,7 @@ import { Tabs, useRouter, useSegments } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Txt, type AqaIconName } from "../../src/components/AqaUi";
+import { useReduceMotion } from "../../src/components/motion";
 import { memberApiClient } from "../../src/api/client";
 import { YellBanner } from "../../src/social";
 import { useMemberStore } from "../../src/state/MemberStore";
@@ -74,6 +75,7 @@ function AppTopBar() {
 export default function TabsLayout() {
   const { t, isRtl, hasUnreadNews, yells } = useMemberStore();
   const router = useRouter();
+  const reduceMotion = useReduceMotion();
   // react-native-safe-area-context handles notch, status bar and gesture bar on iOS and Android.
   const insets = useSafeAreaInsets();
 
@@ -91,6 +93,7 @@ export default function TabsLayout() {
         <Tabs
           screenOptions={{
             headerShown: false,
+            animation: reduceMotion ? "none" : "shift",
             sceneStyle: { backgroundColor: aqaColors.background },
             tabBarStyle: {
               backgroundColor: aqaColors.shell,
@@ -146,9 +149,9 @@ export default function TabsLayout() {
               tabBarIcon: tabIcon("bag-handle-outline", "bag-handle"),
             }}
           />
-          {/* Opened from the header. */}
-          <Tabs.Screen name="chat" options={{ href: null }} />
-          <Tabs.Screen name="profile" options={{ href: null }} />
+          {/* Opened from the header. Never `href: null`: this expo-router sends such a page back to Home. */}
+          <Tabs.Screen name="chat" options={{ tabBarItemStyle: { display: "none" } }} />
+          <Tabs.Screen name="profile" options={{ tabBarItemStyle: { display: "none" } }} />
         </Tabs>
       </View>
     </View>

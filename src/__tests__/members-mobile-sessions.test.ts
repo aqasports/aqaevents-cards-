@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { formatChatStamp, formatDate, formatLongDate } from "../../members-mobile/src/i18n/format";
 import { translate } from "../../members-mobile/src/i18n/translations";
-import { daysUntil, nextSession } from "../../members-mobile/src/state/sessions";
+import { daysUntil, nextSession, slotOrder } from "../../members-mobile/src/state/sessions";
 
 const session = (startsAt: string) => ({
   startsAt,
@@ -27,6 +28,28 @@ describe("members app next session", () => {
     expect(daysUntil("2027-01-02", new Date(2026, 11, 30, 23, 50))).toBe(3);
     expect(daysUntil("2027-01-02", new Date(2027, 0, 2, 0, 5))).toBe(0);
     expect(daysUntil("2027-01-02", new Date(2027, 0, 3, 8, 0))).toBe(-1);
+  });
+});
+
+describe("members app group list", () => {
+  const slot = (day: "monday" | "tuesday" | "sunday" | null, time: string) => ({ day, time, location: "Bassin" });
+
+  it("orders by day of the week, then by hour, with undated groups last", () => {
+    const groups = [[slot(null, "06:00")], [], [slot("tuesday", "10:00")], [slot("tuesday", "7:00")], [slot("sunday", "09:00"), slot("monday", "18:00")]];
+    const sorted = [...groups].sort((a, b) => slotOrder(a, null).localeCompare(slotOrder(b, null)));
+    expect(sorted).toEqual([groups[4], groups[3], groups[2], groups[0], groups[1]]);
+  });
+
+  it("uses the session of the chosen day", () => {
+    const both = [slot("monday", "18:00"), slot("sunday", "09:00")];
+    expect(slotOrder(both, "sunday") > slotOrder([slot("sunday", "08:00")], "sunday")).toBe(true);
+  });
+});
+
+describe("members app pages opened from the header", () => {
+  it("are hidden from the tab bar without href: null, which made them jump back to Home", () => {
+    const layout = readFileSync("members-mobile/app/(tabs)/_layout.tsx", "utf8");
+    expect(layout).not.toMatch(/options=\{\{\s*href: null/);
   });
 });
 

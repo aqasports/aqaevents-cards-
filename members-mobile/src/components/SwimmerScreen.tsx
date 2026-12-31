@@ -8,6 +8,7 @@ import {
   AqaIslandButton,
   Txt,
 } from "./AqaUi";
+import { Rise } from "./motion";
 import type { MemberProgressResponse } from "../contract";
 import { useMemberStore } from "../state/MemberStore";
 import { AqaTokens, aqaColors } from "../theme/tokens";
@@ -99,7 +100,9 @@ export function SwimmerScreen({
           )}
         </View>
         {activeSwimmer && progress ? (
-          <View style={styles.body}>{children(progress)}</View>
+          <Rise key={activeSwimmer.id} style={styles.body}>
+            {children(progress)}
+          </Rise>
         ) : null}
       </ScrollView>
     </AqaAmbientBackground>

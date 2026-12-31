@@ -97,6 +97,7 @@ async function buildBackupPayload() {
     select: { id: true, memberId: true, phone: true, relation: true, expiresAt: true, usedAt: true, usedByAccountId: true, createdByAdminId: true, createdAt: true },
   })) ?? [];
   const swimGroupChangeRequests = (await prisma.swimGroupChangeRequest?.findMany?.()) ?? [];
+  const swimMemberRequests = (await prisma.swimMemberRequest?.findMany?.()) ?? [];
   const swimNewsPosts = (await prisma.swimNewsPost?.findMany?.()) ?? [];
   const chatThreads = (await prisma.chatThread?.findMany?.()) ?? [];
   const chatMessages = (await prisma.chatMessage?.findMany?.()) ?? [];
@@ -177,6 +178,7 @@ async function buildBackupPayload() {
           memberAuthSessions: memberAuthSessions.length,
           memberInvites: memberInvites.length,
           swimGroupChangeRequests: swimGroupChangeRequests.length,
+          swimMemberRequests: swimMemberRequests.length,
           swimNewsPosts: swimNewsPosts.length,
           chatThreads: chatThreads.length,
           chatMessages: chatMessages.length,
@@ -244,6 +246,7 @@ async function buildBackupPayload() {
         memberAuthSessions,
         memberInvites,
         swimGroupChangeRequests,
+        swimMemberRequests,
         swimNewsPosts,
         chatThreads,
         chatMessages,

@@ -42,9 +42,17 @@ export interface SmartSwimPaymentMember {
   }>;
 }
 
+/** What a members app request asks for, filled in when the window opens. Staff can still change it. */
+export interface SmartSwimPaymentPreset {
+  amountDA: number;
+  method: string;
+  upgradeTo: string | null;
+}
+
 interface SmartSwimPaymentModalProps {
   isOpen: boolean;
   member: SmartSwimPaymentMember | null;
+  preset?: SmartSwimPaymentPreset | null;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
 }
@@ -60,6 +68,7 @@ type SmartAction =
 export function SmartSwimPaymentModal({
   isOpen,
   member,
+  preset,
   onClose,
   onSuccess,
 }: SmartSwimPaymentModalProps) {
@@ -170,7 +179,17 @@ export function SmartSwimPaymentModal({
         setTargetMonth(activeCycle.monthKey);
       }
     }
-  }, [isOpen, member, isCurrentCyclePaid, activeCycle, upcomingMonths, linkedCard]);
+
+    if (preset) {
+      setPaymentMethod(preset.method);
+      const tier = upgradeTiers.find((t) => t.targetDuration === preset.upgradeTo);
+      if (tier) {
+        setSelectedAction("upgrade_formula");
+        setSelectedTier(tier.targetTier);
+      }
+      setPaymentAmount(String(preset.amountDA));
+    }
+  }, [isOpen, member, preset, upgradeTiers, isCurrentCyclePaid, activeCycle, upcomingMonths, linkedCard]);
 
   // When action changes, adjust default amount and payload values
   function handleActionChange(action: SmartAction) {

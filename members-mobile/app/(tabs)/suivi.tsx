@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { AqaIslandButton, AqaSegmentedControl, Txt } from "../../src/components/AqaUi";
+import { ClientDetails } from "../../src/components/ClientDetails";
 import { SwimmerScreen } from "../../src/components/SwimmerScreen";
 import {
   AQA_OFFICIAL_BADGES,
@@ -15,6 +16,7 @@ import {
 } from "../../src/assets/badges";
 import type { MemberProgressResponse } from "../../src/contract";
 import { formatClock, formatDate, formatGroupSlots, formatLongDate } from "../../src/i18n/format";
+import { useDetails } from "../../src/state/details";
 import { useMemberStore } from "../../src/state/MemberStore";
 import { aqaColors } from "../../src/theme/tokens";
 
@@ -326,8 +328,9 @@ function GroupRow({ progress }: { progress: MemberProgressResponse }) {
 export default function SuiviScreen() {
   const { t } = useMemberStore();
   const [tab, setTab] = useState<(typeof TABS)[number]>("progress");
+  const { details, reload } = useDetails();
   return (
-    <SwimmerScreen>
+    <SwimmerScreen onRefresh={() => void reload()}>
       {(p) => (
         <>
           <AqaSegmentedControl
@@ -348,6 +351,7 @@ export default function SuiviScreen() {
               )}
               <Records progress={p} />
               {p.coachWord ? <CoachWord word={p.coachWord} /> : null}
+              {details ? <ClientDetails details={details} records={p.records} /> : null}
             </>
           ) : p.attendance.total === 0 && !p.attendance.excused ? (
             p.reviewCount > 0 ? <Txt style={styles.center}>{t("home.no_rate")}</Txt> : <NotStarted progress={p} />

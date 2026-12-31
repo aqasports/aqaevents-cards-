@@ -6,7 +6,7 @@ import { coachApiClient } from "../../src/api/client";
 import { AqaBottomBar, AqaButton, AqaIconButton, AqaNotice, AqaScreen, AqaScreenHeader, Icon, Txt } from "../../src/components/AqaUi";
 import { FEED_MEDIA_MAX, FEED_TEXT_MAX, type UploadedMedia } from "../../src/contract/feed-contract";
 import { Gallery } from "../../src/media/Gallery";
-import { mediaErrorKey, uploadMedia, type Pick, type Stop } from "../../src/media/upload";
+import { mediaErrorText, uploadMedia, type Pick, type Stop } from "../../src/media/upload";
 import { addPost, ask, Avatar, toast } from "../../src/social";
 import { clock } from "../../src/social/media";
 import { isArabic } from "../../src/social/texts";
@@ -79,7 +79,7 @@ export default function NewPostScreen() {
       router.back();
     } catch (err) {
       if (run.stopped) return;
-      setError(t(mediaErrorKey(err)));
+      setError(mediaErrorText(err, t));
       setSending(null);
     }
   };

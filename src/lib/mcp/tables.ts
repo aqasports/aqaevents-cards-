@@ -44,6 +44,10 @@ export const TABLES: Record<string, { about: string; fields: string[] }> = {
     about: "Substitute coaches for swim sessions.",
     fields: ["id", "sessionId", "absenceId", "originalCoachId", "substituteCoachId", "status", "createdAt"],
   },
+  swimMemberRequest: {
+    about: "Members app: payments the member says it made, and longer plans it asks for. kind: payment, upgrade. Not money received until staff record it.",
+    fields: ["id", "memberId", "kind", "method", "amountDA", "targetDuration", "status", "decidedAt", "createdAt"],
+  },
   swimGroupChangeRequest: {
     about: "Requests from the members app to move to a group or add one. kind: move, add.",
     fields: ["id", "memberId", "kind", "fromGroupId", "toGroupId", "status", "decidedAt", "createdAt"],

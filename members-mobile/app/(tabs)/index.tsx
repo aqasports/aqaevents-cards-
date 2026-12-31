@@ -4,6 +4,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { AqaErrorBanner, AqaIslandButton, Txt } from "../../src/components/AqaUi";
 import { GroupFinder, useGroups } from "../../src/components/GroupFinder";
+import { MoneyCard } from "../../src/components/Money";
+import { Rise } from "../../src/components/motion";
 import { QrModal } from "../../src/components/QrModal";
 import { SwimmerScreen } from "../../src/components/SwimmerScreen";
 import { MemberApiError, memberApiClient, newMutationId } from "../../src/api/client";
@@ -17,8 +19,9 @@ import {
 import { swimCardArt, tierName } from "../../src/assets/cards";
 import type { MemberProgressResponse, MemberSession } from "../../src/contract";
 import { formatLongDate } from "../../src/i18n/format";
-import { useFeed } from "../../src/social";
+import { ask as askFirst, useFeed } from "../../src/social";
 import { useMemberStore } from "../../src/state/MemberStore";
+import { moneyState } from "../../src/state/money";
 import { absenceKey, daysUntil, nextSession } from "../../src/state/sessions";
 import { aqaColors } from "../../src/theme/tokens";
 
@@ -62,11 +65,12 @@ function AbsenceButton({
       time: session.time,
       group: session.groupName,
     });
-    const id = retryRef.current?.body === body ? retryRef.current.id : newMutationId();
-    retryRef.current = { body, id };
     setSending(true);
     onError(null);
     try {
+      if (!(await askFirst({ title: t("home.tell_coach"), body, confirm: t("chat.send") }))) return;
+      const id = retryRef.current?.body === body ? retryRef.current.id : newMutationId();
+      retryRef.current = { body, id };
       const threadId = await memberApiClient.openChatThread({ swimmerId, coachId });
       await memberApiClient.sendChatMessage(threadId, { body, clientMutationId: id });
       retryRef.current = null;
@@ -186,9 +190,9 @@ function PlanRow({ progress }: { progress: MemberProgressResponse }) {
       </View>
       {left !== null && !expired ? (
         <View style={{ alignItems: "center" }}>
-          <Txt v="stat">{left}</Txt>
-          <Txt v="label" color={aqaColors.textMuted}>
-            {t(left === 1 ? "home.day_left" : left <= 10 ? "home.days_left_few" : "home.days_left")}
+          {left > 0 ? <Txt v="stat">{left}</Txt> : null}
+          <Txt v="label" color={left > 0 ? aqaColors.textMuted : aqaColors.warning}>
+            {t(left === 0 ? "home.last_day" : left === 1 ? "home.day_left" : left <= 10 ? "home.days_left_few" : "home.days_left")}
           </Txt>
         </View>
       ) : null}
@@ -301,6 +305,9 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
+            {/* Money to pay comes first; once paid it goes under the next session. */}
+            {moneyState(p) === "due" || moneyState(p) === "pending" ? <MoneyCard progress={p} /> : null}
+
             {needsGroup ? (
               <View style={{ gap: 14 }}>
                 <ImageBackground source={AQA_IMAGES.oceanBg} style={styles.findHero} imageStyle={{ borderRadius: 8 }}>
@@ -326,8 +333,19 @@ export default function HomeScreen() {
             ) : (
               <>
                 <NextSession progress={p} onShowCard={() => (qr ? setShowQr(true) : router.navigate("/cards"))} />
-                <PlanRow progress={p} />
-                <BadgeRow progress={p} />
+                {p.card ? (
+                  <Rise index={1}>
+                    <PlanRow progress={p} />
+                  </Rise>
+                ) : null}
+                {moneyState(p) === "paid" ? (
+                  <Rise index={2}>
+                    <MoneyCard progress={p} />
+                  </Rise>
+                ) : null}
+                <Rise index={3}>
+                  <BadgeRow progress={p} />
+                </Rise>
               </>
             )}
 

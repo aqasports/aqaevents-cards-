@@ -1,22 +1,16 @@
-import React, { useCallback, useEffect, useState } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Image,
-  Pressable,
-  StyleSheet,
-  View,
-  useAnimatedValue,
-  type ImageSourcePropType,
-} from "react-native";
-import { useFocusEffect } from "expo-router";
+import React, { useCallback, useState } from "react";
+import { Image, Pressable, StyleSheet, View, type ImageSourcePropType } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
 import { AqaIslandButton, Txt } from "../../src/components/AqaUi";
+import { Card3D } from "../../src/components/Card3D";
+import { MoneyCard } from "../../src/components/Money";
 import { QrModal } from "../../src/components/QrModal";
 import { SwimmerScreen } from "../../src/components/SwimmerScreen";
 import { EVENTS_CARD_ART, swimCardArt, tierName } from "../../src/assets/cards";
 import type { MemberEventsCard, MemberProgressResponse } from "../../src/contract";
 import { formatLongDate } from "../../src/i18n/format";
 import { useMemberStore } from "../../src/state/MemberStore";
+import { moneyState } from "../../src/state/money";
 import { aqaColors } from "../../src/theme/tokens";
 
 // Black reads on every tier's artwork; white does not on the light ones.
@@ -34,44 +28,12 @@ interface WalletCard {
   events: MemberEventsCard | null;
 }
 
-function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReduce);
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
-    return () => sub.remove();
-  }, []);
-  return reduce;
-}
-
-/** Turns over by narrowing to a line, changing face, and widening: no 3D, so it is the same on every phone. */
-function FlipCard({ card, noPlan }: { card: WalletCard; noPlan: string | null }) {
+/** The two printed faces, on the turning card. */
+function FlipCard({ card, tier, noPlan }: { card: WalletCard; tier: string | undefined; noPlan: string | null }) {
   const { t } = useMemberStore();
-  const reduceMotion = useReduceMotion();
-  const [flipped, setFlipped] = useState(false);
-  const [shown, setShown] = useState(false);
-  const scale = useAnimatedValue(1);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      scale.setValue(1);
-      setShown(flipped);
-      return;
-    }
-    const turn = Animated.timing(scale, {
-      toValue: shown === flipped ? 1 : 0,
-      duration: 160,
-      useNativeDriver: true,
-    });
-    turn.start(({ finished }) => {
-      if (finished) setShown(flipped);
-    });
-    return () => turn.stop();
-  }, [flipped, shown, reduceMotion, scale]);
-
-  const name = (
+  const name = (lines: number) => (
     <>
-      <Txt v="heading" color={INK} numberOfLines={shown ? 2 : 1} maxFontSizeMultiplier={1.1}>
+      <Txt v="heading" color={INK} numberOfLines={lines} maxFontSizeMultiplier={1.1}>
         {card.holder}
       </Txt>
       <Txt v="button" color={INK} maxFontSizeMultiplier={1.1}>
@@ -79,40 +41,42 @@ function FlipCard({ card, noPlan }: { card: WalletCard; noPlan: string | null })
       </Txt>
     </>
   );
-
   return (
-    <Pressable
-      onPress={() => setFlipped((v) => !v)}
-      accessibilityRole="button"
-      accessibilityLabel={`${card.brand}, ${card.holder}, ${card.code}`}
-      accessibilityHint={t("cards.flip")}
-    >
-      <Animated.View style={[styles.card, { transform: [{ scaleX: scale }] }]}>
-        <Image source={shown ? card.art.back : card.art.front} style={styles.art} resizeMode="cover" />
-        {shown ? (
-          <>
-            {card.qrDataUrl ? (
-              <Image source={{ uri: card.qrDataUrl }} style={[styles.qr, card.events ? styles.eventsQr : styles.swimQr]} />
-            ) : null}
-            {card.events ? null : <View style={styles.backName}>{name}</View>}
-          </>
-        ) : card.events ? null : (
-          <View style={styles.frontName}>
-            <View style={{ flex: 1 }}>{name}</View>
-            {noPlan ? (
-              <Txt v="label" color="#FFFFFF" style={styles.noPlan} maxFontSizeMultiplier={1.1}>
-                {noPlan}
-              </Txt>
-            ) : null}
-          </View>
-        )}
-      </Animated.View>
-    </Pressable>
+    <Card3D
+      tier={card.events ? undefined : tier}
+      label={`${card.brand}, ${card.holder}, ${card.code}`}
+      hint={t("cards.flip")}
+      front={
+        <>
+          <Image source={card.art.front} style={styles.art} resizeMode="cover" />
+          {card.events ? null : (
+            <View style={styles.frontName}>
+              <View style={{ flex: 1 }}>{name(1)}</View>
+              {noPlan ? (
+                <Txt v="label" color="#FFFFFF" style={styles.noPlan} maxFontSizeMultiplier={1.1}>
+                  {noPlan}
+                </Txt>
+              ) : null}
+            </View>
+          )}
+        </>
+      }
+      back={
+        <>
+          <Image source={card.art.back} style={styles.art} resizeMode="cover" />
+          {card.qrDataUrl ? (
+            <Image source={{ uri: card.qrDataUrl }} style={[styles.qr, card.events ? styles.eventsQr : styles.swimQr]} />
+          ) : null}
+          {card.events ? null : <View style={styles.backName}>{name(2)}</View>}
+        </>
+      }
+    />
   );
 }
 
 function SwimDetails({ progress }: { progress: MemberProgressResponse }) {
   const { t } = useMemberStore();
+  const router = useRouter();
   const card = progress.card;
   const tier = tierName(card?.tier);
   const hasGroup = progress.groups.length > 0;
@@ -124,8 +88,10 @@ function SwimDetails({ progress }: { progress: MemberProgressResponse }) {
     },
     { label: t("cards.plan"), value: tier ?? t("cards.after_group") },
   ];
+  if (progress.subscription) rows.push({ label: t("cards.since"), value: formatLongDate(t, progress.subscription.start, "year") });
   if (card?.validUntil) rows.push({ label: t("cards.valid_until"), value: formatLongDate(t, card.validUntil, "year") });
-  if (card?.paymentStatus) {
+  // The card above says it with the amounts.
+  if (card?.paymentStatus && moneyState(progress) === "none") {
     const paid = card.paymentStatus === "paid";
     rows.push({
       label: t("cards.payment"),
@@ -134,16 +100,23 @@ function SwimDetails({ progress }: { progress: MemberProgressResponse }) {
     });
   }
   return (
-    <View>
-      {rows.map((r) => (
-        <View key={r.label} style={styles.detail} accessible accessibilityLabel={`${r.label}: ${r.value}`}>
-          <Txt color={aqaColors.textMuted}>{r.label}</Txt>
-          <Txt v="name" color={r.color ?? aqaColors.text} style={styles.detailValue}>
-            {r.value}
-          </Txt>
-        </View>
-      ))}
-    </View>
+    <>
+      <MoneyCard progress={progress} />
+      <View>
+        {rows.map((r) => (
+          <View key={r.label} style={styles.detail} accessible accessibilityLabel={`${r.label}: ${r.value}`}>
+            <Txt color={aqaColors.textMuted}>{r.label}</Txt>
+            <Txt v="name" color={r.color ?? aqaColors.text} style={styles.detailValue}>
+              {r.value}
+            </Txt>
+          </View>
+        ))}
+      </View>
+      {/* A freediver has packs, and Diamond is the longest plan. */}
+      {tier && progress.money && card?.tier !== "diamond" && !/apne/i.test(progress.swimmer.category) ? (
+        <AqaIslandButton label={t("upgrade.title")} icon="trending-up-outline" secondary onPress={() => router.push("/upgrade")} />
+      ) : null}
+    </>
   );
 }
 
@@ -247,6 +220,7 @@ export default function CardsScreen() {
               <FlipCard
                 key={`${front.key}-${front.code}`}
                 card={front}
+                tier={progress.card?.tier}
                 noPlan={progress.card?.tier === "unassigned" ? t("cards.no_plan") : null}
               />
             </View>
@@ -286,9 +260,7 @@ export default function CardsScreen() {
 }
 
 const styles = StyleSheet.create({
-  // The printed card's layout is the same in Arabic: always left to right. Positions are shares of
-  // the approved 358 x 210 drawing, so they hold on any screen width.
-  card: { width: "100%", aspectRatio: 358 / 210, borderRadius: 12, overflow: "hidden", direction: "ltr" },
+  // Positions are shares of the approved 358 x 210 drawing, so they hold on any screen width.
   art: { position: "absolute", width: "100%", height: "100%" },
   frontName: { position: "absolute", top: "6.5%", left: "4.5%", right: "4%", flexDirection: "row", alignItems: "flex-start", gap: 10 },
   noPlan: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, overflow: "hidden", backgroundColor: "#000000" },

@@ -458,6 +458,9 @@ export function encodePaymentRequestInNotes(
 
 // ─── Public Portal Payment Link Generation ───────────────────────────────────
 
+/** The club's WhatsApp number for payments, digits only. */
+export const AQA_SWIM_WHATSAPP = "213540454907";
+
 export interface SwimPaymentWhatsAppPayload {
   fullName: string;
   swimId: string;
@@ -476,8 +479,8 @@ export interface SwimPaymentWhatsAppPayload {
  * Complies with strict rule of no emojis and Western Arabic numerals (0-9).
  */
 export function getSwimPaymentWhatsAppUrl(payload: SwimPaymentWhatsAppPayload): string {
-  const phone = payload.adminPhone ? formatWhatsAppNumber(payload.adminPhone) : "213540454907";
-  const targetPhone = phone || "213540454907";
+  const phone = payload.adminPhone ? formatWhatsAppNumber(payload.adminPhone) : AQA_SWIM_WHATSAPP;
+  const targetPhone = phone || AQA_SWIM_WHATSAPP;
   const locale = payload.locale || "fr";
   const { fullName, swimId, method, amount, formula } = payload;
 

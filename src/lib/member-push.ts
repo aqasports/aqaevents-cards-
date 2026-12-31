@@ -354,3 +354,58 @@ export function scheduleGroupDecisionPush(
     sendMemberPush({ memberIds: [memberId], build: buildGroupDecisionPushContent(decision, groupName) })
   );
 }
+
+type MemberRequestKind = "payment" | "upgrade";
+
+/** Title and text by language, request kind and answer. */
+const MEMBER_REQUEST_TEXT: Record<
+  MemberPushLocale,
+  Record<MemberRequestKind, Record<"approved" | "rejected", { title: string; body: (name: string) => string }>>
+> = {
+  fr: {
+    payment: {
+      approved: { title: "Paiement enregistré", body: (n) => (n ? `Merci, le paiement de ${n} est enregistré.` : "Merci, votre paiement est enregistré.") },
+      rejected: { title: "Paiement non confirmé", body: () => "L'équipe n'a pas pu confirmer ce paiement. Voir le message dans l'application." },
+    },
+    upgrade: {
+      approved: { title: "Nouvelle formule active", body: (n) => (n ? `La nouvelle formule de ${n} est active.` : "La nouvelle formule est active.") },
+      rejected: { title: "Changement de formule non retenu", body: () => "La demande n'a pas été retenue. Voir le message dans l'application." },
+    },
+  },
+  en: {
+    payment: {
+      approved: { title: "Payment recorded", body: (n) => (n ? `Thank you, the payment for ${n} is recorded.` : "Thank you, your payment is recorded.") },
+      rejected: { title: "Payment not confirmed", body: () => "The team could not confirm this payment. See the message in the app." },
+    },
+    upgrade: {
+      approved: { title: "New plan active", body: (n) => (n ? `The new plan for ${n} is active.` : "The new plan is active.") },
+      rejected: { title: "Plan change not approved", body: () => "The request was not approved. See the message in the app." },
+    },
+  },
+  ar: {
+    payment: {
+      approved: { title: "تم تسجيل الدفع", body: (n) => (n ? `شكراً، تم تسجيل دفع ${n}.` : "شكراً، تم تسجيل الدفع.") },
+      rejected: { title: "لم يتم تأكيد الدفع", body: () => "لم يتمكن الفريق من تأكيد هذا الدفع. اطلع على الرسالة في التطبيق." },
+    },
+    upgrade: {
+      approved: { title: "تم تفعيل الصيغة الجديدة", body: (n) => (n ? `الصيغة الجديدة الخاصة بـ ${n} مفعلة.` : "الصيغة الجديدة مفعلة.") },
+      rejected: { title: "لم يتم قبول تغيير الصيغة", body: () => "لم يتم قبول الطلب. اطلع على الرسالة في التطبيق." },
+    },
+  },
+};
+
+export function buildMemberRequestPushContent(kind: MemberRequestKind, decision: "approved" | "rejected") {
+  return (recipient: MemberPushRecipient): MemberPushContent => {
+    const text = MEMBER_REQUEST_TEXT[recipient.locale][kind][decision];
+    return {
+      title: text.title,
+      body: text.body(recipient.firstName),
+      data: { type: "member_request", swimmerId: recipient.swimmerId },
+    };
+  };
+}
+
+/** Payment or plan request answer push, sent after the staff member's response. */
+export function scheduleMemberRequestPush(memberId: string, kind: MemberRequestKind, decision: "approved" | "rejected"): void {
+  runAfterResponse(() => sendMemberPush({ memberIds: [memberId], build: buildMemberRequestPushContent(kind, decision) }));
+}

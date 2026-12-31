@@ -3,8 +3,10 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { algiersToday, buildMemberCard, memberGroupStatus, upcomingSessions } from "@/lib/member-home";
+import { buildMemberMoney, memberRequestSelect, moneyStatus, toMemberRequest } from "@/lib/member-money";
 import { decodeMemberGroupIds } from "@/lib/swim-groups";
 import { buildMemberProgress } from "@/lib/swim-member-progress";
+import { getEffectiveSubscriptionEnd, getEffectiveSubscriptionStart } from "@/lib/swim-subscription";
 import { memberError, memberJson, requireMemberAuth } from "@/lib/member-auth";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +32,7 @@ const progressMemberSelect = {
   photoUrl: true,
   groupId: true,
   groupStatus: true,
-  // Read only for secondary groups ([GROUPS:...] tag) and the card's plan and payment; never returned.
+  // Read only for secondary groups ([GROUPS:...] tag), the card's plan and the payment rules; never returned.
   notes: true,
   formula: true,
   duration: true,
@@ -40,6 +42,7 @@ const progressMemberSelect = {
   subscriptionStart: true,
   subscriptionEnd: true,
   group: { select: groupSelect },
+  apneaPacks: { select: { sessionsTotal: true, priceDA: true, withFins: true } },
   attendances: {
     take: 12,
     orderBy: [{ session: { sessionDate: "desc" } }, { session: { startTime: "desc" } }],
@@ -58,8 +61,8 @@ const progressMemberSelect = {
 
 /**
  * Read-only progress of one swimmer linked to the signed-in account, with the sessions to come and
- * the AQA card, so Home, Suivi and Cartes share one request.
- * One database round trip (8 parallel queries), plus one for swimmers in several groups.
+ * the AQA card and what is paid and left to pay, so Home, Suivi and Cartes share one request.
+ * One database round trip (9 parallel queries), plus one for swimmers in several groups.
  */
 export async function GET(
   request: NextRequest,
@@ -84,6 +87,7 @@ export async function GET(
       payments,
       cancelled,
       coaches,
+      pendingRequests,
     ] = await Promise.all([
       prisma.swimMember.findFirst({
         where: { id, appAccountLinks: { some: { accountId: auth.accountId } } },
@@ -108,13 +112,17 @@ export async function GET(
       prisma.swimPayment.findMany({
         where: { memberId: id },
         orderBy: { paidAt: "desc" },
-        select: { amount: true, notes: true, paidAt: true },
+        select: { id: true, amount: true, method: true, notes: true, paidAt: true },
       }),
       prisma.swimSession.findMany({
         where: { ...cancelledWhere, group: { swimmers: { some: { id } } } },
         select: cancelledSelect,
       }),
       prisma.coach.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+      prisma.swimMemberRequest.findMany({
+        where: { memberId: id, status: "pending" },
+        select: memberRequestSelect,
+      }),
     ]);
 
     if (!member) return memberError("NOT_FOUND", 404);
@@ -135,6 +143,10 @@ export async function GET(
     const groups = [...(member.group ? [member.group] : []), ...extraGroups];
 
     const groupStatus = memberGroupStatus(member);
+    const money = buildMemberMoney({ ...member, payments });
+    const memberCard = await buildMemberCard({ ...member, payments }, card);
+    // Freediving is paid by pack, which the card's own rule does not know.
+    if (money && member.apneaPacks.length > 0) memberCard.paymentStatus = moneyStatus(money);
     return memberJson({
       ...buildMemberProgress({
         member,
@@ -150,7 +162,15 @@ export async function GET(
         groupStatus === "rejected"
           ? []
           : upcomingSessions({ groups, cancelled: [...cancelled, ...extraCancelled], coaches }),
-      card: await buildMemberCard({ ...member, payments }, card),
+      card: memberCard,
+      money,
+      subscription: memberCard.validUntil
+        ? {
+            start: (member.subscriptionStart ?? getEffectiveSubscriptionStart(member.dateOfStart)).toISOString().slice(0, 10),
+            end: getEffectiveSubscriptionEnd(member).toISOString().slice(0, 10),
+          }
+        : null,
+      pendingRequests: pendingRequests.map(toMemberRequest),
     });
   } catch (err) {
     logger.error("[members/swimmers/progress] failed:", err);

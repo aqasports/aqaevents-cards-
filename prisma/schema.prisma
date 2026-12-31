@@ -698,6 +698,7 @@ model SwimMember {
   appAccountLinks MemberAccountLink[]
   appInvites      MemberInvite[]
   groupChangeRequests SwimGroupChangeRequest[]
+  memberRequests SwimMemberRequest[]
   chatThreads     ChatThread[]
 
   @@index([groupId])
@@ -1026,6 +1027,7 @@ model MemberAccount {
   links    MemberAccountLink[]
   sessions MemberAuthSession[]
   groupChangeRequests SwimGroupChangeRequest[]
+  memberRequests SwimMemberRequest[]
 }
 
 // Which swimmers an account may see. Data endpoints always filter through this table.
@@ -1101,6 +1103,32 @@ model SwimGroupChangeRequest {
   member  SwimMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
   account MemberAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
   toGroup SwimGroup      @relation(fields: [toGroupId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([memberId, createdAt])
+}
+
+// "I have paid" or "I want a longer plan", sent from the members app. Never changes money or plans by
+// itself: staff record it in the ERP, then the request is marked approved. One pending request per
+// swimmer and kind (partial unique index in the migration, which Prisma cannot describe).
+model SwimMemberRequest {
+  id               String    @id @default(cuid())
+  memberId         String
+  accountId        String?   // MemberAccount that asked
+  kind             String    // "payment" | "upgrade"
+  method           String?   // "baridi_mob" | "cash", as in SwimPayment.method
+  amountDA         Int       // what the member says it paid, or the ERP's price difference for an upgrade
+  targetDuration   String?   // upgrade only: "3m" | "6m" | "9m"
+  note             String?   // from the member, max 500 characters
+  status           String    @default("pending") // "pending" | "approved" | "rejected" | "cancelled"
+  decisionNote     String?   // from staff, shown to the member
+  decidedByAdminId String?
+  decidedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  member  SwimMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  account MemberAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([memberId, createdAt])

@@ -1,5 +1,6 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { getVideoMetaData, Video } from "react-native-compressor";
+import { ZodError } from "zod";
 import { coachApiClient, CoachApiError } from "../api/client";
 import { FEED_VIDEO_MAX_MS, uploadedMediaSchema, type MediaKind, type UploadedMedia } from "../contract/feed-contract";
 
@@ -13,9 +14,13 @@ export interface Pick {
   durationMs: number | null;
 }
 
-export type MediaProblem = "unreadable" | "too_long" | "refused" | "network";
+export type MediaProblem = "unreadable" | "too_long" | "too_big" | "refused" | "network";
 export class MediaError extends Error {
-  constructor(public readonly problem: MediaProblem) {
+  constructor(
+    public readonly problem: MediaProblem,
+    /** In the words of the media host. */
+    public readonly reason = ""
+  ) {
     super(problem);
   }
 }
@@ -30,10 +35,15 @@ const PHOTO_MAX = 2048;
 const VIDEO_MAX = 960;
 
 /** Redrawn as JPEG: smaller, and the place written inside the photo by the phone is left out. */
-async function preparePhoto({ uri, width, height }: Pick): Promise<string> {
-  const work = ImageManipulator.manipulate(uri);
-  if (Math.max(width, height) > PHOTO_MAX) work.resize(width >= height ? { width: PHOTO_MAX } : { height: PHOTO_MAX });
-  const image = await work.renderAsync();
+async function preparePhoto({ uri }: Pick): Promise<string> {
+  // The size the phone lists can be missing or turned: only the opened photo is sure.
+  let image = await ImageManipulator.manipulate(uri).renderAsync();
+  const { width, height } = image;
+  if (Math.max(width, height) > PHOTO_MAX) {
+    image = await ImageManipulator.manipulate(image)
+      .resize(width >= height ? { width: PHOTO_MAX } : { height: PHOTO_MAX })
+      .renderAsync();
+  }
   return (await image.saveAsync({ compress: 0.82, format: SaveFormat.JPEG })).uri;
 }
 
@@ -63,6 +73,15 @@ async function prepareVideo(uri: string, onProgress: (share: number) => void, st
   return file;
 }
 
+/** The sentence of the media host: {"error":{"message":"..."}}. */
+function refusal(answer: string): string {
+  try {
+    return String((JSON.parse(answer) as { error?: { message?: unknown } }).error?.message ?? "").slice(0, 140);
+  } catch {
+    return "";
+  }
+}
+
 /** Straight to the media host: the ERP only signs the permission. */
 function send(
   sign: { uploadUrl: string; fields: Record<string, string> },
@@ -79,9 +98,9 @@ function send(
     form.append("file", { uri, name, type } as unknown as Blob);
 
     const xhr = new XMLHttpRequest();
-    const fail = (problem: MediaProblem) => {
+    const fail = (problem: MediaProblem, reason?: string) => {
       stop.now = undefined;
-      reject(new MediaError(problem));
+      reject(new MediaError(problem, reason));
     };
     stop.now = () => xhr.abort();
     xhr.open("POST", sign.uploadUrl);
@@ -94,7 +113,11 @@ function send(
     xhr.onabort = () => fail("network");
     xhr.onload = () => {
       stop.now = undefined;
-      if (xhr.status < 200 || xhr.status >= 300) return fail(xhr.status >= 500 ? "network" : "refused");
+      if (xhr.status >= 500) return fail("network");
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const words = refusal(xhr.responseText);
+        return fail(xhr.status === 413 || /too large/i.test(words) ? "too_big" : "refused", `${xhr.status} ${words}`.trim());
+      }
       try {
         const answer = JSON.parse(xhr.responseText) as Record<string, unknown>;
         resolve(
@@ -108,8 +131,8 @@ function send(
             durationMs: kind === "video" ? Math.round(Number(answer.duration) * 1000) : null,
           })
         );
-      } catch {
-        fail("refused");
+      } catch (err) {
+        fail("refused", err instanceof ZodError ? `answer: ${err.issues.map((i) => i.path.join(".")).join(", ")}` : "answer");
       }
     };
     xhr.send(form);
@@ -142,13 +165,17 @@ export async function uploadMedia(
   return send(sign, pick.kind, uri, (p) => onProgress(prepareShare + p * (1 - prepareShare)), stop);
 }
 
-/** Text key of what went wrong. */
-export function mediaErrorKey(err: unknown): string {
-  if (err instanceof MediaError) return `media.${err.problem}`;
+/** What went wrong, for the coach. `other` is the text key for a problem that is not about the file. */
+export function mediaErrorText(
+  err: unknown,
+  t: (key: string, params?: Record<string, string>) => string,
+  other = "posts.publish_error"
+): string {
+  if (err instanceof MediaError) return t(`media.${err.problem}`, { reason: err.reason || "?" });
   if (err instanceof CoachApiError) {
-    if (err.isNetworkError) return "media.network";
-    if (err.code === "MEDIA_NOT_READY") return "media.not_ready";
-    if (err.status === 429) return "posts.rate_limited";
+    if (err.isNetworkError) return t("media.network");
+    if (err.code === "MEDIA_NOT_READY") return t("media.not_ready");
+    if (err.status === 429) return t("posts.rate_limited");
   }
-  return "posts.publish_error";
+  return t(other);
 }

@@ -51,6 +51,8 @@ interface MemberStoreValue {
   activeSwimmer: MemberSwimmerSummary | null;
   /** Progress of the active swimmer: last fetched, or saved on the phone. */
   progress: MemberProgressResponse | null;
+  /** The server sent it since the app opened: not only what the phone had saved. */
+  progressIsFresh: boolean;
   isLoadingProgress: boolean;
   /** Why the last progress fetch failed, or null. */
   progressError: MemberClientErrorCode | null;
@@ -148,6 +150,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
   const [account, setAccount] = useState<MemberAccountProfile | null>(null);
   const [activeSwimmerId, setActiveSwimmerId] = useState<string | null>(null);
   const [progressById, setProgressById] = useState<Record<string, MemberProgressResponse>>({});
+  const [freshIds, setFreshIds] = useState<string[]>([]);
   const [loadingProgressId, setLoadingProgressId] = useState<string | null>(null);
   const [progressError, setProgressError] = useState<MemberClientErrorCode | null>(null);
   const [pushEnabled, setPushEnabledState] = useState(true);
@@ -214,6 +217,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     setAccount(null);
     setActiveSwimmerId(null);
     setProgressById({});
+    setFreshIds([]);
     setProgressError(null);
     resetFeed();
     setYells([]);
@@ -324,6 +328,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       try {
         const fresh = await memberApiClient.getProgress(swimmerId);
         setProgressById((prev) => ({ ...prev, [swimmerId]: fresh }));
+        setFreshIds((prev) => (prev.includes(swimmerId) ? prev : [...prev, swimmerId]));
         if (activeIdRef.current === swimmerId) setProgressError(null);
         await AsyncStorage.setItem(`${PROGRESS_CACHE_PREFIX}${swimmerId}`, JSON.stringify(fresh)).catch(
           () => undefined
@@ -596,6 +601,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
   }, [isBooting, account, pushEnabled, pushState, progressById, absences, t]);
 
   const progress = activeId ? progressById[activeId] ?? null : null;
+  const progressIsFresh = activeId !== null && freshIds.includes(activeId);
   const hasUnreadNews = Boolean(newsLatestAt && (!newsSeenAt || newsLatestAt > newsSeenAt));
   const isLoadingProgress = activeId !== null && loadingProgressId === activeId;
 
@@ -608,6 +614,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       account,
       activeSwimmer,
       progress,
+      progressIsFresh,
       isLoadingProgress,
       progressError,
       pushEnabled,
@@ -671,6 +678,7 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       account,
       activeSwimmer,
       progress,
+      progressIsFresh,
       isLoadingProgress,
       progressError,
       pushEnabled,

@@ -23,7 +23,7 @@ describe("backup", () => {
   it("includes the members app and chat tables without any token or code", async () => {
     const { data } = await (await GET()).json();
     for (const key of [
-      "memberAccounts", "memberAccountLinks", "memberAuthSessions", "memberInvites", "swimGroupChangeRequests",
+      "memberAccounts", "memberAccountLinks", "memberAuthSessions", "memberInvites", "swimGroupChangeRequests", "swimMemberRequests",
       "swimNewsPosts", "chatThreads", "chatMessages", "chatReadMarkers", "chatReports",
       "swimPostMedia", "swimPostLikes", "swimPostComments", "swimCommentReports", "coachYells",
     ]) {

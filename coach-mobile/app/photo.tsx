@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { coachApiClient } from "../src/api/client";
 import { Gallery } from "../src/media/Gallery";
 import { PhotoCrop } from "../src/media/PhotoCrop";
-import { mediaErrorKey, uploadMedia, type Pick } from "../src/media/upload";
+import { mediaErrorText, uploadMedia, type Pick } from "../src/media/upload";
 import { toast } from "../src/social";
 import { useCoachStore } from "../src/state/CoachStore";
 
@@ -24,8 +24,7 @@ export default function MyPhotoScreen() {
       toast(t("photo.saved"));
       router.back();
     } catch (err) {
-      const key = mediaErrorKey(err);
-      toast(t(key === "posts.publish_error" ? "photo.error" : key), "bad");
+      toast(mediaErrorText(err, t, "photo.error"), "bad");
       setBusy(false);
     }
   };
