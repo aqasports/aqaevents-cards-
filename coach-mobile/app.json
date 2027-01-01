@@ -21,7 +21,7 @@
     "android": {
       "package": "com.aqasports.aqa_coaches",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 8,
+      "versionCode": 9,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
@@ -36,6 +36,11 @@
         "RECEIVE_BOOT_COMPLETED",
         "VIBRATE"
       ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/coach_logo.png"
     },
     "plugins": [
       "expo-router",

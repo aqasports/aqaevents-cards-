@@ -1,4 +1,5 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { Platform } from "react-native";
 import { getVideoMetaData, Video } from "react-native-compressor";
 import { ZodError } from "zod";
 import { coachApiClient, CoachApiError } from "../api/client";
@@ -67,7 +68,7 @@ async function prepareVideo(uri: string, onProgress: (share: number) => void, st
   stop.now = undefined;
   // The original must never leave the phone in place of the new file.
   if (!result || result === uri) throw new MediaError("unreadable");
-  const file = result.startsWith("file:") ? result : `file://${result}`;
+  const file = /^(file|blob):/.test(result) ? result : `file://${result}`;
   const { duration } = await getVideoMetaData(file);
   if (duration * 1000 > FEED_VIDEO_MAX_MS + 1_000) throw new MediaError("too_long");
   return file;
@@ -83,19 +84,22 @@ function refusal(answer: string): string {
 }
 
 /** Straight to the media host: the ERP only signs the permission. */
-function send(
+async function send(
   sign: { uploadUrl: string; fields: Record<string, string> },
   kind: MediaKind,
   uri: string,
   onProgress: (share: number) => void,
   stop: Stop
 ): Promise<UploadedMedia> {
+  // Windows sends the file itself; a phone sends its address and the system reads it.
+  const onDisk = Platform.OS === "web" ? await (await fetch(uri)).blob() : null;
   return new Promise((resolve, reject) => {
     const form = new FormData();
     Object.entries(sign.fields).forEach(([key, value]) => form.append(key, value));
     const [name, type] =
       kind === "video" ? ["video.mp4", "video/mp4"] : kind === "gif" ? ["image.gif", "image/gif"] : ["photo.jpg", "image/jpeg"];
-    form.append("file", { uri, name, type } as unknown as Blob);
+    if (onDisk) form.append("file", onDisk, name);
+    else form.append("file", { uri, name, type } as unknown as Blob);
 
     const xhr = new XMLHttpRequest();
     const fail = (problem: MediaProblem, reason?: string) => {

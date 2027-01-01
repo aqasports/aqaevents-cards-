@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BackHandler, Linking, Pressable, StyleSheet, View } from "react-native";
+import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { AqaButton, AqaEmpty, AqaIconButton, AqaLoading, AqaScreen, AqaScreenHeader, Txt } from "../components/AqaUi";
@@ -136,7 +136,8 @@ export function Camera({ photosOnly, onDone, onClose }: { photosOnly: boolean; o
       </View>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + T.spacing.md }]}>
-        {photosOnly || recording ? null : (
+        {/* The Windows camera takes photos only: a video is chosen from the folders. */}
+        {photosOnly || recording || Platform.OS === "web" ? null : (
           <View style={styles.modes} accessibilityRole="tablist">
             {([false, true] as const).map((isVideo) => (
               <Pressable

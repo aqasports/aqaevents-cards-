@@ -1,0 +1,61 @@
+{
+  "name": "aqa-coaches-desktop",
+  "version": "2.1.0",
+  "description": "AQA Coaches Pro for Windows",
+  "author": "AQA Sports",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "web": "cd ../coach-mobile && npx expo export --platform web --clear --output-dir ../electron-coach/app && node -e \"require('fs').copyFileSync('node_modules/zxing-wasm/dist/reader/zxing_reader.wasm','../electron-coach/app/zxing_reader.wasm')\"",
+    "start": "electron .",
+    "build": "npm run web && electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "com.aqasports.coaches",
+    "productName": "AQA Coaches Pro",
+    "copyright": "AQA Sports",
+    "files": [
+      "main.js",
+      "preload.js",
+      "icon.png",
+      "app/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "en-US",
+      "fr",
+      "ar"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "createDesktopShortcut": true,
+      "artifactName": "AQA-Coaches-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "AQA-Coaches-Portable-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "^26.0.0"
+  }
+}

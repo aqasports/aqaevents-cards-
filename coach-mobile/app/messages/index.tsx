@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { coachApiClient, CoachApiError } from "../../src/api/client";
 import {
@@ -146,9 +146,12 @@ export default function MessagesScreen() {
           }
           ListEmptyComponent={<AqaEmpty icon="chatbubbles-outline" text={t(filter === "all" ? "messages.empty" : "messages.empty_filter")} />}
           ListFooterComponent={
-            <Txt v="meta" color={C.textMuted} style={styles.footer}>
-              {t("messages.footer_hint")}
-            </Txt>
+            // Neither notifications nor pulling down exist on Windows.
+            Platform.OS === "web" ? undefined : (
+              <Txt v="meta" color={C.textMuted} style={styles.footer}>
+                {t("messages.footer_hint")}
+              </Txt>
+            )
           }
           refreshControl={
             <RefreshControl
