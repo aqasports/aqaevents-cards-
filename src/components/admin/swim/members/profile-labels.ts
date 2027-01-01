@@ -125,6 +125,8 @@ const en = {
   requestNotApproved: "Groups saved, but the app request still waits. Answer it in App requests.",
   openGroup: "Open the group",
   websiteForm: "Website form: {text}",
+  dropDebtPrice: "The price goes back to the official price of the plan.",
+  oldDebtHelp: "Added to what the swimmer already owes.",
 };
 
 const fr: Record<keyof typeof en, string> = {
@@ -252,6 +254,8 @@ const fr: Record<keyof typeof en, string> = {
   requestNotApproved: "Groupes enregistrés, mais la demande attend encore. Répondez dans Demandes de l'application.",
   openGroup: "Ouvrir le groupe",
   websiteForm: "Formulaire du site : {text}",
+  dropDebtPrice: "Le prix revient au tarif officiel de la formule.",
+  oldDebtHelp: "S'ajoute à ce que le nageur doit déjà.",
 };
 
 const ar: Record<keyof typeof en, string> = {
@@ -379,6 +383,8 @@ const ar: Record<keyof typeof en, string> = {
   requestNotApproved: "تم حفظ الأفواج، لكن الطلب ما زال ينتظر. أجب عنه في طلبات التطبيق.",
   openGroup: "فتح الفوج",
   websiteForm: "استمارة الموقع: {text}",
+  dropDebtPrice: "يعود السعر إلى السعر الرسمي للصيغة.",
+  oldDebtHelp: "يضاف إلى ما على السباح من قبل.",
 };
 
 export const PROFILE_LABELS = { en, fr, ar };

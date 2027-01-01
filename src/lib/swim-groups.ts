@@ -665,6 +665,18 @@ export function removeDebtFromNotes(notes: string | null | undefined): string | 
   return cleaned.length > 0 ? cleaned : null;
 }
 
+/** The price a renewal of the same length may reuse. 0 when it also holds an old debt: use the official price. */
+export function renewablePriceDA(member: {
+  priceDA?: number | null;
+  notes?: string | null;
+  duration?: string | null;
+  formula?: string | null;
+}): number {
+  // A monthly price never holds the old debt.
+  const holdsDebt = parseDebtFromNotes(member.notes).hasDebt && !isStarterFormula(member.duration, member.formula);
+  return holdsDebt ? 0 : member.priceDA ?? 0;
+}
+
 export interface MemberPaymentSituation {
   isAssigned: boolean;
   isLinkedToPayment: boolean;

@@ -162,6 +162,14 @@ describe("renewal", () => {
     expect(termPaid(after.payments, after.notes)).toBe(0);
   });
 
+  it("a settled old debt does not follow a 3 month swimmer into a monthly plan", () => {
+    const withDebt = { ...paid3m, priceDA: 25900, notes: "[DEBT:4000:Old season]", payments: [{ amount: 25900, notes: null }] };
+    const plan = planRenewal(withDebt, { start: day("2027-01-05"), duration: "1m", formula: "G10" }, day("2027-01-05"));
+    if ("error" in plan) throw new Error(plan.error);
+    const after = { ...withDebt, groupId: "g1", duration: "1m", priceDA: 7800, notes: plan.notes, subscriptionStart: plan.subscriptionStart };
+    expect(getMemberPaymentSituation(after, day("2027-01-05")).debt).toBe(7800);
+  });
+
   it("refuses to drop a balance still owed on the current term", () => {
     const partly = { ...paid3m, payments: [{ amount: 10000, notes: null }] };
     const plan = planRenewal(partly, { start: day("2027-01-05"), duration: "3m", formula: "G10" }, day("2027-01-05"));

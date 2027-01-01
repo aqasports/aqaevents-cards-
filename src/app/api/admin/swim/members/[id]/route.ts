@@ -259,24 +259,12 @@ export async function PATCH(
       let finalFormula = formula;
       let finalDuration = duration;
       let finalPriceDA = priceDA !== undefined ? parseInt(priceDA, 10) : undefined;
-
-      // Handle explicit debt (ancien unsettled payment)
-      const effectiveDebtInput = debtAmount !== undefined
-        ? parseInt(debtAmount, 10)
-        : addDebt !== undefined
-        ? parseInt(addDebt, 10)
-        : undefined;
-      let recordedDebt: number | null = null;
-
-      if (effectiveDebtInput !== undefined && !isNaN(effectiveDebtInput)) {
-        finalPriceDA = Math.max(0, effectiveDebtInput);
-        recordedDebt = finalPriceDA;
-        updatedNotes = encodeDebtInNotes(
-          updatedNotes !== undefined ? updatedNotes : current.notes,
-          finalPriceDA,
-          debtReason || "Ancien impaye"
-        );
-      }
+      // Removing an old debt takes it out of the price, which goes back to the official one.
+      const dropsDebtFromPrice =
+        typeof updatedNotes !== "undefined" &&
+        parseDebtFromNotes(current.notes).hasDebt &&
+        !parseDebtFromNotes(updatedNotes).hasDebt &&
+        !isStarterFormula(current.duration, current.formula);
 
       if (targetMultiGroupIds !== undefined && targetMultiGroupIds.length > 0) {
         const active = targetGroupsList.filter((g) => g.active);
@@ -302,7 +290,7 @@ export async function PATCH(
         if (finalPriceDA === undefined && !parsedDebt.hasDebt) {
           finalPriceDA = 0;
         }
-      } else if (finalPriceDA === undefined && (formula !== undefined || duration !== undefined)) {
+      } else if (finalPriceDA === undefined && (formula !== undefined || duration !== undefined || dropsDebtFromPrice)) {
         const held = currentIds.length
           ? await tx.swimGroup.findMany({
               where: { id: { in: currentIds } },
@@ -337,6 +325,25 @@ export async function PATCH(
             finalPriceDA = autoPrice;
           }
         }
+      }
+
+      // An old debt is added to what the swimmer already owes. It never replaces the price.
+      const enteredDebt = parseInt(debtAmount ?? addDebt, 10);
+      let recordedDebt: number | null = null;
+      if (enteredDebt > 0) {
+        recordedDebt = enteredDebt;
+        const notesNow = updatedNotes !== undefined ? updatedNotes : current.notes;
+        const known = parseDebtFromNotes(notesNow);
+        const total = known.amount + enteredDebt;
+        const reasons = new Set([known.reason, String(debtReason || "Ancien impaye").trim()].filter(Boolean));
+        updatedNotes = encodeDebtInNotes(notesNow, total, [...reasons].join(" + "));
+
+        if ((targetMultiGroupIds ?? currentIds).length === 0) {
+          finalPriceDA = total;
+        } else if (!isStarterFormula(finalDuration ?? current.duration, finalFormula ?? current.formula)) {
+          finalPriceDA = (finalPriceDA ?? current.priceDA) + enteredDebt;
+        }
+        // Starter: the monthly price stays, getMemberPaymentSituation counts the debt on top of the months.
       }
 
       let autoPaymentStatus: string | undefined = undefined;

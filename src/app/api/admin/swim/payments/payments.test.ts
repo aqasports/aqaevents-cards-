@@ -338,6 +338,21 @@ describe("POST /api/admin/swim/payments -- high formulas (3m, 6m, 9m) renewal & 
     expect(written().paymentStatus).toBe("unpaid");
   });
 
+  it("does not charge a settled old debt again at the renewal", async () => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(
+      silver3mMember({
+        priceDA: 25900,
+        notes: "[DEBT:4000:Old season]",
+        payments: [{ id: "p-old", amount: 25900, method: "cash", notes: null, paidAt: new Date("2026-10-02T10:00:00.000Z") }],
+      }) as any
+    );
+
+    const res = await POST(postBody({ memberId: "mem-3m", amount: 21900, action: "renew_subscription", targetDuration: "3m" }));
+    expect(res.status).toBe(201);
+    expect(written().priceDA).toBe(21900);
+    expect(written().paymentStatus).toBe("paid");
+  });
+
   it("refuses renewal while current 3m term still has unpaid partial balance", async () => {
     vi.mocked(prisma.swimMember.findUnique).mockResolvedValue(
       silver3mMember({

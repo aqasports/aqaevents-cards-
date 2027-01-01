@@ -84,4 +84,18 @@ describe("renewal", () => {
     expect(written().paymentStatus).toBe("unpaid");
     expect(written().groupStatus).toBe("accepted");
   });
+
+  it("does not charge a settled old debt again", async () => {
+    vi.mocked(prisma.swimMember.findUnique).mockResolvedValue({
+      ...swimmer,
+      priceDA: 45600,
+      notes: "[GROUPS:a,b] [DEBT:4000:Old season]",
+      payments: [{ amount: 45600, notes: null }],
+    } as any);
+    const res = await renew({ groupId: "b", startDate: "2027-01-10", formula: "2x G10", duration: "3m" });
+    expect(res.status).toBe(200);
+    expect(written().priceDA).toBe(41600);
+    expect(written().notes).not.toContain("DEBT");
+    expect(written().notes).toContain("[GROUPS:a,b]");
+  });
 });

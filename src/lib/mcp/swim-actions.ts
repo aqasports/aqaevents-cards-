@@ -5,7 +5,7 @@ import { APNEA_PACK_SESSIONS, getApneaExtrasPrice, getApneaPackPrice, validateAp
 import { swimPriceFor } from "@/lib/swim-billing";
 import { getStoredCallRecords } from "@/lib/swim-calls-server";
 import { groupIdsAfterRequest } from "@/lib/swim-group-requests";
-import { decodeMemberGroupIds, parseScheduleSlots, SWIM_GROUP_DEFAULT_CAPACITIES, SWIM_LEVELS } from "@/lib/swim-groups";
+import { decodeMemberGroupIds, parseScheduleSlots, renewablePriceDA, SWIM_GROUP_DEFAULT_CAPACITIES, SWIM_LEVELS } from "@/lib/swim-groups";
 import { listHonorNominationsForAdmin } from "@/lib/swim-honors";
 import { assessmentInputSchema } from "@/lib/swim-kids-physical";
 import { getKidsPhysicalProfile } from "@/lib/swim-kids-physical-server";
@@ -329,8 +329,8 @@ export const SWIM_ACTIONS = {
       const plan = planRenewal(member, { start, duration: term, formula: member.formula });
       if ("error" in plan) return stop(`${member.who}: ${plan.error}.`);
       const same = term === (member.duration || "3m") && nextIds.join() === member.groupIds.join();
-      const priceDA = same
-        ? member.priceDA
+      const priceDA = same && renewablePriceDA(member) > 0
+        ? renewablePriceDA(member)
         : swimPriceFor({ category: member.category, levels: upgradeLevels({ formula: member.formula, groups }), duration: term, formula: member.formula });
       const begins = getEffectiveSubscriptionStart(start);
       const end = computeSubscriptionEnd(begins, term, undefined, member.formula);

@@ -2952,6 +2952,7 @@ export default function AdminSwimmerProfilePage({
                       {fillLabel(labels.dropDebt, { n: parseDebtFromNotes(member.notes).amount.toLocaleString("fr-DZ") })}
                     </label>
                   )}
+                  {dropDebt && isAssigned && !isStarter && <p className="text-xs text-amber-300">{labels.dropDebtPrice}</p>}
                   <div className="flex gap-2">
                     <Button type="submit" variant="primary" size="sm" disabled={savingEdit}>
                       {savingEdit ? labels.saving : labels.save}
@@ -3063,13 +3064,14 @@ export default function AdminSwimmerProfilePage({
                 <Input
                   type="number"
                   min="1"
-                  step="100"
+                  step="1"
                   required
                   placeholder="e.g. 5000"
                   value={debtAmountInput}
                   onChange={(e) => setDebtAmountInput(e.target.value)}
                   className="w-full font-mono font-bold"
                 />
+                <p className="mt-1 text-xs text-[var(--muted)]">{labels.oldDebtHelp}</p>
               </div>
 
               <div>

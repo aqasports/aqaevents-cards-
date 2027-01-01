@@ -32,7 +32,7 @@ import {
   usedSidePocket,
 } from "@/lib/swim-billing";
 import { formatFormulaForDuration } from "@/lib/swim-pricing";
-import { decodeMemberGroupIds } from "@/lib/swim-groups";
+import { decodeMemberGroupIds, renewablePriceDA } from "@/lib/swim-groups";
 
 export const dynamic = "force-dynamic";
 
@@ -289,8 +289,8 @@ export async function POST(request: NextRequest) {
         updatedFormula = nextFormula;
         if (overridePriceDA !== undefined) {
           updatedPriceDA = overridePriceDA;
-        } else if (nextDuration === currentDuration && member.priceDA > 0) {
-          updatedPriceDA = member.priceDA;
+        } else if (nextDuration === currentDuration && renewablePriceDA(member) > 0) {
+          updatedPriceDA = renewablePriceDA(member);
         } else {
           updatedPriceDA = swimPriceFor({
             category: member.category,

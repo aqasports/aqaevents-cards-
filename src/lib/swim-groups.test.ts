@@ -22,6 +22,7 @@ import {
   isMemberAssignedToGroup,
   parseDebtFromNotes,
   encodeDebtInNotes,
+  renewablePriceDA,
   removeDebtFromNotes,
   getMemberPaymentSituation,
   calculateGroupRemainingPlaces,
@@ -383,6 +384,10 @@ describe("Swim Groups Utilities", () => {
       const removed = removeDebtFromNotes(encoded);
       expect(removed).toBe("Existing user note");
       expect(parseDebtFromNotes(removed).hasDebt).toBe(false);
+
+      expect(renewablePriceDA({ priceDA: 20000, notes: removed })).toBe(20000);
+      expect(renewablePriceDA({ priceDA: 25000, notes: encoded })).toBe(0);
+      expect(renewablePriceDA({ priceDA: 5800, duration: "1m", notes: encoded })).toBe(5800);
     });
 
     it("rule: assigned client is automatically linked to payment situation", () => {

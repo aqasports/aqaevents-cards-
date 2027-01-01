@@ -18,7 +18,7 @@ import {
   getNextMonthDate,
   type FormulaUpgradeTier,
 } from "@/lib/swim-subscription";
-import { getMemberPaymentSituation } from "@/lib/swim-groups";
+import { getMemberPaymentSituation, renewablePriceDA } from "@/lib/swim-groups";
 import { normalizeDurationCode, swimPriceFor } from "@/lib/swim-billing";
 import { formatFormulaForDuration } from "@/lib/swim-pricing";
 import { upgradeLevels } from "@/lib/swim-subscription";
@@ -263,7 +263,7 @@ export function SmartSwimPaymentModal({
         formula,
       });
       const effectivePrice =
-        dur === currentDur && member.priceDA > 0 ? member.priceDA : officialPrice;
+        dur === currentDur && renewablePriceDA(member) > 0 ? renewablePriceDA(member) : officialPrice;
       const badge = getFormulaBadgeInfo(dur, formula);
       return {
         duration: dur,

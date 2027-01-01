@@ -10,7 +10,7 @@ import {
   updateCallRecords,
 } from "@/lib/swim-calls-server";
 import { logAdminAction } from "@/lib/audit";
-import { encodeMemberGroupIds, decodeMemberGroupIds } from "@/lib/swim-groups";
+import { encodeMemberGroupIds, decodeMemberGroupIds, renewablePriceDA } from "@/lib/swim-groups";
 import { formulaToLevels, swimPriceFor } from "@/lib/swim-billing";
 import {
   computeSubscriptionEnd,
@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
         newFormula === member.formula &&
         newDuration === (member.duration || "3m") &&
         targetGroupIds.join() === currentIds.join();
-      let newPrice = member.priceDA;
+      let newPrice = renewablePriceDA(member);
       const parsedPriceOverride =
         priceDA !== undefined && priceDA !== null && String(priceDA).trim() !== ""
           ? parseInt(String(priceDA), 10)

@@ -13,6 +13,7 @@ import {
   totalCredit,
   type TermTransitionKind,
 } from "./swim-billing";
+import { removeDebtFromNotes } from "./swim-groups";
 
 /**
  * AQA Swim Subscription Date Calculator
@@ -720,9 +721,11 @@ export function planRenewal(
 
   const oldEnd = getEffectiveSubscriptionEnd(member);
   const oldDuration = normalizeDurationCode(member.duration, member.formula);
+  // The price of a 3, 6 or 9 month term holds the old debt: once paid, it must not follow into the new term.
+  const settled = !monthly && price > 0 && termPaid(payments, member.notes) >= price;
 
   return {
-    notes: appendTermMarker(member.notes, {
+    notes: appendTermMarker(settled ? removeDebtFromNotes(member.notes) : member.notes, {
       start: isoDay(newStart),
       priorDA,
       previousStart: isoDay(oldStart),

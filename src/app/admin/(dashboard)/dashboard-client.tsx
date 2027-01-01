@@ -393,7 +393,7 @@ function DashboardClientInner({
               ]}
               links={[
                 ["/admin/swim", menu.screen_confirmed],
-                ["/admin/swim/leads", `${menu.screen_leads} (${swimPendingLeadsCount})`],
+                ["/admin/swim/leads", menu.screen_leads],
                 ["/admin/swim/groups", menu.screen_groups],
                 ["/admin/swim/pool", menu.screen_pool],
                 ["/admin/swim/coaching", menu.screen_coaching],
