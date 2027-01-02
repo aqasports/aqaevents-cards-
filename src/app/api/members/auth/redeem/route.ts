@@ -8,6 +8,7 @@ import {
   claimInvite,
   createMemberAuthSession,
   hashInviteCode,
+  hashMemberDeviceKey,
   inviteRedeemSelect,
   isInviteSpent,
   memberAccountProfileSelect,
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
     if (invite.expiresAt <= new Date()) return memberError("CODE_EXPIRED", 410);
 
     const now = new Date();
+    const { deviceKey } = parsed.data;
     const account = await prisma.memberAccount.upsert({
       where: { phone },
       create: { phone, lastLoginAt: now },
@@ -62,12 +64,20 @@ export async function POST(request: NextRequest) {
     if (!(await claimInvite(prisma, invite, account.id))) return memberError("CODE_EXPIRED", 410);
 
     // Independent writes, both safe to repeat: run them together to save a round trip.
-    const [, session] = await Promise.all([
+    const [, , session] = await Promise.all([
       prisma.memberAccountLink.upsert({
         where: { accountId_memberId: { accountId: account.id, memberId: invite.memberId } },
         create: { accountId: account.id, memberId: invite.memberId, relation: invite.relation },
         update: {},
       }),
+      // Only now that the code is accepted: this phone may later come back by scanning its card.
+      deviceKey
+        ? prisma.memberAccount.update({
+            where: { id: account.id },
+            data: { deviceKeyHash: hashMemberDeviceKey(deviceKey) },
+            select: { id: true },
+          })
+        : null,
       createMemberAuthSession(prisma, account.id, {
         platform: parsed.data.platform,
         deviceLabel: parsed.data.deviceLabel,

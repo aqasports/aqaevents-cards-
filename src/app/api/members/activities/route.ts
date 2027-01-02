@@ -15,7 +15,7 @@ const requester = (s: { fullName: string; swimId: string }) => `${s.fullName} ($
 const accountSelect = {
   phone: true,
   loginEnabled: true,
-  links: { select: { member: { select: { id: true, fullName: true, swimId: true } } } },
+  links: { select: { member: { select: { id: true, fullName: true, swimId: true, phone: true } } } },
 } as const;
 
 /** Sea activities open today, and which of the family's swimmers already asked about each. */
@@ -36,7 +36,11 @@ export async function GET(request: NextRequest) {
     if (!account.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
 
     const asked = await prisma.activityProposal.findMany({
-      where: { userPhone: account.phone, status: "pending", title: { startsWith: TITLE_PREFIX } },
+      where: {
+        userName: { in: account.links.map(({ member }) => requester(member)) },
+        status: "pending",
+        title: { startsWith: TITLE_PREFIX },
+      },
       select: { title: true, userName: true },
     });
     return memberJson({
@@ -83,7 +87,6 @@ export async function POST(request: NextRequest) {
     const interest = {
       title: TITLE_PREFIX + activity.name,
       userName: requester(swimmer),
-      userPhone: account.phone,
       status: "pending",
     };
     // Asked twice (a retry after a lost reply): one request for staff.
@@ -91,6 +94,8 @@ export async function POST(request: NextRequest) {
       await prisma.activityProposal.create({
         data: {
           ...interest,
+          // An account opened by a card has no number: staff call the one on the swimmer's file.
+          userPhone: account.phone ?? swimmer.phone,
           description: `Demande envoyée depuis l'application membres : ${requester(swimmer)} est intéressé(e) par l'activité « ${activity.name} ». À rappeler.`,
         },
       });

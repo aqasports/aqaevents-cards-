@@ -163,6 +163,7 @@ describe("buildMemberAccountProfile", () => {
   const account = {
     id: "acc_1",
     phone: "213555123456",
+    passwordHash: null,
     locale: "fr",
     loginEnabled: true,
     links: [

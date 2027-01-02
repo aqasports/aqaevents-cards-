@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
+import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
 import {
@@ -16,6 +17,7 @@ import {
   memberAccountProfileSchema,
   memberActivitiesResponseSchema,
   memberAuthResponseSchema,
+  memberCardSignInRequestSchema,
   memberEventsCardsResponseSchema,
   memberGroupRequestCreateSchema,
   memberGroupResponseRequestSchema,
@@ -23,6 +25,8 @@ import {
   memberLinkRequestSchema,
   memberLinkResponseSchema,
   memberMeResponseSchema,
+  memberPasswordSetRequestSchema,
+  memberPasswordSignInRequestSchema,
   memberDetailsResponseSchema,
   memberProgressResponseSchema,
   memberPushTokenRequestSchema,
@@ -57,6 +61,7 @@ export function resolveMediaUrl(url: string): string {
 const KEY_ACCESS_TOKEN = "aqa_member_v1_access_token";
 const KEY_REFRESH_TOKEN = "aqa_member_v1_refresh_token";
 const KEY_PROFILE = "aqa_member_v1_profile";
+const KEY_DEVICE = "aqa_member_v1_device_key";
 // Same as the coach app: production database trips are slow, so a shorter limit abandons
 // requests the server is still completing.
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -72,7 +77,7 @@ export type MemberLatestPost = NonNullable<MemberMeResponse["latestPost"]>;
 
 export interface SignedInAccount {
   account: MemberAccountProfile;
-  /** The swimmer the invite code was for. */
+  /** The swimmer the code, card or number was for. */
   linkedSwimmerId: string;
 }
 
@@ -91,8 +96,20 @@ export class MemberApiError extends Error {
   }
 }
 
-function deviceInfo() {
+/** Random secret of this phone. It stays after signing out, so the phone can come back with its card. */
+async function getDeviceKey(): Promise<string> {
+  const saved = await SecureStore.getItemAsync(KEY_DEVICE);
+  if (saved) return saved;
+  const bytes = await Crypto.getRandomBytesAsync(32);
+  const key = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  // Saved before it is sent: a retry after a lost reply must present the same one.
+  await SecureStore.setItemAsync(KEY_DEVICE, key);
+  return key;
+}
+
+async function deviceInfo() {
   return {
+    deviceKey: await getDeviceKey(),
     platform: Platform.OS === "ios" ? ("ios" as const) : ("android" as const),
     deviceLabel: (Device.modelName || "").slice(0, 80) || undefined,
     appVersion: (Constants.expoConfig?.version || "").slice(0, 20) || undefined,
@@ -204,7 +221,7 @@ export class MemberApiClient {
   /** Also used by the shared feed screens (src/social/host.tsx). */
   async request(
     path: string,
-    options: { method?: "GET" | "POST"; body?: unknown; skipAuth?: boolean } = {}
+    options: { method?: "GET" | "POST" | "PUT"; body?: unknown; skipAuth?: boolean } = {}
   ): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -236,16 +253,36 @@ export class MemberApiClient {
 
   /** First sign-in on this phone: phone number + invite code from AQA staff. */
   async redeem(phone: string, code: string): Promise<SignedInAccount> {
-    const payload = memberRedeemRequestSchema.safeParse({ phone, code, ...deviceInfo() });
+    const payload = memberRedeemRequestSchema.safeParse({ phone, code, ...(await deviceInfo()) });
     if (!payload.success) {
       const codeIssue = payload.error.issues.some((issue) => issue.path[0] === "code");
       throw new MemberApiError(codeIssue ? "INVALID_CODE" : "INVALID_PHONE", 400);
     }
-    const raw = await this.request("/api/members/auth/redeem", {
-      method: "POST",
-      body: payload.data,
-      skipAuth: true,
-    });
+    return this.openSession("/api/members/auth/redeem", payload.data);
+  }
+
+  /** Sign-in by scanning a PVC swim card: the first phone that scans it owns it. */
+  async signInWithCard(cardToken: string): Promise<SignedInAccount> {
+    const payload = memberCardSignInRequestSchema.safeParse({ cardToken, ...(await deviceInfo()) });
+    if (!payload.success) throw new MemberApiError("INVALID_CARD", 400);
+    return this.openSession("/api/members/auth/card", payload.data);
+  }
+
+  async signInWithPassword(swimNumber: string, password: string): Promise<SignedInAccount> {
+    const payload = memberPasswordSignInRequestSchema.safeParse({ swimNumber, password, ...(await deviceInfo()) });
+    if (!payload.success) throw new MemberApiError("WRONG_PASSWORD", 400);
+    return this.openSession("/api/members/auth/password", payload.data);
+  }
+
+  /** Chooses or replaces the password. Replacing it signs out the account's other phones. */
+  async setPassword(password: string): Promise<void> {
+    const payload = memberPasswordSetRequestSchema.safeParse({ password, deviceKey: await getDeviceKey() });
+    if (!payload.success) throw new MemberApiError("WEAK_PASSWORD", 400);
+    await this.request("/api/members/auth/password", { method: "PUT", body: payload.data });
+  }
+
+  private async openSession(path: string, body: unknown): Promise<SignedInAccount> {
+    const raw = await this.request(path, { method: "POST", body, skipAuth: true });
     const parsed = memberAuthResponseSchema.safeParse(raw);
     if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);
     await this.saveTokens(parsed.data.accessToken, parsed.data.refreshToken);
@@ -253,10 +290,10 @@ export class MemberApiClient {
     return { account: parsed.data.account, linkedSwimmerId: parsed.data.linkedSwimmerId };
   }
 
-  /** Adds another swimmer to the signed-in account with that swimmer's invite code. */
-  async linkSwimmer(code: string): Promise<SignedInAccount> {
-    const payload = memberLinkRequestSchema.safeParse({ code });
-    if (!payload.success) throw new MemberApiError("INVALID_CODE", 400);
+  /** Adds another swimmer to the signed-in account with that swimmer's card or invite code. */
+  async linkSwimmer(proof: { code: string } | { cardToken: string }): Promise<SignedInAccount> {
+    const payload = memberLinkRequestSchema.safeParse(proof);
+    if (!payload.success) throw new MemberApiError("code" in proof ? "INVALID_CODE" : "INVALID_CARD", 400);
     const raw = await this.request("/api/members/auth/link", { method: "POST", body: payload.data });
     const parsed = memberLinkResponseSchema.safeParse(raw);
     if (!parsed.success) throw new MemberApiError("SERVER_ERROR", 200);

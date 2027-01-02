@@ -10,7 +10,8 @@ interface AppAccessLink {
   id: string;
   relation: string;
   linkedAt: string;
-  phone: string;
+  /** Null when the client signed in by scanning the card. */
+  phone: string | null;
   lastLoginAt: string | null;
   loginEnabled: boolean;
 }
@@ -104,7 +105,7 @@ export function MemberAppAccessDialog({
               <li key={link.id} className="space-y-3 py-3 first:pt-0">
                 <div>
                   <p className="font-semibold text-[var(--foreground)]">
-                    <bdi dir="ltr">{showPhone(link.phone)}</bdi>
+                    {link.phone ? <bdi dir="ltr">{showPhone(link.phone)}</bdi> : L.byCard}
                     {!link.loginEnabled && <span className="ms-2 text-sm text-[var(--danger-text)]">{L.state_blocked}</span>}
                   </p>
                   <p className="text-xs text-[var(--muted)]">

@@ -64,6 +64,28 @@ export function normalizeMemberPhone(raw: string | null | undefined): string | n
 }
 
 // ---------------------------------------------------------------------------
+// Swim cards and passwords
+// ---------------------------------------------------------------------------
+
+/** The code inside the QR of an AQA Swim card (.../swim/card/<code>). Null for any other QR. */
+export function cardTokenFromQr(data: string): string | null {
+  return data.trim().match(/\/swim\/card\/([0-9A-Za-z]{32})(?:[/?#]|$)/)?.[1] ?? null;
+}
+
+/** "710574", "swm 710574" and "SWM-710574" are the same number. Null when it is not one. */
+export function normalizeSwimNumber(raw: string): string | null {
+  const digits = raw.trim().match(/^(?:swm)?[\s-]*(\d{6})$/i)?.[1];
+  return digits ? `SWM-${digits}` : null;
+}
+
+export const MEMBER_PASSWORD_MIN = 8;
+
+/** At least 8 characters with a digit and something else: "12345678" is the first thing a thief tries. */
+export function isStrongMemberPassword(password: string): boolean {
+  return password.length >= MEMBER_PASSWORD_MIN && password.length <= 64 && /\d/.test(password) && /\D/.test(password);
+}
+
+// ---------------------------------------------------------------------------
 // Requests
 // ---------------------------------------------------------------------------
 
@@ -76,18 +98,45 @@ export const memberInviteCodeSchema = z
 export const memberPlatformSchema = z.enum(["android", "ios"]);
 export type MemberPlatform = z.infer<typeof memberPlatformSchema>;
 
-export const memberRedeemRequestSchema = z.object({
-  phone: z.string().trim().min(8).max(24),
-  code: memberInviteCodeSchema,
+const memberDeviceFields = {
   platform: memberPlatformSchema.optional(),
   deviceLabel: z.string().trim().max(80).optional(),
   appVersion: z.string().trim().max(20).optional(),
+  /** Random secret kept on the phone: this phone may scan its own card again. */
+  deviceKey: z.string().min(32).max(128).optional(),
+};
+
+export const memberRedeemRequestSchema = z.object({
+  phone: z.string().trim().min(8).max(24),
+  code: memberInviteCodeSchema,
+  ...memberDeviceFields,
 });
 export type MemberRedeemRequest = z.input<typeof memberRedeemRequestSchema>;
 
-export const memberLinkRequestSchema = z.object({
-  code: memberInviteCodeSchema,
+const cardTokenSchema = z.string().regex(/^[0-9A-Za-z]{32}$/);
+
+export const memberCardSignInRequestSchema = z.object({
+  cardToken: cardTokenSchema,
+  ...memberDeviceFields,
+  deviceKey: z.string().min(32).max(128),
 });
+
+export const memberPasswordSignInRequestSchema = z.object({
+  swimNumber: z.string().max(24),
+  password: z.string().min(1).max(64),
+  ...memberDeviceFields,
+});
+
+export const memberPasswordSetRequestSchema = z.object({
+  password: z.string().refine(isStrongMemberPassword),
+  deviceKey: memberDeviceFields.deviceKey,
+});
+
+/** Another swimmer for the signed-in account: with that swimmer's card, or with an invite code. */
+export const memberLinkRequestSchema = z.union([
+  z.object({ cardToken: cardTokenSchema }),
+  z.object({ code: memberInviteCodeSchema }),
+]);
 export type MemberLinkRequest = z.input<typeof memberLinkRequestSchema>;
 
 export const memberRefreshRequestSchema = z.object({
@@ -131,7 +180,10 @@ export type MemberSwimmerSummary = z.infer<typeof memberSwimmerSummarySchema>;
 
 export const memberAccountProfileSchema = z.object({
   id: z.string(),
-  phone: z.string(),
+  /** Null for an account opened by a swim card. */
+  phone: z.string().nullable(),
+  /** Absent in a profile saved by an older version of the app. */
+  hasPassword: z.boolean().optional(),
   locale: z.string(),
   swimmers: z.array(memberSwimmerSummarySchema),
 });
@@ -578,6 +630,10 @@ export const MEMBER_API_ERROR_CODES = [
   "INVALID_CODE",
   "CODE_EXPIRED",
   "PHONE_MISMATCH",
+  "INVALID_CARD",
+  "CARD_TAKEN",
+  "WRONG_PASSWORD",
+  "WEAK_PASSWORD",
   "RATE_LIMITED",
   "ACCOUNT_DISABLED",
   "UNAUTHORIZED",

@@ -77,7 +77,7 @@ describe("GET /api/members/events-cards", () => {
       { id: "c4", phone: "+33 555 12 34 56" },
     ]);
     expect(await (await GET(get())).json()).toEqual({ cards: [] });
-    db.memberAccount.findUnique.mockResolvedValueOnce({ phone: "", loginEnabled: true });
+    db.memberAccount.findUnique.mockResolvedValueOnce({ phone: null, loginEnabled: true });
     expect(await (await GET(get())).json()).toEqual({ cards: [] });
   });
 

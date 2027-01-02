@@ -168,6 +168,20 @@ export default function ProfileScreen() {
           </AqaDoubleBezelCard>
         ) : null}
 
+        {account ? (
+          <AqaDoubleBezelCard style={styles.card}>
+            <Text style={styles.cardTitle}>{t("password.label")}</Text>
+            <Text style={styles.cardHint}>{t("password.intro", { number: activeSwimmer?.swimId ?? "" })}</Text>
+            <AqaIslandButton
+              label={t(account.hasPassword ? "password.change" : "password.choose")}
+              icon="key-outline"
+              secondary
+              onPress={() => router.push("/password")}
+              style={styles.cardAction}
+            />
+          </AqaDoubleBezelCard>
+        ) : null}
+
         <AqaDoubleBezelCard style={styles.card}>
           <Text style={styles.cardTitle}>{t("common.language")}</Text>
           <Text style={styles.cardHint}>{t("profile.language_hint")}</Text>
@@ -185,7 +199,7 @@ export default function ProfileScreen() {
               <Text style={styles.cardHint}>{t("common.version", { version })}</Text>
             </View>
           </View>
-          {account ? (
+          {account?.phone ? (
             <View style={styles.phoneRow}>
               <Ionicons name="call-outline" size={AqaTokens.icon.sm} color={aqaColors.textMuted} accessible={false} />
               <Text style={styles.phoneText}>{t("account.phone", { phone: formatPhone(account.phone) })}</Text>

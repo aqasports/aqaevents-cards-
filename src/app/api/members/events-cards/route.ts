@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
     if (!account) return memberError("UNAUTHORIZED", 401);
     if (!account.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
 
+    // No number (account opened by a swim card): no Events card.
     const phone = normalizeMemberPhone(account.phone);
     const ids = phone ? clients.filter((c) => normalizeMemberPhone(c.phone) === phone).map((c) => c.id) : [];
     if (ids.length === 0 || ids.length > MAX_FAMILY_CARDS) return memberJson({ cards: [] });

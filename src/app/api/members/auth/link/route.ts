@@ -6,6 +6,7 @@ import { memberLinkRequestSchema } from "@/lib/member-contract";
 import {
   buildMemberAccountProfile,
   claimInvite,
+  claimSwimCard,
   hashInviteCode,
   inviteRedeemSelect,
   isInviteSpent,
@@ -14,11 +15,12 @@ import {
   memberJson,
   readJsonBody,
   requireMemberAuth,
+  tooManyCards,
 } from "@/lib/member-auth";
 
 export const dynamic = "force-dynamic";
 
-/** Signed-in parent adds another child with that child's invite code (issued to the same phone). */
+/** Signed-in parent adds another child with that child's card, or with an invite code (issued to the same phone). */
 export async function POST(request: NextRequest) {
   const auth = requireMemberAuth(request);
   if (!auth.ok) return auth.response;
@@ -31,11 +33,27 @@ export async function POST(request: NextRequest) {
 
   const parsed = memberLinkRequestSchema.safeParse(await readJsonBody(request));
   if (!parsed.success) return memberError("INVALID_CODE", 400);
+  const draft = parsed.data;
 
   try {
+    if ("cardToken" in draft) {
+      if (await tooManyCards(request)) return memberError("RATE_LIMITED", 429);
+      const readAccount = () =>
+        prisma.memberAccount.findUnique({ where: { id: auth.accountId }, select: memberAccountProfileSelect });
+      const before = await readAccount();
+      if (!before) return memberError("UNAUTHORIZED", 401);
+      if (!before.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
+      const claim = await claimSwimCard(draft.cardToken, { accountId: auth.accountId });
+      if (!claim.ok) return memberError(claim.error, claim.status);
+      return memberJson({
+        account: buildMemberAccountProfile((await readAccount()) ?? before),
+        linkedSwimmerId: claim.data.memberId,
+      });
+    }
+
     const [invite, account] = await Promise.all([
       prisma.memberInvite.findUnique({
-        where: { codeHash: hashInviteCode(parsed.data.code) },
+        where: { codeHash: hashInviteCode(draft.code) },
         select: inviteRedeemSelect,
       }),
       prisma.memberAccount.findUnique({
@@ -48,7 +66,8 @@ export async function POST(request: NextRequest) {
     if (!account.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
     if (!invite) return memberError("INVALID_CODE", 401);
     // The account already proved this phone, so naming the mismatch reveals nothing new.
-    if (invite.phone !== account.phone) return memberError("PHONE_MISMATCH", 403);
+    // An account opened by a card has no phone to compare: staff gave it the code.
+    if (account.phone && invite.phone !== account.phone) return memberError("PHONE_MISMATCH", 403);
     if (isInviteSpent(invite, account.id)) return memberError("CODE_EXPIRED", 410);
     if (!(await claimInvite(prisma, invite, account.id))) return memberError("CODE_EXPIRED", 410);
 

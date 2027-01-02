@@ -148,6 +148,13 @@ describe("admin app access", () => {
     expect(audit.mock.calls[0][1]).toBe("MEMBER_APP_ACCESS_REMOVED");
   });
 
+  it("blocks and removes an account opened by a card, which has no phone number", async () => {
+    db.memberAccountLink.findFirst.mockResolvedValue({ id: "link_1", accountId: "acc_1", account: { phone: null } });
+    expect((await PATCH(request("PATCH", { linkId: "link_1", action: "block" }), params)).status).toBe(200);
+    expect((await DELETE(request("DELETE", undefined, "?linkId=link_1"), params)).status).toBe(200);
+    expect(audit.mock.calls.map((c) => c[3])).toEqual(["block, signed in by card", "signed in by card, all sessions ended"]);
+  });
+
   it("keeps sessions when the account still follows another swimmer", async () => {
     db.memberAccountLink.count.mockResolvedValueOnce(1);
     const res = await DELETE(request("DELETE", undefined, "?linkId=link_1"), params);

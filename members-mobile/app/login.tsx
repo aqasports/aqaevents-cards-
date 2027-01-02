@@ -15,39 +15,55 @@ import {
   AqaErrorBanner,
   AqaIslandButton,
   AqaLogoMark,
+  AqaSegmentedControl,
   AqaTextField,
   LanguageSwitcherPill,
 } from "../src/components/AqaUi";
+import { CardScanButton } from "../src/components/CardScanner";
 import { MemberApiError } from "../src/api/client";
-import { formatInviteCodeInput, isValidInviteCode } from "../src/contract";
+import { formatInviteCodeInput, isValidInviteCode, normalizeSwimNumber } from "../src/contract";
 import { useMemberStore } from "../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
-/** First sign-in: the phone number on file at AQA and the invite code received by WhatsApp. */
+const MODES = ["password", "code"] as const;
+
+/** Sign-in by scanning the swim card. Below it: number and password, or an invite code from AQA. */
 export default function LoginScreen() {
-  const { t, signIn } = useMemberStore();
+  const { t, signIn, signInWithCard, signInWithPassword } = useMemberStore();
   const insets = useSafeAreaInsets();
-  const codeRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const secondRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [mode, setMode] = useState<(typeof MODES)[number]>("password");
+  const [swimNumber, setSwimNumber] = useState("");
+  const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<"card" | "form" | null>(null);
+  // Shown beside the button that was used.
+  const [failed, setFailed] = useState<{ by: "card" | "form"; text: string } | null>(null);
 
-  const canSubmit = phone.replace(/\D/g, "").length >= 8 && isValidInviteCode(code) && !submitting;
+  const filled =
+    mode === "password"
+      ? normalizeSwimNumber(swimNumber) !== null && password.length > 0
+      : phone.replace(/\D/g, "").length >= 8 && isValidInviteCode(code);
+  const canSubmit = filled && !submitting;
 
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
-    setSubmitting(true);
-    setErrorMessage(null);
+  const run = async (what: "card" | "form", task: () => Promise<void>) => {
+    setSubmitting(what);
+    setFailed(null);
     try {
-      await signIn(phone, code);
+      await task();
       // The root gate moves to the tabs once the account is set.
     } catch (err) {
       const errorCode = err instanceof MemberApiError ? err.code : "SERVER_ERROR";
-      setErrorMessage(t(`errors.${errorCode}`));
+      setFailed({ by: what, text: t(`errors.${errorCode}`) });
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
+  };
+
+  const handleSubmit = async () => {
+    if (!canSubmit) return;
+    await run("form", () => (mode === "password" ? signInWithPassword(swimNumber, password) : signIn(phone, code)));
   };
 
   return (
@@ -75,50 +91,108 @@ export default function LoginScreen() {
 
           <AqaDoubleBezelCard glowEffect padding={20} style={styles.card}>
             <Text style={styles.intro}>{t("login.intro")}</Text>
+            <View style={styles.field}>
+              <CardScanButton
+                label={submitting === "card" ? t("common.loading") : t("scan.button")}
+                loading={submitting === "card"}
+                disabled={submitting !== null}
+                onCard={(cardToken) => void run("card", () => signInWithCard(cardToken))}
+              />
+            </View>
+            {failed?.by === "card" ? <AqaErrorBanner message={failed.text} /> : null}
+          </AqaDoubleBezelCard>
 
-            <AqaTextField
-              nativeID="loginPhone"
-              label={t("login.phone")}
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-              textContentType="telephoneNumber"
-              autoComplete="tel"
-              returnKeyType="next"
-              onSubmitEditing={() => codeRef.current?.focus()}
-              submitBehavior="submit"
-              style={styles.field}
+          <AqaDoubleBezelCard padding={20} style={styles.card}>
+            <AqaSegmentedControl
+              values={MODES}
+              labels={[t("login.mode_password"), t("login.mode_code")]}
+              selectedValue={mode}
+              onValueChanged={(next) => {
+                setMode(next);
+                setFailed(null);
+              }}
             />
+            {mode === "password" ? (
+              <>
+                <AqaTextField
+                  nativeID="loginNumber"
+                  label={t("login.number")}
+                  value={swimNumber}
+                  onChangeText={setSwimNumber}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  autoComplete="username"
+                  textContentType="username"
+                  returnKeyType="next"
+                  onSubmitEditing={() => secondRef.current?.focus()}
+                  submitBehavior="submit"
+                  maxLength={12}
+                  style={styles.field}
+                />
+                <AqaTextField
+                  ref={secondRef}
+                  nativeID="loginPassword"
+                  label={t("password.label")}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="current-password"
+                  textContentType="password"
+                  returnKeyType="go"
+                  onSubmitEditing={() => void handleSubmit()}
+                  maxLength={64}
+                  style={styles.field}
+                />
+              </>
+            ) : (
+              <>
+                <AqaTextField
+                  nativeID="loginPhone"
+                  label={t("login.phone")}
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  textContentType="telephoneNumber"
+                  autoComplete="tel"
+                  returnKeyType="next"
+                  onSubmitEditing={() => secondRef.current?.focus()}
+                  submitBehavior="submit"
+                  style={styles.field}
+                />
 
-            <AqaTextField
-              ref={codeRef}
-              nativeID="loginCode"
-              label={t("login.code")}
-              value={code}
-              onChangeText={(text) => setCode(formatInviteCodeInput(text))}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              autoComplete="off"
-              textContentType="oneTimeCode"
-              returnKeyType="go"
-              onSubmitEditing={() => void handleSubmit()}
-              maxLength={9}
-              invalid={Boolean(errorMessage)}
-              style={styles.field}
-            />
+                <AqaTextField
+                  ref={secondRef}
+                  nativeID="loginCode"
+                  label={t("login.code")}
+                  value={code}
+                  onChangeText={(text) => setCode(formatInviteCodeInput(text))}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  textContentType="oneTimeCode"
+                  returnKeyType="go"
+                  onSubmitEditing={() => void handleSubmit()}
+                  maxLength={9}
+                  style={styles.field}
+                />
+              </>
+            )}
 
-            {errorMessage ? <AqaErrorBanner message={errorMessage} /> : null}
+            {failed?.by === "form" ? <AqaErrorBanner message={failed.text} /> : null}
 
             <AqaIslandButton
-              label={submitting ? t("common.loading") : t("login.submit")}
-              loading={submitting}
+              label={submitting === "form" ? t("common.loading") : t("login.submit")}
+              loading={submitting === "form"}
+              secondary
               disabled={!canSubmit}
               onPress={() => void handleSubmit()}
               style={styles.submit}
             />
           </AqaDoubleBezelCard>
 
-          <Text style={styles.help}>{t("login.help")}</Text>
+          <Text style={styles.help}>{t(mode === "password" ? "login.help_password" : "login.help")}</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </AqaAmbientBackground>

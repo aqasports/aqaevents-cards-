@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text } from "react-native";
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
   AqaAmbientBackground,
@@ -9,34 +9,38 @@ import {
   AqaScreenHeader,
   AqaTextField,
 } from "../src/components/AqaUi";
+import { CardScanButton } from "../src/components/CardScanner";
 import { MemberApiError } from "../src/api/client";
 import { formatInviteCodeInput, isValidInviteCode } from "../src/contract";
 import { useMemberStore } from "../src/state/MemberStore";
 import { AqaTokens, aqaColors, aqaFonts } from "../src/theme/tokens";
 
-/** Signed-in parent adds another child with the code AQA sent to the same phone. */
+/** Signed-in parent adds another child by scanning that child's card, or with a code from AQA. */
 export default function AddSwimmerScreen() {
   const { t, linkSwimmer } = useMemberStore();
   const router = useRouter();
   const [code, setCode] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<"card" | "code" | null>(null);
+  // Shown beside the button that was used.
+  const [failed, setFailed] = useState<{ by: "card" | "code"; text: string } | null>(null);
 
   const canSubmit = isValidInviteCode(code) && !submitting;
 
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
-    setSubmitting(true);
-    setErrorMessage(null);
+  const add = async (proof: { code: string } | { cardToken: string }) => {
+    setSubmitting("code" in proof ? "code" : "card");
+    setFailed(null);
     try {
-      await linkSwimmer(code);
+      await linkSwimmer(proof);
       router.back();
     } catch (err) {
       const errorCode = err instanceof MemberApiError ? err.code : "SERVER_ERROR";
-      setErrorMessage(t(`errors.${errorCode}`));
+      setFailed({ by: "code" in proof ? "code" : "card", text: t(`errors.${errorCode}`) });
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
+  };
+  const handleSubmit = async () => {
+    if (canSubmit) await add({ code });
   };
 
   return (
@@ -47,7 +51,19 @@ export default function AddSwimmerScreen() {
         behavior="padding"
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <AqaDoubleBezelCard padding={22}>
+          <AqaDoubleBezelCard glowEffect padding={22}>
+            <Text style={styles.intro}>{t("add_swimmer.card_intro")}</Text>
+            <View style={styles.field}>
+              <CardScanButton
+                label={submitting === "card" ? t("common.loading") : t("scan.button_other")}
+                loading={submitting === "card"}
+                disabled={submitting !== null}
+                onCard={(cardToken) => void add({ cardToken })}
+              />
+            </View>
+            {failed?.by === "card" ? <AqaErrorBanner message={failed.text} /> : null}
+          </AqaDoubleBezelCard>
+          <AqaDoubleBezelCard padding={22} style={styles.field}>
             <Text style={styles.intro}>{t("add_swimmer.intro")}</Text>
             <AqaTextField
               nativeID="addSwimmerCode"
@@ -61,13 +77,14 @@ export default function AddSwimmerScreen() {
               returnKeyType="go"
               onSubmitEditing={() => void handleSubmit()}
               maxLength={9}
-              invalid={Boolean(errorMessage)}
               style={styles.field}
             />
-            {errorMessage ? <AqaErrorBanner message={errorMessage} /> : null}
+            {failed?.by === "code" ? <AqaErrorBanner message={failed.text} /> : null}
+
             <AqaIslandButton
-              label={submitting ? t("common.loading") : t("add_swimmer.submit")}
-              loading={submitting}
+              label={submitting === "code" ? t("common.loading") : t("add_swimmer.submit")}
+              loading={submitting === "code"}
+              secondary
               disabled={!canSubmit}
               onPress={() => void handleSubmit()}
               style={styles.submit}

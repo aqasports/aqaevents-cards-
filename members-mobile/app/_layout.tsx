@@ -101,7 +101,11 @@ function RootGate({ fontsReady }: { fontsReady: boolean }) {
       if (router.canDismiss()) router.dismissAll();
       router.replace("/login");
     }
-    else if (account && onLogin) router.replace("/");
+    else if (account && onLogin) {
+      router.replace("/");
+      // Asked once, right after signing in: a password is the way back on another phone.
+      if (account.hasPassword === false) router.push("/password");
+    }
   }, [isBooting, account, segments, router]);
 
   if (isBooting || !fontsReady) {

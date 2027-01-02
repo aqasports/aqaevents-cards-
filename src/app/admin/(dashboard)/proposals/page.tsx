@@ -247,7 +247,7 @@ export default function AdminProposalsPage() {
                             {t("archive")}
                           </Button>
                         )}
-                        <a
+                        {getCleanPhone(proposal.userPhone) && <a
                           href={`https://wa.me/${getCleanPhone(proposal.userPhone)}?text=${encodeURIComponent(
                             `Hello ${proposal.userName}, thank you for your activity proposal "${proposal.title}". Our team has reviewed it and will get back to you shortly.`
                           )}`}
@@ -257,7 +257,7 @@ export default function AdminProposalsPage() {
                           className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold border border-emerald-500/30 text-emerald-400 bg-emerald-500/5 hover:bg-emerald-500/10 transition"
                         >
                           {t("whatsapp")}
-                        </a>
+                        </a>}
                         <Button
                           size="sm"
                           variant="ghost"

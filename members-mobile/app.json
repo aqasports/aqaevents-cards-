@@ -2,7 +2,7 @@
   "expo": {
     "name": "AQA Members",
     "slug": "aqa-swim-members",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "scheme": "aqaswim",
     "userInterfaceStyle": "dark",
@@ -14,10 +14,11 @@
     "android": {
       "package": "com.aqasports.aqa_members",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 2,
+      "versionCode": 3,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.ACTIVITY_RECOGNITION"
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
@@ -36,6 +37,14 @@
         {
           "icon": "./assets/images/notification-icon.png",
           "color": "#00C8E6"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "AQA Members uses the camera to scan your AQA Swim card.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       "expo-status-bar",

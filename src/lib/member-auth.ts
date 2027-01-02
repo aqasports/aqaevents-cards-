@@ -1,10 +1,13 @@
 import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { checkAndIncrement, getClientIp } from "@/lib/rate-limit";
 import { extractFirstName } from "@/lib/swim-groups";
+import { withMemberLock } from "@/lib/swim-member-lock";
 import {
   MEMBER_INVITE_CODE_ALPHABET,
   MEMBER_INVITE_CODE_LENGTH,
@@ -289,6 +292,7 @@ export async function revokeMemberAuthSession(rawRefreshToken: string): Promise<
 export const memberAccountProfileSelect = {
   id: true,
   phone: true,
+  passwordHash: true, // only to tell the app whether there is one, never returned
   locale: true,
   loginEnabled: true,
   links: {
@@ -336,7 +340,132 @@ export function buildMemberAccountProfile(
   if (extra && !swimmers.some((s) => s.id === extra.member.id)) {
     swimmers.push(toSwimmerSummary(extra.member, extra.relation));
   }
-  return { id: account.id, phone: account.phone, locale: account.locale, swimmers };
+  return {
+    id: account.id,
+    phone: account.phone,
+    hasPassword: Boolean(account.passwordHash),
+    locale: account.locale,
+    swimmers,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Swim cards
+// ---------------------------------------------------------------------------
+
+/** The phone's random key, hashed like a refresh token: only that phone can present it again. */
+export const hashMemberDeviceKey = hashMemberRefreshToken;
+
+/**
+ * Counts every card used from one address, accepted ones too: a card's code is public, so taking many free
+ * cards would otherwise look like many good sign-ins. Wide enough for a full evening on the club Wi-Fi.
+ */
+export async function tooManyCards(request: NextRequest): Promise<boolean> {
+  const { limited } = await checkAndIncrement(`member_card_day:${getClientIp(request)}`, {
+    windowMs: 24 * 60 * 60_000,
+    max: 100,
+  });
+  return limited;
+}
+
+/**
+ * The first phone that scans a card owns it. The public profile page shows the card's QR, so a card whose
+ * swimmer already has an app account opens nothing more, except for that same account or phone.
+ * A blocked account keeps its link, so scanning again does not get round the block.
+ */
+export async function claimSwimCard(
+  cardToken: string,
+  who: { accountId: string } | { deviceKeyHash: string }
+): Promise<MemberAuthResult<{ accountId: string; memberId: string }>> {
+  const card = await prisma.swimCard.findUnique({
+    where: { publicToken: cardToken },
+    select: { status: true, member: { select: { id: true, category: true } } },
+  });
+  if (!card?.member || card.status !== "active") return { ok: false, error: "INVALID_CARD", status: 404 };
+  const { id: memberId, category } = card.member;
+
+  return withMemberLock(memberId, async (tx): Promise<MemberAuthResult<{ accountId: string; memberId: string }>> => {
+    const links = await tx.memberAccountLink.findMany({
+      where: { memberId },
+      select: { accountId: true, account: { select: { deviceKeyHash: true } } },
+    });
+    const mine = links.find((link) =>
+      "accountId" in who ? link.accountId === who.accountId : link.account.deviceKeyHash === who.deviceKeyHash
+    );
+    if (mine) return { ok: true, data: { accountId: mine.accountId, memberId } };
+    if (links.length > 0) return { ok: false, error: "CARD_TAKEN", status: 409 };
+
+    const relation = relationForCategory(category);
+    if ("accountId" in who) {
+      await tx.memberAccountLink.create({ data: { accountId: who.accountId, memberId, relation } });
+      return { ok: true, data: { accountId: who.accountId, memberId } };
+    }
+    const created = await tx.memberAccount.create({
+      data: { deviceKeyHash: who.deviceKeyHash, links: { create: { memberId, relation } } },
+      select: { id: true },
+    });
+    return { ok: true, data: { accountId: created.id, memberId } };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Passwords
+// ---------------------------------------------------------------------------
+
+export const hashMemberPassword = (password: string) => bcrypt.hash(password, 10);
+
+/** The account of this swimmer that has this password. A swimmer can have several: both parents, for example. */
+export async function findAccountByPassword(
+  swimNumber: string,
+  password: string
+): Promise<{ accountId: string; memberId: string } | null> {
+  const links = await prisma.memberAccountLink.findMany({
+    // The printed card shows two numbers of the same form: the swimmer's and the card's.
+    where: {
+      account: { passwordHash: { not: null } },
+      member: { OR: [{ swimId: swimNumber }, { card: { cardCode: swimNumber, status: "active" } }] },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { accountId: true, memberId: true, account: { select: { passwordHash: true } } },
+  });
+  // Same work when there is no account, so the answer time does not tell which numbers have one.
+  if (links.length === 0) await hashMemberPassword(password);
+  for (const link of links) {
+    if (link.account.passwordHash && (await bcrypt.compare(password, link.account.passwordHash))) {
+      return { accountId: link.accountId, memberId: link.memberId };
+    }
+  }
+  return null;
+}
+
+/** Last step of a card or password sign-in: reads the account, opens this phone's session. */
+export async function openMemberSession(
+  found: { accountId: string; memberId: string },
+  device: MemberDeviceInfo & { deviceKey?: string }
+): Promise<NextResponse> {
+  const account = await prisma.memberAccount.findUnique({
+    where: { id: found.accountId },
+    select: memberAccountProfileSelect,
+  });
+  if (!account?.loginEnabled) return memberError("ACCOUNT_DISABLED", 403);
+  const [{ accessToken, refreshToken, expiresIn }] = await Promise.all([
+    createMemberAuthSession(prisma, account.id, device),
+    prisma.memberAccount.update({
+      where: { id: account.id },
+      data: {
+        lastLoginAt: new Date(),
+        ...(device.deviceKey ? { deviceKeyHash: hashMemberDeviceKey(device.deviceKey) } : {}),
+      },
+      select: { id: true },
+    }),
+  ]);
+  return memberJson({
+    accessToken,
+    refreshToken,
+    expiresIn,
+    account: buildMemberAccountProfile(account),
+    linkedSwimmerId: found.memberId,
+  });
 }
 
 // ---------------------------------------------------------------------------

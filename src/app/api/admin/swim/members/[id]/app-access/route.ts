@@ -30,6 +30,8 @@ function fail(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: NO_STORE });
 }
 
+const phoneLabel = (phone: string | null) => (phone ? `phone ending ${phone.slice(-4)}` : "signed in by card");
+
 /** App access status for one swimmer: linked phone accounts and the latest invite. */
 export async function GET(
   _request: NextRequest,
@@ -195,7 +197,7 @@ export async function PATCH(
       session.user?.id || null,
       "MEMBER_APP_ACCESS_CHANGED",
       id,
-      `${action}, phone ending ${link.account.phone.slice(-4)}`,
+      `${action}, ${phoneLabel(link.account.phone)}`,
       getClientIp(request)
     );
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
@@ -239,7 +241,7 @@ export async function DELETE(
       session.user?.id || null,
       "MEMBER_APP_ACCESS_REMOVED",
       id,
-      `Phone ending ${link.account.phone.slice(-4)}${remaining === 0 ? ", all sessions ended" : ""}`,
+      `${phoneLabel(link.account.phone)}${remaining === 0 ? ", all sessions ended" : ""}`,
       getClientIp(request)
     );
 

@@ -9,7 +9,7 @@ import React, {
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { MemberApiError, memberApiClient, type MemberClientErrorCode, type MemberLatestPost } from "../api/client";
+import { MemberApiError, memberApiClient, type MemberClientErrorCode, type MemberLatestPost, type SignedInAccount } from "../api/client";
 import {
   memberEventsCardsResponseSchema,
   memberProgressResponseSchema,
@@ -102,7 +102,10 @@ interface MemberStoreValue {
   t: (key: string, params?: Record<string, string | number>) => string;
   setLocale: (next: SupportedLocale) => Promise<void>;
   signIn: (phone: string, code: string) => Promise<void>;
-  linkSwimmer: (code: string) => Promise<MemberSwimmerSummary | null>;
+  signInWithCard: (cardToken: string) => Promise<void>;
+  signInWithPassword: (swimNumber: string, password: string) => Promise<void>;
+  setPassword: (password: string) => Promise<void>;
+  linkSwimmer: (proof: { code: string } | { cardToken: string }) => Promise<MemberSwimmerSummary | null>;
   setActiveSwimmer: (swimmerId: string) => Promise<void>;
   refreshAccount: () => Promise<void>;
   /** Pull-to-refresh: account and the active swimmer's progress. */
@@ -527,11 +530,10 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     [setActiveSwimmer]
   );
 
-  // After a code is used, the app opens on the swimmer that code was for, then asks once for
+  // The app opens on the swimmer the code, card or number was for, then asks once for
   // notification permission.
-  const signIn = useCallback(
-    async (phone: string, code: string) => {
-      const result = await memberApiClient.redeem(phone, code);
+  const enter = useCallback(
+    async (result: SignedInAccount) => {
       lastRefreshAtRef.current = Date.now();
       accountRef.current = result.account;
       setAccount(result.account);
@@ -540,10 +542,33 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
     },
     [setActiveSwimmer, syncPush]
   );
+  const signIn = useCallback(
+    async (phone: string, code: string) => enter(await memberApiClient.redeem(phone, code)),
+    [enter]
+  );
+  const signInWithCard = useCallback(
+    async (cardToken: string) => enter(await memberApiClient.signInWithCard(cardToken)),
+    [enter]
+  );
+  const signInWithPassword = useCallback(
+    async (swimNumber: string, password: string) =>
+      enter(await memberApiClient.signInWithPassword(swimNumber, password)),
+    [enter]
+  );
+
+  const setPassword = useCallback(async (password: string) => {
+    await memberApiClient.setPassword(password);
+    const current = accountRef.current;
+    if (!current) return;
+    const next = { ...current, hasPassword: true };
+    accountRef.current = next;
+    setAccount(next);
+    await memberApiClient.saveProfile(next);
+  }, []);
 
   const linkSwimmer = useCallback(
-    async (code: string) => {
-      const result = await memberApiClient.linkSwimmer(code);
+    async (proof: { code: string } | { cardToken: string }) => {
+      const result = await memberApiClient.linkSwimmer(proof);
       setAccount(result.account);
       await setActiveSwimmer(result.linkedSwimmerId);
       return result.account.swimmers.find((s) => s.id === result.linkedSwimmerId) ?? null;
@@ -645,6 +670,9 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       t,
       setLocale,
       signIn,
+      signInWithCard,
+      signInWithPassword,
+      setPassword,
       linkSwimmer,
       setActiveSwimmer,
       refreshAccount,
@@ -689,6 +717,9 @@ export function MemberStoreProvider({ children }: { children: React.ReactNode })
       t,
       setLocale,
       signIn,
+      signInWithCard,
+      signInWithPassword,
+      setPassword,
       linkSwimmer,
       setActiveSwimmer,
       refreshAccount,

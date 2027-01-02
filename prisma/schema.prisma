@@ -1014,10 +1014,12 @@ model SwimApneaTerminal {
 // AQA Swim members app (sign-in)
 // ---------------------------------------------------------------------------
 
-// One account per phone number. A parent sees every child linked to it.
+// One account per phone number, or per phone that scanned a swim card. A parent sees every child linked to it.
 model MemberAccount {
   id           String    @id @default(cuid())
-  phone        String    @unique // digits only, international form, e.g. "213555123456"
+  phone        String?   @unique // digits only, e.g. "213555123456"; null when opened by a card: never stored from what the client typed
+  passwordHash String?   // bcrypt, chosen by the client for the next sign-ins
+  deviceKeyHash String?  // the last phone that signed in: it may scan its card again
   locale       String    @default("fr")
   loginEnabled Boolean   @default(true)
   lastLoginAt  DateTime?

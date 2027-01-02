@@ -67,6 +67,13 @@ describe("/api/members/activities", () => {
     });
   });
 
+  it("uses the number on the swimmer's file for an account opened by a card", async () => {
+    const links = [{ member: { ...account.links[0].member, phone: "0666 00 00 00" } }];
+    db.memberAccount.findUnique.mockResolvedValue({ ...account, phone: null, links });
+    expect((await POST(call({ activityId: "a1", swimmerId: "m1" }))).status).toBe(201);
+    expect(db.activityProposal.create.mock.calls[0][0].data.userPhone).toBe("0666 00 00 00");
+  });
+
   it("keeps one request when asked twice", async () => {
     db.activityProposal.findFirst.mockResolvedValue({ id: "x" });
     expect((await POST(call({ activityId: "a1", swimmerId: "m1" }))).status).toBe(201);
