@@ -7,6 +7,7 @@ const { db, adminSession, audit } = vi.hoisted(() => {
     memberInvite: { updateMany: vi.fn(), create: vi.fn() },
     memberAccountLink: { findFirst: vi.fn(), delete: vi.fn(), count: vi.fn() },
     memberAuthSession: { updateMany: vi.fn() },
+    memberAccount: { update: vi.fn() },
     $transaction: vi.fn(),
   };
   return { db, adminSession: vi.fn(), audit: vi.fn() };
@@ -17,7 +18,7 @@ vi.mock("@/lib/api-auth", () => ({ requireAdminSession: adminSession }));
 vi.mock("@/lib/audit", () => ({ logAdminAction: audit }));
 vi.mock("@/lib/rate-limit", () => ({ getClientIp: vi.fn(() => "127.0.0.1") }));
 
-import { DELETE, GET, POST } from "./route";
+import { DELETE, GET, PATCH, POST } from "./route";
 import { hashInviteCode } from "@/lib/member-auth";
 
 const params = { params: Promise.resolve({ id: "mem_1" }) };
@@ -159,5 +160,18 @@ describe("admin app access", () => {
     db.memberAccountLink.findFirst.mockResolvedValueOnce(null);
     expect((await DELETE(request("DELETE", undefined, "?linkId=other"), params)).status).toBe(404);
     expect(db.memberAccountLink.delete).not.toHaveBeenCalled();
+  });
+
+  it("blocks, unblocks and signs out the linked phone only", async () => {
+    expect((await PATCH(request("PATCH", { linkId: "link_1", action: "block" }), params)).status).toBe(200);
+    expect(db.memberAccount.update).toHaveBeenCalledWith({ where: { id: "acc_1" }, data: { loginEnabled: false } });
+    await PATCH(request("PATCH", { linkId: "link_1", action: "unblock" }), params);
+    expect(db.memberAccount.update).toHaveBeenLastCalledWith({ where: { id: "acc_1" }, data: { loginEnabled: true } });
+    await PATCH(request("PATCH", { linkId: "link_1", action: "sign_out" }), params);
+    expect(Object.keys(db.memberAuthSession.updateMany.mock.calls[0][0].data)).toEqual(["expiresAt"]);
+
+    db.memberAccountLink.findFirst.mockResolvedValue(null);
+    expect((await PATCH(request("PATCH", { linkId: "other", action: "block" }), params)).status).toBe(404);
+    expect((await PATCH(request("PATCH", { linkId: "link_1", action: "delete" }), params)).status).toBe(400);
   });
 });

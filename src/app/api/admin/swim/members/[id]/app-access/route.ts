@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAdminSession } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
@@ -18,6 +19,7 @@ import {
   hashInviteCode,
   relationForCategory,
 } from "@/lib/member-auth";
+import { endMemberSessions } from "@/lib/app-access";
 import { MEMBERS_DOWNLOAD_PAGE_URL, membersDownload } from "@/lib/members-download";
 
 export const dynamic = "force-dynamic";
@@ -158,6 +160,48 @@ export async function POST(
   } catch (err) {
     logger.error("[admin/app-access] POST failed:", err);
     return fail("Failed to create the invite", 500);
+  }
+}
+
+const phoneActionSchema = z.object({
+  linkId: z.string().min(1),
+  action: z.enum(["block", "unblock", "sign_out"]),
+});
+
+/** Blocks, unblocks or signs out one linked phone. It acts on the whole phone account, so on every swimmer it follows. */
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { session, error } = await requireAdminSession();
+  if (error || !session) return error;
+  const { id } = await params;
+
+  const parsed = phoneActionSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return fail("Invalid request", 400);
+  const { linkId, action } = parsed.data;
+
+  try {
+    const link = await prisma.memberAccountLink.findFirst({
+      where: { id: linkId, memberId: id },
+      select: { accountId: true, account: { select: { phone: true } } },
+    });
+    if (!link) return fail("App access not found", 404);
+
+    if (action === "sign_out") await endMemberSessions(link.accountId);
+    else await prisma.memberAccount.update({ where: { id: link.accountId }, data: { loginEnabled: action === "unblock" } });
+
+    await logAdminAction(
+      session.user?.id || null,
+      "MEMBER_APP_ACCESS_CHANGED",
+      id,
+      `${action}, phone ending ${link.account.phone.slice(-4)}`,
+      getClientIp(request)
+    );
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
+  } catch (err) {
+    logger.error("[admin/app-access] PATCH failed:", err);
+    return fail("Failed to change app access", 500);
   }
 }
 

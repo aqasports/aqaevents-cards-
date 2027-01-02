@@ -9,7 +9,7 @@ const SECTIONS = [
   { key: "requests", screens: [{ key: "appRequests" }, { key: "leads", path: "/admin/swim/leads" }, { key: "formations" }] },
   { key: "groups", screens: [{ key: "groups", path: "/admin/swim/groups" }, { key: "calendar" }, { key: "coaching", path: "/admin/swim/coaching" }] },
   { key: "money", screens: [{ key: "payments" }, { key: "finance", path: "/admin/swim/finance" }, { key: "pool", path: "/admin/swim/pool" }] },
-  { key: "app", screens: [{ key: "appNews" }, { key: "appChat" }] },
+  { key: "app", screens: [{ key: "appCoaches", path: "/admin/swim/coach-app" }, { key: "appMembers", path: "/admin/swim/member-app" }, { key: "appNews" }, { key: "appChat" }, { key: "appSettings", path: "/admin/swim/app-settings" }] },
   { key: "apneaKids", screens: [{ key: "apnea" }, { key: "kids" }] },
   { key: "more", screens: [{ key: "equipment" }, { key: "backups" }, { key: "sectors" }] },
 ] as const;

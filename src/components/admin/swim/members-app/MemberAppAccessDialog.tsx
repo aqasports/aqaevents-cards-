@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
-import { Button, Input } from "@/components/admin/ui";
+import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Input, ModalShell } from "@/components/admin/ui";
+import { fill } from "./app-access-labels";
+import { AskButton, CopyButton, WhatsAppLink, callErp, useAppAccessLabels } from "./app-access-ui";
+import { formatDate } from "./format-date";
 
 interface AppAccessLink {
   id: string;
@@ -25,290 +28,162 @@ interface IssuedInvite {
   whatsappUrl: string;
 }
 
-function formatDate(value: string | null): string {
-  if (!value) return "-";
-  return new Date(value).toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatPhone(digits: string): string {
-  return digits ? `+${digits}` : "";
-}
+const showPhone = (digits: string) => (digits ? `+${digits}` : "");
 
 /**
- * Staff view of one swimmer's members-app access: who is linked, the latest invite,
- * a new one-time code with a WhatsApp link, and removal of access.
+ * One swimmer's members-app access: the linked phones (test, sign out, block, remove) and
+ * a new one-time code with a WhatsApp link.
  */
 export function MemberAppAccessDialog({
   memberId,
   memberName,
+  onChanged,
   onClose,
 }: {
   memberId: string;
   memberName: string;
+  onChanged?: () => Promise<void>;
   onClose: () => void;
 }) {
-  const titleId = useId();
+  const { L, locale, dir } = useAppAccessLabels();
+  const url = `/api/admin/swim/members/${encodeURIComponent(memberId)}/app-access`;
   const [status, setStatus] = useState<AppAccessStatus | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
-  const [issuing, setIssuing] = useState(false);
-  const [issueError, setIssueError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
-
-  const sendTestPush = async () => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const res = await fetch(
-        `/api/admin/swim/members/${encodeURIComponent(memberId)}/app-access/test-push`,
-        { method: "POST" }
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      const devices = Number(data.devices) || 0;
-      setTestResult(
-        devices > 0
-          ? `Sent to ${devices} phone${devices > 1 ? "s" : ""}.`
-          : "No linked phone has notifications turned on."
-      );
-    } catch (err) {
-      setTestResult(err instanceof Error ? err.message : "Failed to send the test notification");
-    } finally {
-      setTesting(false);
-    }
-  };
 
   const load = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const res = await fetch(`/api/admin/swim/members/${encodeURIComponent(memberId)}/app-access`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setStatus(data as AppAccessStatus);
-      setPhone((prev) => prev || (data.suggestedPhone ? formatPhone(data.suggestedPhone) : ""));
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load app access");
-    }
-  }, [memberId]);
+    const data = await callErp<AppAccessStatus>(url);
+    setStatus(data);
+    setPhone((prev) => prev || showPhone(data.suggestedPhone ?? ""));
+  }, [url]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    load().catch(() => setError(L.loadFailed));
+  }, [load, L]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const issueInvite = async () => {
-    setIssuing(true);
-    setIssueError(null);
-    setCopied(false);
+  const run = async (task: () => Promise<string | void>, changes = true) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
     try {
-      const res = await fetch(`/api/admin/swim/members/${encodeURIComponent(memberId)}/app-access`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setIssued(data as IssuedInvite);
-      await load();
+      const text = await task();
+      if (text) setNotice(text);
+      if (changes) await Promise.all([load(), onChanged?.()]);
     } catch (err) {
-      setIssueError(err instanceof Error ? err.message : "Failed to create the invite");
+      setError(err instanceof Error && err.message.includes("valid phone") ? L.err_BAD_PHONE : L.err_FAILED);
     } finally {
-      setIssuing(false);
+      setBusy(false);
     }
   };
-
-  const removeAccess = async (linkId: string) => {
-    setRemovingId(linkId);
-    try {
-      const res = await fetch(
-        `/api/admin/swim/members/${encodeURIComponent(memberId)}/app-access?linkId=${encodeURIComponent(linkId)}`,
-        { method: "DELETE" }
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setConfirmRemoveId(null);
-      await load();
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to remove app access");
-    } finally {
-      setRemovingId(null);
-    }
-  };
-
-  const copyCode = async () => {
-    if (!issued) return;
-    try {
-      await navigator.clipboard.writeText(issued.code);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const change = (linkId: string, action: string, done: string) =>
+    void run(() => callErp(url, "PATCH", { linkId, action }).then(() => done));
 
   const latest = status?.latestInvite ?? null;
-  const latestState = !latest
-    ? null
-    : latest.usedAt
-    ? `Used ${formatDate(latest.usedAt)}`
-    : new Date(latest.expiresAt) <= new Date()
-    ? "Expired"
-    : `Valid until ${formatDate(latest.expiresAt)}`;
+  const latestState = latest
+    ? latest.usedAt
+      ? fill(L.inviteUsed, { date: formatDate(latest.usedAt, locale) })
+      : new Date(latest.expiresAt) <= new Date()
+        ? L.inviteExpired
+        : fill(L.inviteValid, { date: formatDate(latest.expiresAt, locale) })
+    : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="max-w-lg w-full max-h-[90vh] overflow-y-auto bg-slate-900 border border-cyan-500/30 rounded-2xl p-6 shadow-2xl space-y-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 id={titleId} className="text-base font-bold text-white font-display">
-              AQA Swim app access
-            </h3>
-            <p className="text-xs text-slate-300 mt-1">{memberName}</p>
-          </div>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-            Close
-          </Button>
-        </div>
+    <ModalShell title={fill(L.accessOf, { name: memberName })} closeLabel={L.close} onClose={onClose} busy={busy}>
+      <div dir={dir} className="space-y-6">
+        {error && <Alert tone="danger">{error}</Alert>}
+        {notice && <Alert tone="success">{notice}</Alert>}
 
-        {loadError && (
-          <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs">
-            {loadError}
-          </div>
-        )}
-
-        <section className="space-y-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Linked phones</h4>
-          {!status ? (
-            <p className="text-xs text-slate-400">Loading...</p>
-          ) : status.links.length === 0 ? (
-            <p className="text-xs text-slate-400">No phone has access to this swimmer in the app yet.</p>
-          ) : (
-            <ul className="space-y-2">
-              {status.links.map((link) => (
-                <li
-                  key={link.id}
-                  className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-800/60 border border-white/10"
-                >
-                  <div className="text-xs">
-                    <p className="font-mono text-white">{formatPhone(link.phone)}</p>
-                    <p className="text-slate-400 mt-0.5">
-                      {link.relation === "parent" ? "Parent" : "Swimmer"} - linked {formatDate(link.linkedAt)} - last sign-in{" "}
-                      {formatDate(link.lastLoginAt)}
-                      {link.loginEnabled ? "" : " - account disabled"}
-                    </p>
-                  </div>
-                  {confirmRemoveId === link.id ? (
-                    <div className="flex items-center gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => setConfirmRemoveId(null)}>
-                        Keep
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        loading={removingId === link.id}
-                        onClick={() => void removeAccess(link.id)}
-                      >
-                        Remove access
-                      </Button>
-                    </div>
+        <section className="space-y-3">
+          <h4 className="font-semibold text-[var(--foreground)]">{L.linkedPhones}</h4>
+          {status?.links.length === 0 && <p className="text-sm text-[var(--muted)]">{L.noPhones}</p>}
+          <ul className="divide-y divide-[var(--border)]">
+            {status?.links.map((link) => (
+              <li key={link.id} className="space-y-3 py-3 first:pt-0">
+                <div>
+                  <p className="font-semibold text-[var(--foreground)]">
+                    <bdi dir="ltr">{showPhone(link.phone)}</bdi>
+                    {!link.loginEnabled && <span className="ms-2 text-sm text-[var(--danger-text)]">{L.state_blocked}</span>}
+                  </p>
+                  <p className="text-xs text-[var(--muted)]">
+                    {link.relation === "parent" ? L.relation_parent : L.relation_self} · {fill(L.linkedOn, { date: formatDate(link.linkedAt, locale) })}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {link.loginEnabled ? (
+                    <>
+                      <AskButton label={L.signOut} text={L.memberSignOutText} busy={busy} onConfirm={() => change(link.id, "sign_out", L.signedOutDone)} L={L} />
+                      <AskButton label={L.block} text={L.memberBlockText} danger busy={busy} onConfirm={() => change(link.id, "block", L.blockedDone)} L={L} />
+                    </>
                   ) : (
-                    <Button variant="secondary" size="sm" onClick={() => setConfirmRemoveId(link.id)}>
-                      Remove access
+                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => change(link.id, "unblock", L.unblockedDone)}>
+                      {L.unblock}
                     </Button>
                   )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {status && status.links.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button variant="secondary" size="sm" loading={testing} onClick={() => void sendTestPush()}>
-                Send test notification
-              </Button>
-              {testResult && (
-                <span className="text-xs text-slate-300" aria-live="polite">
-                  {testResult}
-                </span>
-              )}
-            </div>
+                  <AskButton
+                    label={L.remove}
+                    text={L.removeText}
+                    danger
+                    busy={busy}
+                    onConfirm={() => void run(() => callErp(`${url}?linkId=${encodeURIComponent(link.id)}`, "DELETE").then(() => L.removedDone))}
+                    L={L}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+          {Boolean(status?.links.length) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                void run(
+                  () => callErp<{ devices: number }>(`${url}/test-push`, "POST").then(({ devices }) => (devices > 0 ? fill(L.testSent, { n: devices }) : L.testNone)),
+                  false
+                )
+              }
+            >
+              {L.testAlert}
+            </Button>
           )}
         </section>
 
-        <section className="space-y-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">New invite code</h4>
-          {latestState && (
-            <p className="text-xs text-slate-400">
-              Latest code: {latestState} (sent to {formatPhone(latest?.phone ?? "")})
-            </p>
+        <section className="space-y-3 border-t border-[var(--border)] pt-5">
+          <h4 className="font-semibold text-[var(--foreground)]">{L.inviteTitle}</h4>
+          {latest && latestState && (
+            <p className="text-sm text-[var(--muted)]">{fill(L.inviteLatest, { state: latestState, phone: `\u2066${showPhone(latest.phone)}\u2069` })}</p>
           )}
-          <Input
-            label="Phone that will use the app"
-            hint="The code only works with this number. A new code cancels earlier unused codes."
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            inputMode="tel"
-            autoComplete="off"
-          />
-          {issueError && (
-            <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs">
-              {issueError}
-            </div>
-          )}
-          <Button onClick={() => void issueInvite()} loading={issuing} disabled={!phone.trim()}>
-            Generate code
-          </Button>
-
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(() => callErp<IssuedInvite>(url, "POST", { phone }).then(setIssued));
+            }}
+          >
+            <Input label={L.invitePhone} hint={L.inviteHint} value={phone} onChange={(event) => setPhone(event.target.value)} type="tel" dir="ltr" autoComplete="off" />
+            <Button type="submit" variant={issued ? "secondary" : "primary"} loading={busy} disabled={!phone.trim()}>
+              {L.inviteMake}
+            </Button>
+          </form>
           {issued && (
-            <div className="p-4 rounded-xl bg-cyan-950/40 border border-cyan-400/40 space-y-3">
-              <p className="text-xs text-slate-300">
-                Shown once. Valid until {formatDate(issued.expiresAt)} for {formatPhone(issued.phone)}.
+            <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-4">
+              <p className="text-sm text-[var(--warning-text)]">
+                {fill(L.inviteOnce, { date: formatDate(issued.expiresAt, locale), phone: `\u2066${showPhone(issued.phone)}\u2069` })}
               </p>
-              <p className="text-3xl font-mono font-bold tracking-widest text-cyan-200 select-all" aria-live="polite">
+              <p dir="ltr" role="status" className="select-all font-mono text-2xl font-semibold text-[var(--foreground)] rtl:text-end">
                 {issued.code}
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={() => void copyCode()}>
-                  {copied ? "Copied" : "Copy code"}
-                </Button>
-                <a
-                  href={issued.whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-lg bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-500/30 text-emerald-300 font-semibold text-xs transition-colors"
-                >
-                  Open WhatsApp
-                </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <WhatsAppLink href={issued.whatsappUrl} L={L} />
+                <CopyButton text={issued.code} label={L.copyCode} L={L} />
               </div>
             </div>
           )}
         </section>
       </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -4,7 +4,6 @@ import { prisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/api-auth";
 import { logAdminAction } from "@/lib/audit";
 import { logger } from "@/lib/logger";
-import { getFlag, setFlag } from "@/lib/feature-flags";
 import {
   AQA_HONOR_BADGES,
   AQA_STROKE_BAR_DEFS,
@@ -28,18 +27,10 @@ export async function GET(req: NextRequest) {
   if (error || !session) return error;
 
   try {
-    // 1. Fetch Coaches and CoachAccounts
+    // 1. Fetch Coaches (their logins are managed in the coach-app route)
     const coaches = await prisma.coach.findMany({
       where: { active: true },
-      include: {
-        account: true,
-        groupAssignments: {
-          where: { endsOn: null },
-          include: {
-            group: { select: { id: true, name: true, category: true } },
-          },
-        },
-      },
+      select: { id: true, name: true, account: { select: { loginEnabled: true } } },
       orderBy: { name: "asc" },
     });
 
@@ -164,30 +155,11 @@ export async function GET(req: NextRequest) {
       attendanceByMember.set(row.memberId, counts);
     }
 
-    // 7. Fetch Platform Settings for Coach App
-    const settings = await prisma.platformSetting.findMany({
-      where: {
-        key: { startsWith: "coach_app_" },
-      },
-    });
-
-    const settingsMap = new Map<string, string>();
-    for (const s of settings) {
-      settingsMap.set(s.key, s.value);
-    }
-
-    const isAppEnabled = await getFlag("coach_app_enabled", true);
-    const appConfig = {
-      enabled: isAppEnabled,
-      announcement: settingsMap.get("coach_app_announcement") || "",
-      reminderMinutes: parseInt(settingsMap.get("coach_app_reminder_minutes") || "10", 10),
-    };
-
-    // 8. Fetch Honor Nominations (Swimmer of the Month & Swimmer of the Year)
+    // 7. Fetch Honor Nominations (Swimmer of the Month & Swimmer of the Year)
     const { lockStatus: honorLockStatus, nominations: honorNominations } =
       await listHonorNominationsForAdmin();
 
-    // 9. Compute KPIs
+    // 8. Compute KPIs
     const totalStaffCount = coaches.length;
     const coachesWithApp = coaches.filter((c) => c.account?.loginEnabled).length;
     const pendingAbsencesCount = absences.filter((a) => a.status === "pending").length;
@@ -206,24 +178,9 @@ export async function GET(req: NextRequest) {
         totalSwimmersCount,
         pendingHonorsCount,
       },
-      appConfig,
       coaches: coaches.map((c) => ({
         id: c.id,
         name: c.name,
-        email: c.account?.email || c.email,
-        phone: c.phone,
-        specialties: c.specialties,
-        hasAccount: !!c.account,
-        role: c.account?.role || "coach",
-        categories: c.account?.categories ? JSON.parse(c.account.categories) : [],
-        loginEnabled: c.account?.loginEnabled ?? false,
-        lastLoginAt: c.account?.lastLoginAt ?? null,
-        activeGroups: c.groupAssignments.map((a) => ({
-          groupId: a.group.id,
-          groupName: a.group.name,
-          category: a.group.category,
-          role: a.role,
-        })),
       })),
       groups: groups.map((g) => ({
         id: g.id,
@@ -349,12 +306,6 @@ export async function GET(req: NextRequest) {
 
 const adminCoachingActionSchema = z.discriminatedUnion("action", [
   z.object({
-    action: z.literal("UPDATE_APP_CONFIG"),
-    enabled: z.boolean(),
-    announcement: z.string().optional(),
-    reminderMinutes: z.number().int().min(5).max(60).optional(),
-  }),
-  z.object({
     action: z.literal("DECIDE_ABSENCE"),
     absenceId: z.string(),
     status: z.enum(["approved", "rejected"]),
@@ -389,38 +340,6 @@ export async function POST(req: NextRequest) {
     }
 
     const payload = parsed.data;
-
-    if (payload.action === "UPDATE_APP_CONFIG") {
-      await setFlag("coach_app_enabled", payload.enabled);
-
-      if (payload.announcement !== undefined) {
-        await prisma.platformSetting.upsert({
-          where: { key: "coach_app_announcement" },
-          create: { key: "coach_app_announcement", value: payload.announcement },
-          update: { value: payload.announcement },
-        });
-      }
-
-      if (payload.reminderMinutes !== undefined) {
-        await prisma.platformSetting.upsert({
-          where: { key: "coach_app_reminder_minutes" },
-          create: {
-            key: "coach_app_reminder_minutes",
-            value: payload.reminderMinutes.toString(),
-          },
-          update: { value: payload.reminderMinutes.toString() },
-        });
-      }
-
-      await logAdminAction(
-        session.user.id,
-        "ADMIN_COACH_APP_CONFIG_UPDATED",
-        "coach_app",
-        JSON.stringify(payload)
-      );
-
-      return NextResponse.json({ success: true, message: "Paramètres mis à jour." });
-    }
 
     if (payload.action === "DECIDE_ABSENCE") {
       const absence = await prisma.swimCoachAbsence.findUnique({

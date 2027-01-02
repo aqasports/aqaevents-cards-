@@ -11,7 +11,7 @@ describe("AQA Swim sections", () => {
   it("opens every old tab address on its own screen", () => {
     for (const tab of OLD_TABS) expect(swimScreenAt("/admin/swim", tab)?.key).toBe(tab);
     const screens = SWIM_SECTIONS.flatMap((section) => section.screens.map((screen) => screen.key)).sort();
-    expect(screens).toEqual([...OLD_TABS, "coaching"].sort());
+    expect(screens).toEqual([...OLD_TABS, "coaching", "appCoaches", "appMembers", "appSettings"].sort());
   });
 
   it("finds its own screen from every address it links to", () => {

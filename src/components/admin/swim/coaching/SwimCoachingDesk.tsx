@@ -6,20 +6,6 @@ import { Alert, Badge, Button, Input } from "@/components/admin/ui";
 interface CoachItem {
   id: string;
   name: string;
-  email: string | null;
-  phone: string | null;
-  specialties: string | null;
-  hasAccount: boolean;
-  role: "head_coach" | "coach" | "assistant";
-  categories: string[];
-  loginEnabled: boolean;
-  lastLoginAt: string | null;
-  activeGroups: Array<{
-    groupId: string;
-    groupName: string;
-    category: string;
-    role: string;
-  }>;
 }
 
 interface GroupItem {
@@ -145,16 +131,10 @@ interface HonorLockStatus {
   swimmerOfTheYearWinner: HonorNominationItem | null;
 }
 
-interface AppConfig {
-  enabled: boolean;
-  announcement: string;
-  reminderMinutes: number;
-}
-
 export function SwimCoachingDesk() {
   const [activeTab, setActiveTab] = useState<
-    "staff" | "staffing" | "sessions" | "suivi" | "replacements"
-  >("staff");
+    "staffing" | "sessions" | "suivi" | "replacements"
+  >("staffing");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; tone: "success" | "danger" } | null>(null);
@@ -175,21 +155,6 @@ export function SwimCoachingDesk() {
   const [swimmers, setSwimmers] = useState<SwimmerSuiviItem[]>([]);
   const [honorLockStatus, setHonorLockStatus] = useState<HonorLockStatus | null>(null);
   const [honorNominations, setHonorNominations] = useState<HonorNominationItem[]>([]);
-  const [appConfig, setAppConfig] = useState<AppConfig>({
-    enabled: true,
-    announcement: "",
-    reminderMinutes: 10,
-  });
-
-  // Modal states: Coach Account
-  const [editingCoach, setEditingCoach] = useState<CoachItem | null>(null);
-  const [coachEmail, setCoachEmail] = useState("");
-  const [coachPassword, setCoachPassword] = useState("");
-  const [coachRole, setCoachRole] = useState<"head_coach" | "coach" | "assistant">("coach");
-  const [coachCategories, setCoachCategories] = useState<string[]>([]);
-  const [coachLoginEnabled, setCoachLoginEnabled] = useState(true);
-  const [savingCoach, setSavingCoach] = useState(false);
-
   // Modal states: Group Staffing
   const [editingGroup, setEditingGroup] = useState<GroupItem | null>(null);
   const [selectedLeadId, setSelectedLeadId] = useState<string>("");
@@ -201,12 +166,6 @@ export function SwimCoachingDesk() {
   const [selectedBadgeKey, setSelectedBadgeKey] = useState("beginner");
   const [badgeRecommendedLevel, setBadgeRecommendedLevel] = useState("");
   const [savingBadge, setSavingBadge] = useState(false);
-
-  // App Config form
-  const [savingAppConfig, setSavingAppConfig] = useState(false);
-  const [appEnabledDraft, setAppEnabledDraft] = useState(true);
-  const [announcementDraft, setAnnouncementDraft] = useState("");
-  const [reminderDraft, setReminderDraft] = useState(10);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -224,12 +183,6 @@ export function SwimCoachingDesk() {
       setSwimmers(data.swimmers || []);
       setHonorLockStatus(data.honorLockStatus || null);
       setHonorNominations(data.honorNominations || []);
-      if (data.appConfig) {
-        setAppConfig(data.appConfig);
-        setAppEnabledDraft(data.appConfig.enabled);
-        setAnnouncementDraft(data.appConfig.announcement || "");
-        setReminderDraft(data.appConfig.reminderMinutes || 10);
-      }
     } catch (err: any) {
       setError(err?.message || "Error loading coaching data");
     } finally {
@@ -240,48 +193,6 @@ export function SwimCoachingDesk() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
-  // Open coach account modal
-  function handleOpenCoachModal(c: CoachItem) {
-    setEditingCoach(c);
-    setCoachEmail(c.email || "");
-    setCoachPassword("");
-    setCoachRole(c.role || "coach");
-    setCoachCategories(c.categories || ["homme", "femme", "enfants"]);
-    setCoachLoginEnabled(c.loginEnabled ?? true);
-  }
-
-  async function handleSaveCoachAccount() {
-    if (!editingCoach) return;
-    if (!coachEmail) {
-      setFeedback({ text: "Email is required.", tone: "danger" });
-      return;
-    }
-    setSavingCoach(true);
-    setFeedback(null);
-    try {
-      const res = await fetch("/api/admin/swim/coaching/staff", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          coachId: editingCoach.id,
-          email: coachEmail,
-          password: coachPassword || undefined,
-          role: coachRole,
-          categories: coachCategories,
-          loginEnabled: coachLoginEnabled,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Save failed");
-      setEditingCoach(null);
-      await fetchData();
-    } catch (err: any) {
-      setFeedback({ text: err?.message || "Failed to save coach account.", tone: "danger" });
-    } finally {
-      setSavingCoach(false);
-    }
-  }
 
   // Open group staffing modal
   function handleOpenStaffingModal(g: GroupItem) {
@@ -334,32 +245,6 @@ export function SwimCoachingDesk() {
       await fetchData();
     } catch (err: any) {
       setFeedback({ text: err?.message || "Error updating absence.", tone: "danger" });
-    }
-  }
-
-  // Handle save app config
-  async function handleSaveAppConfig() {
-    setSavingAppConfig(true);
-    setFeedback(null);
-    try {
-      const res = await fetch("/api/admin/swim/coaching", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "UPDATE_APP_CONFIG",
-          enabled: appEnabledDraft,
-          announcement: announcementDraft,
-          reminderMinutes: reminderDraft,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save settings");
-      setFeedback({ text: "Paramètres de l'application AQA Coaches enregistrés.", tone: "success" });
-      await fetchData();
-    } catch (err: any) {
-      setFeedback({ text: err?.message || "Error saving app config.", tone: "danger" });
-    } finally {
-      setSavingAppConfig(false);
     }
   }
 
@@ -470,16 +355,6 @@ export function SwimCoachingDesk() {
       {/* Navigation Tabs */}
       <div className="flex border-b border-white/10 gap-2 overflow-x-auto">
         <button
-          onClick={() => setActiveTab("staff")}
-          className={`px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            activeTab === "staff"
-              ? "border-[var(--primary)] text-[var(--primary)]"
-              : "border-transparent text-slate-400 hover:text-white"
-          }`}
-        >
-          1. Entraîneurs & Accès Mobile
-        </button>
-        <button
           onClick={() => setActiveTab("staffing")}
           className={`px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             activeTab === "staffing"
@@ -487,7 +362,7 @@ export function SwimCoachingDesk() {
               : "border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          2. Affectation Groupes (Staffing)
+          1. Affectation Groupes (Staffing)
         </button>
         <button
           onClick={() => setActiveTab("sessions")}
@@ -497,7 +372,7 @@ export function SwimCoachingDesk() {
               : "border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          3. Séances, Émargements & Notations
+          2. Séances, Émargements & Notations
         </button>
         <button
           onClick={() => setActiveTab("suivi")}
@@ -507,7 +382,7 @@ export function SwimCoachingDesk() {
               : "border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          <span>4. Suivi Technique, Bilan & Badges AQA</span>
+          <span>3. Suivi Technique, Bilan & Badges AQA</span>
           {kpis.pendingHonorsCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
               {kpis.pendingHonorsCount}
@@ -522,7 +397,7 @@ export function SwimCoachingDesk() {
               : "border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          5. Absences, Remplacements & Paramètres App
+          4. Absences & Remplacements
         </button>
       </div>
 
@@ -538,96 +413,7 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* TAB 1: Staff & App Access */}
-      {!loading && activeTab === "staff" && (
-        <div className="rounded-xl bg-slate-900 border border-white/10 overflow-hidden">
-          <div className="p-4 border-b border-white/10 flex justify-between items-center">
-            <h3 className="text-sm font-semibold text-white">Comptes AQA Coaches App</h3>
-            <span className="text-xs text-slate-400">{coaches.length} coachs trouvés</span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-800/60 text-slate-400 border-b border-white/10">
-                <tr>
-                  <th className="p-3">Entraîneur</th>
-                  <th className="p-3">Email de Connexion</th>
-                  <th className="p-3">Rôle</th>
-                  <th className="p-3">Catégories Autorisées</th>
-                  <th className="p-3">Statut Accès</th>
-                  <th className="p-3">Groupes Actifs</th>
-                  <th className="p-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {coaches.map((c) => (
-                  <tr key={c.id} className="hover:bg-white/[0.02]">
-                    <td className="p-3">
-                      <div className="font-semibold text-white">{c.name}</div>
-                      <div className="text-[11px] text-slate-400">{c.phone || "Pas de tél"}</div>
-                    </td>
-                    <td className="p-3 font-mono text-slate-300">
-                      {c.email || <span className="text-slate-500 italic">Non configuré</span>}
-                    </td>
-                    <td className="p-3">
-                      {c.role === "head_coach" ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-purple-950 text-purple-300 border border-purple-800/50 font-semibold">
-                          Head Coach
-                        </span>
-                      ) : c.role === "assistant" ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700 font-semibold">
-                          Assistant (Vue seule)
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-sky-950 text-sky-300 border border-sky-800/50 font-semibold">
-                          Entraîneur
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-wrap gap-1">
-                        {c.categories && c.categories.length > 0 ? (
-                          c.categories.map((cat) => (
-                            <span key={cat} className="px-1.5 py-0.2 rounded text-[10px] bg-slate-800 text-slate-300">
-                              {cat}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-500 text-[11px]">Toutes</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="p-3">
-                      {c.loginEnabled ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800/40 font-medium">
-                          Actif
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 font-medium">
-                          Désactivé
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <span className="font-mono text-slate-300">{c.activeGroups.length}</span> groupe(s)
-                    </td>
-                    <td className="p-3 text-right">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleOpenCoachModal(c)}
-                      >
-                        {c.hasAccount ? "Modifier Accès" : "Activer Compte"}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: Group Staffing */}
+      {/* TAB 1: Group Staffing */}
       {!loading && activeTab === "staffing" && (
         <div className="rounded-xl bg-slate-900 border border-white/10 overflow-hidden">
           <div className="p-4 border-b border-white/10 flex justify-between items-center">
@@ -700,7 +486,7 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* TAB 3: Recent Sessions, Attendance & Ratings */}
+      {/* TAB 2: Recent Sessions, Attendance & Ratings */}
       {!loading && activeTab === "sessions" && (
         <div className="rounded-xl bg-slate-900 border border-white/10 overflow-hidden">
           <div className="p-4 border-b border-white/10 flex justify-between items-center">
@@ -773,7 +559,7 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* TAB 4: Suivi Technique, Bilan & Badges AQA */}
+      {/* TAB 3: Suivi Technique, Bilan & Badges AQA */}
       {!loading && activeTab === "suivi" && (
         <div className="space-y-6">
           {/* Swimmer of the Month & Swimmer of the Year Nominations Comparison Panel */}
@@ -1071,68 +857,9 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* TAB 5: Absences, Replacements & App Settings */}
+      {/* TAB 4: Absences & Replacements */}
       {!loading && activeTab === "replacements" && (
         <div className="space-y-6">
-          {/* Global Coach App Settings Card */}
-          <div className="rounded-xl bg-slate-900 border border-white/10 p-5">
-            <div className="flex justify-between items-start mb-4">
-              <div>
-                <h3 className="text-sm font-bold text-white">Pilotage Global de l&apos;App AQA Coaches</h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Contrôle d&apos;accès, annonce diffusée en haut du planning, et rappel 10 min avant la fin de séance.
-                </p>
-              </div>
-              <Button size="sm" onClick={handleSaveAppConfig} disabled={savingAppConfig}>
-                {savingAppConfig ? "Enregistrement..." : "Sauvegarder Paramètres"}
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-              <div className="p-3 rounded-lg bg-slate-800/60 border border-white/5 space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer text-white font-medium">
-                  <input
-                    type="checkbox"
-                    checked={appEnabledDraft}
-                    onChange={(e) => setAppEnabledDraft(e.target.checked)}
-                    className="rounded bg-slate-700 border-white/20 text-sky-500"
-                  />
-                  <span>Autoriser l&apos;accès à l&apos;application</span>
-                </label>
-                <p className="text-[11px] text-slate-400">
-                  Si décoché, les entraîneurs verront un écran de maintenance lors de l&apos;ouverture.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-lg bg-slate-800/60 border border-white/5 space-y-2">
-                <label className="block text-slate-300 font-medium">Rappel Fin de Séance (Minutes)</label>
-                <Input
-                  type="number"
-                  min={5}
-                  max={30}
-                  value={reminderDraft}
-                  onChange={(e) => setReminderDraft(parseInt(e.target.value, 10) || 10)}
-                />
-                <p className="text-[11px] text-slate-400">
-                  Délai avant la fin de la séance pour inviter le coach à valider l&apos;émargement.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-lg bg-slate-800/60 border border-white/5 space-y-2">
-                <label className="block text-slate-300 font-medium">Annonce Générale aux Coachs</label>
-                <Input
-                  type="text"
-                  placeholder="Ex: Réunion technique ce jeudi 18h..."
-                  value={announcementDraft}
-                  onChange={(e) => setAnnouncementDraft(e.target.value)}
-                />
-                <p className="text-[11px] text-slate-400">
-                  Bannière affichée en tête de l&apos;application pour tous les entraîneurs.
-                </p>
-              </div>
-            </div>
-          </div>
-
           {/* Absences Feed */}
           <div className="rounded-xl bg-slate-900 border border-white/10 overflow-hidden">
             <div className="p-4 border-b border-white/10">
@@ -1253,77 +980,7 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* MODAL 1: Edit Coach Account */}
-      {editingCoach && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-white">
-              Configurer Accès Mobile : {editingCoach.name}
-            </h3>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-400 mb-1 font-medium">Email de Connexion</label>
-                <Input
-                  type="email"
-                  value={coachEmail}
-                  onChange={(e) => setCoachEmail(e.target.value)}
-                  placeholder="coach@aqasports.pro"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-400 mb-1 font-medium">
-                  Mot de passe {editingCoach.hasAccount ? "(laisser vide pour ne pas changer)" : ""}
-                </label>
-                <Input
-                  type="password"
-                  value={coachPassword}
-                  onChange={(e) => setCoachPassword(e.target.value)}
-                  placeholder="Minimum 6 caractères"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-400 mb-1 font-medium">Rôle sur l&apos;Application</label>
-                <select
-                  value={coachRole}
-                  onChange={(e) => setCoachRole(e.target.value as any)}
-                  className="w-full bg-slate-800 border border-white/10 rounded-lg p-2 text-white"
-                >
-                  <option value="coach">Entraîneur (Ses groupes uniquement)</option>
-                  <option value="head_coach">Head Coach (Tous les groupes & gestion)</option>
-                  <option value="assistant">Assistant (Ses groupes en consultation seule)</option>
-                </select>
-              </div>
-
-              <div className="flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="loginEnabled"
-                  checked={coachLoginEnabled}
-                  onChange={(e) => setCoachLoginEnabled(e.target.checked)}
-                  className="rounded bg-slate-800 border-white/20 text-sky-500"
-                />
-                <label htmlFor="loginEnabled" className="text-slate-300 font-medium">
-                  Autoriser la connexion sur l&apos;application AQA Coaches
-                </label>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-4 border-t border-white/10">
-              <Button variant="secondary" onClick={() => setEditingCoach(null)}>
-                Annuler
-              </Button>
-              <Button onClick={handleSaveCoachAccount} disabled={savingCoach}>
-                {savingCoach ? "Enregistrement..." : "Enregistrer"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: Edit Group Staffing */}
+      {/* MODAL 1: Edit Group Staffing */}
       {editingGroup && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-white/15 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
@@ -1396,7 +1053,7 @@ export function SwimCoachingDesk() {
         </div>
       )}
 
-      {/* MODAL 3: Direct Swimmer Badge Award */}
+      {/* MODAL 2: Direct Swimmer Badge Award */}
       {awardingSwimmer && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-white/15 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
